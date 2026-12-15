@@ -1,0 +1,10 @@
+sepolicy/vendor/file_contexts:/vendor/bin/redwood_618_load\.sh                                           u:object_r:vendor_modinstall-sh_exec:s0
+sepolicy/vendor/file_contexts:/vendor/bin/redwood_618_datako\.sh                                         u:object_r:vendor_modinstall-sh_exec:s0
+sepolicy/vendor/file_contexts:/vendor/bin/redwood_618_wlan\.sh                                           u:object_r:vendor_modinstall-sh_exec:s0
+sepolicy/vendor/file_contexts:/vendor/etc/redwood_618(/.*)?                                              u:object_r:vendor_file:s0
+sepolicy/vendor/genfs_contexts:genfscon sysfs /devices/platform/soc/4080000.remoteproc/remoteproc u:object_r:redwood_618_remoteproc_state:s0
+sepolicy/vendor/genfs_contexts:genfscon sysfs /devices/platform/soc/3700000.remoteproc/remoteproc u:object_r:redwood_618_remoteproc_state:s0
+sepolicy/vendor/genfs_contexts:genfscon sysfs /devices/platform/soc/a300000.remoteproc/remoteproc u:object_r:redwood_618_remoteproc_state:s0
+sepolicy/vendor/genfs_contexts:genfscon sysfs /module/ath11k/parameters/redwood_mac u:object_r:redwood_618_wlan_sysfs:s0
+sepolicy/vendor/genfs_contexts:genfscon sysfs /bus/platform/drivers/ath11k/bind u:object_r:redwood_618_wlan_sysfs:s0
+sepolicy/private/property_contexts:# init.redwood_618.rc to qcom_battmgr xm_fastchg_enable / xm_fastchg_rearm. Unset = on (module default).

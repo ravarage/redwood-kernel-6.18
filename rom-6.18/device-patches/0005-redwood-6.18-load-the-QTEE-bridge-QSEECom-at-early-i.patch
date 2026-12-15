@@ -1,0 +1,57 @@
+From 6798dfcd27ecc50f0521a512703128b489859d31 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Mon, 23 Nov 2026 19:22:52 +0300
+Subject: [PATCH] redwood: 6.18: load the QTEE bridge + QSEECom at early-init
+ (before qseecomd/Keymaster)
+
+Live log (ACM diag boot 192009): qseecom came last in the post-fs chain (46.6 s); Keymaster had
+crash-looped since 3 s, qseecomd gave up at 8 s, vold's keystore decrypt failed (-8) ->
+init_user0_failed -> reboot to recovery.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ rootdir/bin/redwood_618_load.sh |  5 +++--
+ rootdir/bin/vendor_modprobe.sh  | 12 +++++++++++-
+ 2 files changed, 14 insertions(+), 3 deletions(-)
+
+diff --git a/rootdir/bin/redwood_618_load.sh b/rootdir/bin/redwood_618_load.sh
+index 58252d6..6b3357e 100755
+--- a/rootdir/bin/redwood_618_load.sh
++++ b/rootdir/bin/redwood_618_load.sh
+@@ -56,6 +56,7 @@ done
+ grep -q '^qti_qmi_sensor ' /proc/modules || fail "audio/data module chain did not finish"
+ grep -q '^msm_drm ' /proc/modules || sh "$MOD_DIR/load-sde.sh" || fail "SDE module load failed"
+ sh "$MOD_DIR/load-gpu.sh" || fail "GPU module load failed"
+-insmod "$MOD_DIR/qtee_shmbridge_redwood.ko" || fail "QTEE bridge load failed"
+-insmod "$MOD_DIR/qseecom_dlkm.ko" || fail "QSEECom load failed"
++# normally already loaded at early-init by vendor_modprobe.sh (Keymaster needs them before post-fs)
++grep -q '^qtee_shmbridge_redwood ' /proc/modules || insmod "$MOD_DIR/qtee_shmbridge_redwood.ko" || fail "QTEE bridge load failed"
++grep -q '^qseecom_dlkm ' /proc/modules || insmod "$MOD_DIR/qseecom_dlkm.ko" || fail "QSEECom load failed"
+ echo "redwood-618: module sequence complete" > /dev/kmsg
+diff --git a/rootdir/bin/vendor_modprobe.sh b/rootdir/bin/vendor_modprobe.sh
+index f997340..47774f9 100755
+--- a/rootdir/bin/vendor_modprobe.sh
++++ b/rootdir/bin/vendor_modprobe.sh
+@@ -12,8 +12,18 @@ MODPROBE="/vendor/bin/modprobe"
+ # The 6.18 image uses a separate, verified module package. Do not let the
+ # stock 5.4 module enumeration (or the early-fs cnss2 request) load its
+ # incompatible 5.4 modules.
+-if [ "$(/vendor/bin/getprop ro.boot.redwood_618)" = "1" ]; then
++if grep -q 'androidboot.redwood_618=1' /proc/cmdline; then
+     echo "Skipping legacy vendor modules for the Redwood 6.18 kernel"
++    # The TEE driver must exist before qseecomd and the Keymaster HAL start ('on init'): without it they give
++    # up, and vold cannot decrypt /data later (keystore createOperation -8, init_user0_failed -> recovery).
++    # Load the two secure modules here, at early-init; redwood_618_load.sh loads the rest at post-fs.
++    if [ "${1:-}" != "--cnss2" ]; then
++        P=/vendor/etc/redwood_618/modules
++        if [ "$(cat $P/KERNEL_RELEASE)" = "$(uname -r)" ]; then
++            grep -q '^qtee_shmbridge_redwood ' /proc/modules || insmod $P/qtee_shmbridge_redwood.ko
++            grep -q '^qseecom_dlkm ' /proc/modules || insmod $P/qseecom_dlkm.ko
++        fi
++    fi
+     exit 0
+ fi
+ 
+-- 
+2.56.1
+

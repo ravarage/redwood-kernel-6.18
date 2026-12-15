@@ -1,0 +1,30 @@
+From e59f54921815ee4d61a9be0bdf91bea201fdb845 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Mon, 23 Nov 2026 21:15:52 +0300
+Subject: [PATCH] redwood: 6.18: Codec2 in ION mode (as on 5.4); vendor store
+ rejects the DMA-BUF heap path
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ rootdir/etc/init.redwood_618.rc | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/rootdir/etc/init.redwood_618.rc b/rootdir/etc/init.redwood_618.rc
+index 93185f3..393588e 100644
+--- a/rootdir/etc/init.redwood_618.rc
++++ b/rootdir/etc/init.redwood_618.rc
+@@ -25,3 +25,11 @@ on property:ro.boot.redwood_618=1 && property:init.svc.vendor.per_mgr=restarting
+ 
+ on property:ro.boot.redwood_618=1 && property:init.svc.vendor.per_proxy=restarting
+     stop vendor.per_proxy
++
++# 6.18: this ROM's QTI media stack is ION-based (5.4 has no /dev/dma_heap, so Codec2 always runs in ION mode there).
++# On 6.18 the ACK DMA-BUF heaps exist and vendor/build.prop forces debug.c2.use_dmabufheaps=1: the vendor Codec2
++# store then rejects the client's DMA-BUF heap mapping and every software codec fails at start ("cannot allocate
++# memory at all"; camera sounds, video recording audio, apps). Run Codec2 in ION mode as on 5.4: /dev/ion
++# (redwood_ion) allocates from the same system heaps. Set before any media service starts.
++on early-init && property:ro.boot.redwood_618=1
++    setprop debug.c2.use_dmabufheaps 0
+-- 
+2.56.1
+

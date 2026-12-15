@@ -1,0 +1,109 @@
+From 1f99ef43689eb6a4e29bb8754a11676d053aa985 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Mon, 23 Nov 2026 18:30:11 +0300
+Subject: [PATCH] redwood: 6.18 loader works under enforcing: module package
+ labelled vendor_file, cmdline/mounts checks, remoteproc dirs labelled
+
+vendor_modprobe may module_load and read only vendor_file (/vendor/etc is vendor_configs_file), has no
+getattr on firmware_file and no generic sysfs reads, so the loader would have stopped before any insmod.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ rootdir/bin/redwood_618_load.sh | 11 ++++++++---
+ rootdir/bin/redwood_618_wlan.sh |  2 +-
+ sepolicy/vendor/file_contexts   |  2 ++
+ sepolicy/vendor/genfs_contexts  |  7 ++++---
+ sepolicy/vendor/redwood_618.te  |  2 ++
+ 5 files changed, 17 insertions(+), 7 deletions(-)
+
+diff --git a/rootdir/bin/redwood_618_load.sh b/rootdir/bin/redwood_618_load.sh
+index 3b913d4..58252d6 100755
+--- a/rootdir/bin/redwood_618_load.sh
++++ b/rootdir/bin/redwood_618_load.sh
+@@ -8,7 +8,8 @@ fail() {
+     exit 1
+ }
+ 
+-[ "$(getprop ro.boot.redwood_618)" = "1" ] || exit 0
++# /proc/cmdline (vendor_modprobe: proc_cmdline r_file_perms) instead of getprop from a vendor domain
++grep -q 'androidboot.redwood_618=1' /proc/cmdline || exit 0
+ PKG=/vendor/etc/redwood_618/modules
+ [ -r "$PKG/KERNEL_RELEASE" ] && [ -r "$PKG/SHA256SUMS" ] || fail "module package is missing"
+ release=$(cat "$PKG/KERNEL_RELEASE")
+@@ -21,12 +22,16 @@ for script in load-display.sh load-sde.sh load-gpu.sh; do
+ done
+ 
+ # Firmware mounts are established by mount_all --early before the post-fs trigger.
+-[ -d /vendor/firmware_mnt ] || fail "firmware mount is unavailable"
++# /proc/mounts, not a stat of the mount point (firmware_file: no getattr for vendor_modprobe)
++grep -q ' /vendor/firmware_mnt ' /proc/mounts || fail "firmware mount is unavailable"
+ 
+ # Start only the two DSPs required by the current full-profile module set.
+ start_remoteproc() {
+     wanted=$1
+-    for name in /sys/class/remoteproc/remoteproc*/name; do
++    # explicit device dirs (labelled redwood_618_remoteproc_state); /sys/class/remoteproc would need generic sysfs reads
++    for name in /sys/devices/platform/soc/4080000.remoteproc/remoteproc/remoteproc*/name \
++                /sys/devices/platform/soc/3700000.remoteproc/remoteproc/remoteproc*/name \
++                /sys/devices/platform/soc/a300000.remoteproc/remoteproc/remoteproc*/name; do
+         [ -r "$name" ] || continue
+         [ "$(cat "$name")" = "$wanted" ] || continue
+         state=${name%/name}/state
+diff --git a/rootdir/bin/redwood_618_wlan.sh b/rootdir/bin/redwood_618_wlan.sh
+index ee9907c..a08f374 100755
+--- a/rootdir/bin/redwood_618_wlan.sh
++++ b/rootdir/bin/redwood_618_wlan.sh
+@@ -6,7 +6,7 @@
+ PATH=/vendor/bin:/system/bin
+ export PATH
+ 
+-[ "$(getprop ro.boot.redwood_618)" = "1" ] || exit 0
++grep -q 'androidboot.redwood_618=1' /proc/cmdline || exit 0
+ [ -d /sys/class/net/wlan0 ] && exit 0
+ MF=/data/vendor/mac_addr/wlan.mac
+ P=/sys/module/ath11k/parameters/redwood_mac
+diff --git a/sepolicy/vendor/file_contexts b/sepolicy/vendor/file_contexts
+index 3e98759..6ee56b8 100644
+--- a/sepolicy/vendor/file_contexts
++++ b/sepolicy/vendor/file_contexts
+@@ -66,3 +66,5 @@
+ /data/vendor/mac_addr(/.*)?                                               u:object_r:vendor_wifi_vendor_data_file:s0
+ /data/vendor/wlan_logs(/.*)?                                              u:object_r:vendor_wifi_vendor_data_file:s0
+ /vendor/bin/nv_mac                                                        u:object_r:vendor_wcnss_service_exec:s0
++# 6.18 module package: vendor_file, the only label vendor_modprobe may read and module_load (/vendor/etc is vendor_configs_file)
++/vendor/etc/redwood_618(/.*)?                                              u:object_r:vendor_file:s0
+diff --git a/sepolicy/vendor/genfs_contexts b/sepolicy/vendor/genfs_contexts
+index 93bae29..0add7f7 100644
+--- a/sepolicy/vendor/genfs_contexts
++++ b/sepolicy/vendor/genfs_contexts
+@@ -25,9 +25,10 @@ genfscon sysfs /devices/platform/soc/83600000.qcom,rmtfs_sharedmem/uio u:object_
+ genfscon sysfs /devices/platform/soc/4080000.remoteproc/wakeup u:object_r:sysfs_wakeup:s0
+ 
+ # 6.18 boot loader may start only the ADSP and CDSP remote processors.
+-genfscon sysfs /devices/platform/soc/4080000.remoteproc/remoteproc/remoteproc0/state u:object_r:redwood_618_remoteproc_state:s0
+-genfscon sysfs /devices/platform/soc/3700000.remoteproc/remoteproc/remoteproc1/state u:object_r:redwood_618_remoteproc_state:s0
+-genfscon sysfs /devices/platform/soc/a300000.remoteproc/remoteproc/remoteproc3/state u:object_r:redwood_618_remoteproc_state:s0
++# whole remoteproc class dirs (name + state) of modem, ADSP, CDSP: the loader reads name, writes state
++genfscon sysfs /devices/platform/soc/4080000.remoteproc/remoteproc u:object_r:redwood_618_remoteproc_state:s0
++genfscon sysfs /devices/platform/soc/3700000.remoteproc/remoteproc u:object_r:redwood_618_remoteproc_state:s0
++genfscon sysfs /devices/platform/soc/a300000.remoteproc/remoteproc u:object_r:redwood_618_remoteproc_state:s0
+ 
+ # Torch control
+ genfscon sysfs /devices/platform/soc/c440000.qcom,spmi/spmi-0/spmi0-02/c440000.qcom,spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:torch_0/brightness u:object_r:sysfs_torch:s0
+diff --git a/sepolicy/vendor/redwood_618.te b/sepolicy/vendor/redwood_618.te
+index 73e028b..587497c 100644
+--- a/sepolicy/vendor/redwood_618.te
++++ b/sepolicy/vendor/redwood_618.te
+@@ -4,7 +4,9 @@ allow init self:qipcrtr_socket create_socket_perms_no_ioctl;
+ 
+ # The opt-in 6.18 module loader controls only the ADSP/CDSP remoteproc state nodes.
+ type redwood_618_remoteproc_state, fs_type, sysfs_type;
++allow vendor_modprobe redwood_618_remoteproc_state:dir r_dir_perms;
+ allow vendor_modprobe redwood_618_remoteproc_state:file { getattr open read write };
++allow vendor_modprobe sysfs:dir search;
+ 
+ # 6.18 enables the netlink_xperm policy capability: every route message type is checked. These vendor domains
+ # have nlmsg_write but the generated xperm list holds only the read types (enforcing run 220303: netmgrd
+-- 
+2.56.1
+

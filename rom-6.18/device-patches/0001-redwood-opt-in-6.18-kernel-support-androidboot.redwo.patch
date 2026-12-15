@@ -1,0 +1,373 @@
+From 2efed77d00bb369484c6ecd29f934c0c09bdc6cc Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Mon, 23 Nov 2026 18:15:02 +0300
+Subject: [PATCH] redwood: opt-in 6.18 kernel support
+ (androidboot.redwood_618=1)
+
+Module loader for the staged 6.18 package (blocking at post-fs), Wi-Fi late bind
+with the factory MAC, BPF kver override, 6.18-only restart-loop stops, ath11k
+board data links and SELinux labels for the 6.18 sysfs paths. 5.4 unchanged.
+From ~/kernal patches/rom-side/device-redwood-618-20261123.patch.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ Android.bp                      | 17 ++++++++++
+ configs/props/product.prop      |  3 --
+ device.mk                       | 13 ++++++--
+ rootdir/bin/redwood_618_load.sh | 56 +++++++++++++++++++++++++++++++++
+ rootdir/bin/redwood_618_wlan.sh | 22 +++++++++++++
+ rootdir/bin/vendor_modprobe.sh  | 15 +++++++++
+ rootdir/etc/init.redwood_618.rc | 27 ++++++++++++++++
+ rootdir/etc/init.target.rc      | 12 ++++++-
+ sepolicy/vendor/file_contexts   |  4 +++
+ sepolicy/vendor/genfs_contexts  | 24 ++++++++++++++
+ sepolicy/vendor/redwood_618.te  | 23 ++++++++++++++
+ 11 files changed, 210 insertions(+), 6 deletions(-)
+ create mode 100755 rootdir/bin/redwood_618_load.sh
+ create mode 100755 rootdir/bin/redwood_618_wlan.sh
+ create mode 100644 rootdir/etc/init.redwood_618.rc
+ create mode 100644 sepolicy/vendor/redwood_618.te
+
+diff --git a/Android.bp b/Android.bp
+index 61e6b7b..90ac88a 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -18,3 +18,20 @@ install_symlink {
+     installed_location: "firmware/wlan/qca_cld/WCNSS_qcom_cfg.ini",
+     symlink_target: "/vendor/etc/wifi/WCNSS_qcom_cfg.ini",
+ }
++
++// redwood 6.18 (ath11k): the phone's own WCN6750 board data and regdb from the modem partition, at the paths
++// ath11k requests. Firmware loads after the 6.18 handover go through ueventd, which follows these links.
++// Unused on 5.4 (cnss2/qcacld read qca6750/ directly).
++install_symlink {
++    name: "firmware_ath11k_wcn6750_board_symlink",
++    vendor: true,
++    installed_location: "firmware/ath11k/WCN6750/hw1.0/board.bin",
++    symlink_target: "/vendor/firmware_mnt/image/qca6750/bd_m20gl.elf",
++}
++
++install_symlink {
++    name: "firmware_ath11k_wcn6750_regdb_symlink",
++    vendor: true,
++    installed_location: "firmware/ath11k/WCN6750/hw1.0/regdb.bin",
++    symlink_target: "/vendor/firmware_mnt/image/qca6750/regdb.bin",
++}
+diff --git a/configs/props/product.prop b/configs/props/product.prop
+index f00ba4b..9a21057 100644
+--- a/configs/props/product.prop
++++ b/configs/props/product.prop
+@@ -8,9 +8,6 @@ ro.af.client_heap_size_kbyte=7168
+ # Disable RescueParty due to high risk of data loss
+ persist.sys.disable_rescue=true
+ 
+-# eBPF
+-ro.bpf.kver_override=5.10.239
+-
+ # FUSE passthrough
+ persist.sys.fuse.passthrough.enable=true
+ 
+diff --git a/device.mk b/device.mk
+index 40053f2..2b8881a 100644
+--- a/device.mk
++++ b/device.mk
+@@ -274,7 +274,14 @@ PRODUCT_COPY_FILES += \
+     $(LOCAL_PATH)/rootdir/bin/init.kernel.post_boot-yupik.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.kernel.post_boot-yupik.sh \
+     $(LOCAL_PATH)/rootdir/bin/init.lahaina.perf.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.lahaina.perf.sh \
+     $(LOCAL_PATH)/rootdir/bin/init.qcom.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.qcom.sh \
+-    $(LOCAL_PATH)/rootdir/bin/vendor_modprobe.sh:$(TARGET_COPY_OUT_VENDOR)/bin/vendor_modprobe.sh
++    $(LOCAL_PATH)/rootdir/bin/vendor_modprobe.sh:$(TARGET_COPY_OUT_VENDOR)/bin/vendor_modprobe.sh \
++    $(LOCAL_PATH)/rootdir/bin/redwood_618_load.sh:$(TARGET_COPY_OUT_VENDOR)/bin/redwood_618_load.sh \
++    $(LOCAL_PATH)/rootdir/bin/redwood_618_wlan.sh:$(TARGET_COPY_OUT_VENDOR)/bin/redwood_618_wlan.sh \
++    $(LOCAL_PATH)/rootdir/etc/init.redwood_618.rc:$(TARGET_COPY_OUT_PRODUCT)/etc/init/init.redwood_618.rc
++
++# Optional, staged 6.18 modules live outside /vendor/lib/modules so the 5.4 vendor_modprobe never sees them.
++REDWOOD_618_MODULE_FILES := $(wildcard $(LOCAL_PATH)/redwood_618/modules/*)
++PRODUCT_COPY_FILES += $(foreach f,$(REDWOOD_618_MODULE_FILES),$(f):$(TARGET_COPY_OUT_VENDOR)/etc/redwood_618/modules/$(notdir $(f)))
+ 
+ # IFAA manager
+ PRODUCT_PACKAGES += \
+@@ -571,4 +578,6 @@ PRODUCT_COPY_FILES += \
+ 
+ # WiFi firmware symlinks
+ PRODUCT_PACKAGES += \
+-    firmware_WCNSS_qcom_cfg.ini_symlink
++    firmware_WCNSS_qcom_cfg.ini_symlink \
++    firmware_ath11k_wcn6750_board_symlink \
++    firmware_ath11k_wcn6750_regdb_symlink
+diff --git a/rootdir/bin/redwood_618_load.sh b/rootdir/bin/redwood_618_load.sh
+new file mode 100755
+index 0000000..3b913d4
+--- /dev/null
++++ b/rootdir/bin/redwood_618_load.sh
+@@ -0,0 +1,56 @@
++#!/vendor/bin/sh
++# Opt-in Android loader for the separately packaged Redwood 6.18 module set.
++PATH=/vendor/bin:/system/bin
++export PATH
++
++fail() {
++    echo "redwood-618: $*" > /dev/kmsg
++    exit 1
++}
++
++[ "$(getprop ro.boot.redwood_618)" = "1" ] || exit 0
++PKG=/vendor/etc/redwood_618/modules
++[ -r "$PKG/KERNEL_RELEASE" ] && [ -r "$PKG/SHA256SUMS" ] || fail "module package is missing"
++release=$(cat "$PKG/KERNEL_RELEASE")
++[ "$release" = "$(uname -r)" ] || fail "kernel release $release does not match $(uname -r)"
++(cd "$PKG" && sha256sum -c SHA256SUMS) || fail "module package checksum failed"
++
++export MOD_DIR="$PKG"
++for script in load-display.sh load-sde.sh load-gpu.sh; do
++    [ -r "$MOD_DIR/$script" ] || fail "missing $script"
++done
++
++# Firmware mounts are established by mount_all --early before the post-fs trigger.
++[ -d /vendor/firmware_mnt ] || fail "firmware mount is unavailable"
++
++# Start only the two DSPs required by the current full-profile module set.
++start_remoteproc() {
++    wanted=$1
++    for name in /sys/class/remoteproc/remoteproc*/name; do
++        [ -r "$name" ] || continue
++        [ "$(cat "$name")" = "$wanted" ] || continue
++        state=${name%/name}/state
++        [ -w "$state" ] || fail "$wanted state is not writable"
++        current=$(cat "$state")
++        [ "$current" = "running" ] || echo start > "$state" || fail "could not start $wanted"
++        return 0
++    done
++    fail "remote processor $wanted was not enumerated"
++}
++start_remoteproc adsp
++start_remoteproc cdsp
++# modem (SIM, mobile data, Wi-Fi MAC from NV): the RAM harness started it itself (realdata-test.sh radio block)
++start_remoteproc modem
++
++echo "redwood-618: load display and audio modules from $MOD_DIR" > /dev/kmsg
++sh "$MOD_DIR/load-display.sh" || fail "display/audio module sequence failed"
++for i in $(seq 1 150); do
++    grep -q '^qti_qmi_sensor ' /proc/modules && break
++    sleep 1
++done
++grep -q '^qti_qmi_sensor ' /proc/modules || fail "audio/data module chain did not finish"
++grep -q '^msm_drm ' /proc/modules || sh "$MOD_DIR/load-sde.sh" || fail "SDE module load failed"
++sh "$MOD_DIR/load-gpu.sh" || fail "GPU module load failed"
++insmod "$MOD_DIR/qtee_shmbridge_redwood.ko" || fail "QTEE bridge load failed"
++insmod "$MOD_DIR/qseecom_dlkm.ko" || fail "QSEECom load failed"
++echo "redwood-618: module sequence complete" > /dev/kmsg
+diff --git a/rootdir/bin/redwood_618_wlan.sh b/rootdir/bin/redwood_618_wlan.sh
+new file mode 100755
+index 0000000..ee9907c
+--- /dev/null
++++ b/rootdir/bin/redwood_618_wlan.sh
+@@ -0,0 +1,22 @@
++#!/vendor/bin/sh
++# 6.18 only: bind the built-in ath11k (WCN6750) once vendor.nv_mac has written the factory MAC to
++# /data/vendor/mac_addr/wlan.mac (6 raw bytes). ath11k's own probe at ~0.8 s finds no WPSS firmware and does not
++# retry, and neither DT nor firmware gives a MAC on 6.18; ath11k.redwood_mac (kernel param) is used when set.
++# Same steps as the RAM harness (tools/realdata-test.sh radio block), verified with mac-source=factory.
++PATH=/vendor/bin:/system/bin
++export PATH
++
++[ "$(getprop ro.boot.redwood_618)" = "1" ] || exit 0
++[ -d /sys/class/net/wlan0 ] && exit 0
++MF=/data/vendor/mac_addr/wlan.mac
++P=/sys/module/ath11k/parameters/redwood_mac
++for i in $(seq 1 20); do [ -s "$MF" ] && break; sleep 0.5; done
++m=$(od -An -tx1 -N6 "$MF" 2>/dev/null | tr -s ' ' ':' | sed 's/^://; s/:$//')
++if [ ${#m} = 17 ] && [ "$m" != 00:00:00:00:00:00 ] && [ -w "$P" ]; then
++    echo "$m" > "$P"; src=factory
++else
++    src=none
++fi
++echo 17a10040.wifi > /sys/bus/platform/drivers/ath11k/bind 2>/dev/null
++for j in $(seq 1 40); do [ -d /sys/class/net/wlan0 ] && break; sleep 1; done
++echo "redwood-618: wlan0 $( [ -d /sys/class/net/wlan0 ] && echo up || echo missing ) mac-source=$src" > /dev/kmsg
+diff --git a/rootdir/bin/vendor_modprobe.sh b/rootdir/bin/vendor_modprobe.sh
+index 807d851..f997340 100755
+--- a/rootdir/bin/vendor_modprobe.sh
++++ b/rootdir/bin/vendor_modprobe.sh
+@@ -8,6 +8,21 @@
+ MODULES_PATH="/vendor/lib/modules/"
+ 
+ MODPROBE="/vendor/bin/modprobe"
++
++# The 6.18 image uses a separate, verified module package. Do not let the
++# stock 5.4 module enumeration (or the early-fs cnss2 request) load its
++# incompatible 5.4 modules.
++if [ "$(/vendor/bin/getprop ro.boot.redwood_618)" = "1" ]; then
++    echo "Skipping legacy vendor modules for the Redwood 6.18 kernel"
++    exit 0
++fi
++
++# Early-fs Wi-Fi-only request (5.4), same command as before.
++if [ "${1:-}" = "--cnss2" ]; then
++    ${MODPROBE} -a -d ${MODULES_PATH} cnss2
++    exit $?
++fi
++
+ MODULES=`${MODPROBE} -d ${MODULES_PATH} -l`
+ 
+ # Iterate over module list and modprobe them in background.
+diff --git a/rootdir/etc/init.redwood_618.rc b/rootdir/etc/init.redwood_618.rc
+new file mode 100644
+index 0000000..93185f3
+--- /dev/null
++++ b/rootdir/etc/init.redwood_618.rc
+@@ -0,0 +1,27 @@
++# Installed on /product so init runs it in its own context, not vendor_init:
++# ro.bpf.kver_override has no property context (default_prop), which vendor_init
++# may not set. 5.4 keeps 5.10.239 (as the old product.prop line did); a 6.18
++# boot passes androidboot.bpf_kver_override=6.18.x on the kernel command line.
++on early-init
++    setprop ro.bpf.kver_override ${ro.boot.bpf_kver_override:-5.10.239}
++
++# 6.18 only (androidboot.redwood_618=1): the kernel runs the QRTR name server itself
++# (net/qrtr/ns.c), so the vendor qrtr-ns cannot bind the control port and exits 1;
++# init restarted it ~46 times per boot. Nothing changes on 5.4.
++on property:ro.boot.redwood_618=1 && property:init.svc.vendor.qrtr-ns=restarting
++    stop vendor.qrtr-ns
++
++# 6.18 only: qti (vendor.dataqti, enabled in init.qcom.rc) needs /dev/rmnet_ctrl from the 5.4
++# USB GSI gadget function, which 6.18 does not have; it exits 255 in a loop (22x per boot). It runs ~10 s before
++# each exit, so stopping at restarting still reached 4 exits (UPDATABLE_CRASHING, run 180636): stop it at start.
++on property:ro.boot.redwood_618=1 && property:init.svc.vendor.dataqti=running
++    stop vendor.dataqti
++
++# 6.18 only, without the msm_subsys compat (SUBSYS=0): pm-service finds no /dev/subsys_*
++# and exits 255, pm-proxy follows (46/50x per boot). With SUBSYS=1 they run, so this never fires.
++on property:ro.boot.redwood_618=1 && property:init.svc.vendor.per_mgr=restarting
++    stop vendor.per_proxy
++    stop vendor.per_mgr
++
++on property:ro.boot.redwood_618=1 && property:init.svc.vendor.per_proxy=restarting
++    stop vendor.per_proxy
+diff --git a/rootdir/etc/init.target.rc b/rootdir/etc/init.target.rc
+index a01fa04..594ad4f 100644
+--- a/rootdir/etc/init.target.rc
++++ b/rootdir/etc/init.target.rc
+@@ -72,7 +72,7 @@ on init
+ 
+ on early-fs
+     start vold
+-    exec_background u:r:vendor_modprobe:s0 -- /vendor/bin/modprobe -a -d /vendor/lib/modules/ cnss2
++    exec_background u:r:vendor_modprobe:s0 -- /vendor/bin/vendor_modprobe.sh --cnss2
+ 
+ on fs
+     start hwservicemanager
+@@ -94,6 +94,16 @@ on post-fs
+     # Set RLIMIT_MEMLOCK to 64KB
+     setrlimit 8 65536 65536
+ 
++# 6.18: blocking exec (not exec_background): the module chain takes ~35 s (sleep 1 per insmod) and must finish
++# before 'on boot' starts surfaceflinger (GPU), the Codec2/Dolby HALs (msm-vidc, README 2c), the BT HAL (btpower)
++# and keystore (qseecom), as in the tested RAM harness, which starts Android only after the chain.
++on post-fs && property:ro.boot.redwood_618=1
++    exec u:r:vendor_modprobe:s0 -- /vendor/bin/redwood_618_load.sh
++
++# 6.18 only: bind ath11k with the factory MAC once vendor.nv_mac (late_start oneshot) has written it
++on property:init.svc.vendor.nv_mac=stopped && property:ro.boot.redwood_618=1
++    exec_background u:r:vendor_modprobe:s0 -- /vendor/bin/redwood_618_wlan.sh
++
+ on late-fs
+     wait_for_prop hwservicemanager.ready true
+     mount_all --late
+diff --git a/sepolicy/vendor/file_contexts b/sepolicy/vendor/file_contexts
+index f09098c..a300e5c 100644
+--- a/sepolicy/vendor/file_contexts
++++ b/sepolicy/vendor/file_contexts
+@@ -7,6 +7,7 @@
+ /vendor/bin/batterysecret                                                 u:object_r:batterysecret_exec:s0
+ 
+ # Graphics (Adreno Vulkan v863.1 helpers; vulkan.adreno.so is labelled by qcom sepolicy)
++/dev/dri/card1                                                           u:object_r:graphics_device:s0
+ /vendor/lib64/adrenoutils_extra\.so                                        u:object_r:same_process_hal_file:s0
+ /vendor/lib64/not(gsl|adreno_utils|llvm-glnext|llvm-qgl|dmabufheap)\.so    u:object_r:same_process_hal_file:s0
+ # Adreno v863.1 GL/OpenCL: adreno_utils router and OpenCL helpers (outside egl/, loaded by apps)
+@@ -42,6 +43,8 @@
+ 
+ # Init
+ /(vendor|system/vendor)/bin/init\.lahaina\.perf\.sh                       u:object_r:vendor_qti_init_shell_exec:s0
++/vendor/bin/redwood_618_load\.sh                                           u:object_r:vendor_modinstall-sh_exec:s0
++/vendor/bin/redwood_618_wlan\.sh                                           u:object_r:vendor_modinstall-sh_exec:s0
+ 
+ # Power
+ /data/vendor/powerhal(/.*)?                                        u:object_r:powerhal_vendor_data_file:s0 
+@@ -63,3 +66,4 @@
+ /data/vendor/mac_addr(/.*)?                                               u:object_r:vendor_wifi_vendor_data_file:s0
+ /data/vendor/wlan_logs(/.*)?                                              u:object_r:vendor_wifi_vendor_data_file:s0
+ /vendor/bin/nv_mac                                                        u:object_r:vendor_wcnss_service_exec:s0
++/vendor/bin/redwood_618_wlan\.sh                                           u:object_r:vendor_modinstall-sh_exec:s0
+diff --git a/sepolicy/vendor/genfs_contexts b/sepolicy/vendor/genfs_contexts
+index 20d686c..93bae29 100644
+--- a/sepolicy/vendor/genfs_contexts
++++ b/sepolicy/vendor/genfs_contexts
+@@ -7,6 +7,28 @@ genfscon sysfs /devices/platform/soc/soc:fingerprint_fpc
+ # USB
+ genfscon sysfs /devices/platform/soc/soc:qcom,pmic_glink/soc:qcom,pmic_glink:qcom,ucsi/typec u:object_r:sysfs_typec:s0
+ 
++# 6.18 PMIC-GLINK power-supply paths (observed by hal_health_default in permissive boot)
++genfscon sysfs /devices/platform/pmic-glink/pmic_glink.power-supply.0/power_supply/qcom-battmgr-bat u:object_r:vendor_sysfs_battery_supply:s0
++genfscon sysfs /devices/platform/pmic-glink/pmic_glink.power-supply.0/power_supply/qcom-battmgr-usb u:object_r:vendor_sysfs_usb_supply:s0
++# other battmgr supplies (qcom-battmgr-wls): hal_health reads every supply's type (enforcing run 220303)
++genfscon sysfs /devices/platform/pmic-glink/pmic_glink.power-supply.0/power_supply u:object_r:vendor_sysfs_battery_supply:s0
++# UCSI source supply: hal_health read type was denied under enforcing (run 205227; fixed in run 210016)
++genfscon sysfs /devices/platform/pmic-glink/pmic_glink.ucsi.0/power_supply u:object_r:vendor_sysfs_usb_supply:s0
++# 6.18 typec class path (batterysecret data_role swap for 67 W: 'Permission denied' at the 5.4-only label)
++genfscon sysfs /devices/platform/pmic-glink/pmic_glink.ucsi.0/typec u:object_r:sysfs_typec:s0
++genfscon sysfs /devices/platform/pmic-glink/pmic_glink.power-supply.0/power_supply/usb u:object_r:vendor_sysfs_usb_supply:s0
++
++# 6.18 RMTFS shared-memory UIO path (observed by vendor_rmt_storage in permissive boot)
++genfscon sysfs /devices/platform/soc/83600000.qcom,rmtfs_sharedmem/uio u:object_r:vendor_sysfs_uio_file:s0
++
++# 6.18 modem remoteproc wakeup source (read by system_suspend).
++genfscon sysfs /devices/platform/soc/4080000.remoteproc/wakeup u:object_r:sysfs_wakeup:s0
++
++# 6.18 boot loader may start only the ADSP and CDSP remote processors.
++genfscon sysfs /devices/platform/soc/4080000.remoteproc/remoteproc/remoteproc0/state u:object_r:redwood_618_remoteproc_state:s0
++genfscon sysfs /devices/platform/soc/3700000.remoteproc/remoteproc/remoteproc1/state u:object_r:redwood_618_remoteproc_state:s0
++genfscon sysfs /devices/platform/soc/a300000.remoteproc/remoteproc/remoteproc3/state u:object_r:redwood_618_remoteproc_state:s0
++
+ # Torch control
+ genfscon sysfs /devices/platform/soc/c440000.qcom,spmi/spmi-0/spmi0-02/c440000.qcom,spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:torch_0/brightness u:object_r:sysfs_torch:s0
+ genfscon sysfs /devices/platform/soc/c440000.qcom,spmi/spmi-0/spmi0-02/c440000.qcom,spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:torch_0/max_brightness u:object_r:sysfs_torch:s0
+@@ -39,3 +61,5 @@ genfscon sysfs /devices/platform/soc/soc:qcom,cpu-llcc-ddr-bw u:object_r:vendor_
+ genfscon sysfs /devices/platform/soc/soc:qcom,dsi-display u:object_r:vendor_sysfs_graphics:s0
+ genfscon sysfs /devices/platform/soc/soc:qcom,gpubw u:object_r:vendor_sysfs_msm_subsys:s0
+ genfscon sysfs /devices/platform/soc/soc:qcom,gpubw/devfreq u:object_r:vendor_sysfs_msm_subsys:s0
++genfscon sysfs /module/ath11k/parameters/redwood_mac u:object_r:redwood_618_wlan_sysfs:s0
++genfscon sysfs /bus/platform/drivers/ath11k/bind u:object_r:redwood_618_wlan_sysfs:s0
+diff --git a/sepolicy/vendor/redwood_618.te b/sepolicy/vendor/redwood_618.te
+new file mode 100644
+index 0000000..9fe97b1
+--- /dev/null
++++ b/sepolicy/vendor/redwood_618.te
+@@ -0,0 +1,23 @@
++# 6.18 candidate: Android init creates a QRTR socket during normal boot.
++# Observed in permissive 6.18 logs; keep this to the observed socket class and no ioctl permission.
++allow init self:qipcrtr_socket create_socket_perms_no_ioctl;
++
++# The opt-in 6.18 module loader controls only the ADSP/CDSP remoteproc state nodes.
++type redwood_618_remoteproc_state, fs_type, sysfs_type;
++allow vendor_modprobe redwood_618_remoteproc_state:file { getattr open read write };
++
++# 6.18 enables the netlink_xperm policy capability: every route message type is checked. These vendor domains
++# have nlmsg_write but the generated xperm list holds only the read types (enforcing run 220303: netmgrd
++# RTM_NEWLINK denied). Same range AOSP gives netd/dhcp/system_server. No effect on 5.4 (no netlink_xperm).
++allowxperm vendor_netmgrd self:netlink_route_socket nlmsg { 0x10-0x7a };
++allowxperm vendor_fstman self:netlink_route_socket nlmsg { 0x10-0x7a };
++allowxperm vendor_usbudev_qti self:netlink_route_socket nlmsg { 0x10-0x7a };
++allowxperm netutils_wrapper self:netlink_route_socket nlmsg { 0x10-0x7a };
++
++# 6.18 Wi-Fi: redwood_618_wlan.sh reads the factory MAC written by vendor.nv_mac and binds the built-in ath11k
++type redwood_618_wlan_sysfs, fs_type, sysfs_type;
++allow vendor_modprobe redwood_618_wlan_sysfs:file { getattr open write };
++allow vendor_modprobe vendor_data_file:dir search;
++allow vendor_modprobe vendor_wifi_vendor_data_file:dir search;
++allow vendor_modprobe vendor_wifi_vendor_data_file:file { getattr open read };
++allow vendor_modprobe sysfs_net:dir search;
+-- 
+2.56.1
+

@@ -1,0 +1,41 @@
+# 6.18 candidate: Android init creates a QRTR socket during normal boot.
+# Observed in permissive 6.18 logs; keep this to the observed socket class and no ioctl permission.
+allow init self:qipcrtr_socket create_socket_perms_no_ioctl;
+
+# The opt-in 6.18 module loader controls only the ADSP/CDSP remoteproc state nodes.
+type redwood_618_remoteproc_state, fs_type, sysfs_type;
+allow vendor_modprobe redwood_618_remoteproc_state:dir r_dir_perms;
+allow vendor_modprobe redwood_618_remoteproc_state:file { getattr open read write };
+allow vendor_modprobe sysfs:dir search;
+
+# 6.18 enables the netlink_xperm policy capability: every route message type is checked. These vendor domains
+# have nlmsg_write but the generated xperm list holds only the read types (enforcing run 220303: netmgrd
+# RTM_NEWLINK denied). Same range AOSP gives netd/dhcp/system_server. No effect on 5.4 (no netlink_xperm).
+allowxperm vendor_netmgrd self:netlink_route_socket nlmsg { 0x10-0x7a };
+allowxperm vendor_fstman self:netlink_route_socket nlmsg { 0x10-0x7a };
+allowxperm netutils_wrapper self:netlink_route_socket nlmsg { 0x10-0x7a };
+
+# ipacm queries link and address state on 6.18 (RTM_GETLINK and RTM_GETADDR).
+# The xperm rule alone is not enough: the base nlmsg permission must be granted too (run j: nl-msgtype=18 denied).
+allow hal_tetheroffload_default self:netlink_route_socket nlmsg;
+allowxperm hal_tetheroffload_default self:netlink_route_socket nlmsg { 0x12 0x16 };
+
+# 6.18 Wi-Fi: redwood_618_wlan.sh reads the factory MAC written by vendor.nv_mac and binds the built-in ath11k
+type redwood_618_wlan_sysfs, fs_type, sysfs_type;
+allow vendor_modprobe redwood_618_wlan_sysfs:file { getattr open write };
+allow vendor_modprobe vendor_data_file:dir search;
+allow vendor_modprobe vendor_wifi_vendor_data_file:dir search;
+allow vendor_modprobe vendor_wifi_vendor_data_file:file { getattr open read };
+allow vendor_modprobe sysfs_net:dir search;
+
+# Xiaomi RIL publishes the serial number (as stock)
+vendor_public_prop(vendor_sno_prop)
+set_prop(rild, vendor_sno_prop)
+# vendor.prop sets persist.vendor.camera.logLevel (vendor_camera_prop)
+set_prop(vendor_init, vendor_camera_prop)
+vendor_public_prop(vendor_deviceid_prop)
+set_prop(rild, vendor_deviceid_prop)
+
+# The 6.18 memory DVFS driver (memlat) recreates its per-CPU counters in the cpuhp kernel threads when CPUs come
+# back after suspend. Without this, CPUs 1-7 have no counters after the first suspend and memlat ignores them.
+allow kernel self:perf_event cpu;

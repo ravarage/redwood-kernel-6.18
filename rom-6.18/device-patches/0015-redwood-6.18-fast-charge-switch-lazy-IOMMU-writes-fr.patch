@@ -1,0 +1,126 @@
+From aaca1f841bf6e5248621f9403663d43c96256c76 Mon Sep 17 00:00:00 2001
+From: ravarage <noreply@localhost>
+Date: Sat, 28 Nov 2026 18:14:11 +0300
+Subject: [PATCH] redwood: 6.18 fast-charge switch + lazy IOMMU writes from
+ vendor init.target.rc; restricted property
+
+init.redwood_618.rc is on /product and runs as init, which may not write plain sysfs (init.te neverallow init
+sysfs:file write): both writes would have been denied. vendor_init (init.target.rc on /vendor) may. A vendor rc may only
+trigger on properties vendor_init can read (action_parser.cpp IsActionableProperty): redwood_fastchg_prop is now
+system_restricted_prop (public), get_prop for vendor_init, set_prop for devicesettings_app.
+---
+ .../settings/charging/FastChargeUtils.java    |  2 +-
+ rootdir/etc/init.redwood_618.rc               | 20 -------------------
+ rootdir/etc/init.target.rc                    | 20 +++++++++++++++++++
+ sepolicy/private/devicesettings_app.te        |  5 ++---
+ sepolicy/public/property.te                   |  4 ++++
+ sepolicy/vendor/vendor_init.te                |  3 +++
+ 6 files changed, 30 insertions(+), 24 deletions(-)
+ create mode 100644 sepolicy/public/property.te
+ create mode 100644 sepolicy/vendor/vendor_init.te
+
+diff --git a/parts/src/org/lineageos/settings/charging/FastChargeUtils.java b/parts/src/org/lineageos/settings/charging/FastChargeUtils.java
+index 86e41ee..18cf1af 100644
+--- a/parts/src/org/lineageos/settings/charging/FastChargeUtils.java
++++ b/parts/src/org/lineageos/settings/charging/FastChargeUtils.java
+@@ -16,7 +16,7 @@ import org.lineageos.settings.utils.FileUtils;
+ /**
+  * Xiaomi 67 W fast charging on the redwood 6.18 kernel.
+  *
+- * The switch is the persistent property {@link #PROP_ENABLED}; init (init.redwood_618.rc) writes it to the
++ * The switch is the persistent property {@link #PROP_ENABLED}; vendor_init (init.target.rc) writes it to the
+  * qcom_battmgr module parameter xm_fastchg_enable (0 = off, revokes a running fast charge at once) or
+  * xm_fastchg_rearm (1 = on, also clears an earlier safety-monitor trip). The app itself never writes sysfs.
+  *
+diff --git a/rootdir/etc/init.redwood_618.rc b/rootdir/etc/init.redwood_618.rc
+index 5d170b1..4d8a091 100644
+--- a/rootdir/etc/init.redwood_618.rc
++++ b/rootdir/etc/init.redwood_618.rc
+@@ -13,23 +13,3 @@ on early-init && property:ro.boot.redwood_618=0
+ # (redwood_ion) allocates from the same system heaps. Set before any media service starts.
+ on early-init && property:ro.boot.redwood_618=1
+     setprop debug.c2.use_dmabufheaps 0
+-
+-# 67 W fast charging switch: Settings > Battery > 67 W fast charging (XiaomiParts charging/FastChargeUtils sets
+-# persist.sys.redwood.fastchg). The 6.18 qcom_battmgr module (loaded at post-fs with xm_fastchg_enable=1) owns
+-# the Xiaomi fast-charge authentication: xm_fastchg_enable=0 revokes a running fast charge at once; writing
+-# xm_fastchg_rearm=1 enables it again and clears an earlier safety-monitor trip. Persistent properties load
+-# after the module, so these also restore the user's choice at every boot. The writes run as vendor_init.
+-on property:persist.sys.redwood.fastchg=0 && property:ro.boot.redwood_618=1
+-    write /sys/module/qcom_battmgr/parameters/xm_fastchg_enable 0
+-
+-on property:persist.sys.redwood.fastchg=1 && property:ro.boot.redwood_618=1
+-    write /sys/module/qcom_battmgr/parameters/xm_fastchg_rearm 1
+-
+-# UFS DMA in lazy IOMMU mode (flush queue) on 6.18. In the default strict mode every UFS completion waits for a
+-# synchronous SMMU TLB sync of ~1 ms in the interrupt handler (qcom_smmu_tlb_sync median 1030 us, scsi_dma_unmap
+-# 1858 us per request): /data reads took 3.4 ms instead of 0.5 ms and first app opens were 4-6x slower than 5.4.
+-# Lazy mode batches the TLB flushes and keeps unmapped IOVAs reserved until the flush, so a stale mapping cannot be
+-# reused (the 11-27 corruption class). Measured 2026-11-28 (FINDINGS 17:30): reads 3.4 -> 0.55 ms, first opens at 5.4
+-# level. One-way DMA -> DMA-FQ until reboot; only the UFS group (the controller is alone in it). Runs as vendor_init.
+-on early-init && property:ro.boot.redwood_618=1
+-    write /sys/devices/platform/soc/1d84000.ufshc/iommu_group/type DMA-FQ
+diff --git a/rootdir/etc/init.target.rc b/rootdir/etc/init.target.rc
+index 62fc361..b029cf1 100644
+--- a/rootdir/etc/init.target.rc
++++ b/rootdir/etc/init.target.rc
+@@ -242,3 +242,23 @@ service vendor.nv_mac /vendor/bin/nv_mac
+     user system
+     group system inet net_admin wifi net_raw
+     oneshot
++
++# 67 W fast charging switch: Settings > Battery > 67 W fast charging (XiaomiParts charging/FastChargeUtils sets
++# persist.sys.redwood.fastchg). The 6.18 qcom_battmgr module (loaded at post-fs with xm_fastchg_enable=1) owns
++# the Xiaomi fast-charge authentication: xm_fastchg_enable=0 revokes a running fast charge at once; writing
++# xm_fastchg_rearm=1 enables it again and clears an earlier safety-monitor trip. Persistent properties load
++# after the module, so these also restore the user's choice at every boot. The writes run as vendor_init (init.target.rc is on /vendor; init itself may not write plain sysfs).
++on property:persist.sys.redwood.fastchg=0 && property:ro.boot.redwood_618=1
++    write /sys/module/qcom_battmgr/parameters/xm_fastchg_enable 0
++
++on property:persist.sys.redwood.fastchg=1 && property:ro.boot.redwood_618=1
++    write /sys/module/qcom_battmgr/parameters/xm_fastchg_rearm 1
++
++# UFS DMA in lazy IOMMU mode (flush queue) on 6.18. In the default strict mode every UFS completion waits for a
++# synchronous SMMU TLB sync of ~1 ms in the interrupt handler (qcom_smmu_tlb_sync median 1030 us, scsi_dma_unmap
++# 1858 us per request): /data reads took 3.4 ms instead of 0.5 ms and first app opens were 4-6x slower than 5.4.
++# Lazy mode batches the TLB flushes and keeps unmapped IOVAs reserved until the flush, so a stale mapping cannot be
++# reused (the 11-27 corruption class). Measured 2026-11-28 (FINDINGS 17:30): reads 3.4 -> 0.55 ms, first opens at 5.4
++# level. One-way DMA -> DMA-FQ until reboot; only the UFS group (the controller is alone in it). vendor_init (this file is on /vendor; init itself may not write sysfs: init.te neverallow).
++on early-init && property:ro.boot.redwood_618=1
++    write /sys/devices/platform/soc/1d84000.ufshc/iommu_group/type DMA-FQ
+diff --git a/sepolicy/private/devicesettings_app.te b/sepolicy/private/devicesettings_app.te
+index 51ea52b..bf1a0cc 100644
+--- a/sepolicy/private/devicesettings_app.te
++++ b/sepolicy/private/devicesettings_app.te
+@@ -22,7 +22,6 @@ binder_call(devicesettings_app, gpuservice)
+ # Allow devicesettings_app to read and write to sysfs_thermal
+ allow devicesettings_app sysfs_thermal:{ file lnk_file } rw_file_perms;
+ 
+-# 67 W fast charging switch (parts charging/FastChargeUtils): the app only sets this property; the vendor init
+-# script (init.redwood_618.rc) writes it to the qcom_battmgr module parameters.
+-system_internal_prop(redwood_fastchg_prop)
++# 67 W fast charging switch (parts charging/FastChargeUtils): the app only sets this property (type in
++# public/property.te); the vendor init script init.target.rc writes it to the qcom_battmgr module parameters.
+ set_prop(devicesettings_app, redwood_fastchg_prop)
+diff --git a/sepolicy/public/property.te b/sepolicy/public/property.te
+new file mode 100644
+index 0000000..5959eb8
+--- /dev/null
++++ b/sepolicy/public/property.te
+@@ -0,0 +1,4 @@
++# 2026-11-28: Settings > Battery > 67 W fast charging (XiaomiParts). Set by devicesettings_app (system_ext);
++# read by vendor_init, whose init.target.rc triggers on it (a vendor rc may only trigger on properties vendor_init can
++# read: system/core/init/action_parser.cpp IsActionableProperty). restricted = vendor may read, never write.
++system_restricted_prop(redwood_fastchg_prop)
+diff --git a/sepolicy/vendor/vendor_init.te b/sepolicy/vendor/vendor_init.te
+new file mode 100644
+index 0000000..cac90cd
+--- /dev/null
++++ b/sepolicy/vendor/vendor_init.te
+@@ -0,0 +1,3 @@
++# 2026-11-28: init.target.rc triggers on persist.sys.redwood.fastchg (Settings > Battery > 67 W fast charging) and
++# writes the qcom_battmgr parameters; a vendor rc property trigger requires vendor_init to be able to read it.
++get_prop(vendor_init, redwood_fastchg_prop)
+-- 
+2.56.1
+

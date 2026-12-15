@@ -1,0 +1,65 @@
+From d80ca1300a51a0d8e83420c3a5fe27d0c7053a01 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Mon, 23 Nov 2026 20:08:10 +0300
+Subject: [PATCH] redwood: torch strength on 6.18: pick the flash LED node that
+ exists (5.4 or 6.18 spmi naming), label the 6.18 node
+
+Owner 20:00: on 6.18 the flashlight toggles but the brightness slider has no effect (the extension wrote to
+the 5.4-only sysfs path).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ camera/CameraProviderExtension.cpp | 14 ++++++++++----
+ sepolicy/vendor/genfs_contexts     |  4 ++++
+ 2 files changed, 14 insertions(+), 4 deletions(-)
+
+diff --git a/camera/CameraProviderExtension.cpp b/camera/CameraProviderExtension.cpp
+index 1bc56b3..5e0b2df 100644
+--- a/camera/CameraProviderExtension.cpp
++++ b/camera/CameraProviderExtension.cpp
+@@ -10,8 +10,14 @@
+ 
+ #define TORCH_BRIGHTNESS "brightness"
+ #define TORCH_MAX_BRIGHTNESS "max_brightness"
+-#define TOGGLE_SWITCH "/sys/devices/platform/soc/c440000.qcom,spmi/spmi-0/spmi0-02/c440000.qcom,spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:switch_0/brightness"
+-static std::string kTorchLedPath = "/sys/devices/platform/soc/c440000.qcom,spmi/spmi-0/spmi0-02/c440000.qcom,spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:torch_0";
++#include <unistd.h>
++
++// Flash LED node: 5.4 (msm spmi naming) or 6.18 (upstream spmi: c440000.spmi/spmi-0/0-02/...), whichever exists.
++#define LED_DIR_54 "/sys/devices/platform/soc/c440000.qcom,spmi/spmi-0/spmi0-02/c440000.qcom,spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/"
++#define LED_DIR_618 "/sys/devices/platform/soc/c440000.spmi/spmi-0/0-02/c440000.spmi:pmic@2:qcom,flash_led@ee00/leds/"
++static const std::string kLedDir = access(LED_DIR_618 "led:torch_0/brightness", F_OK) == 0 ? LED_DIR_618 : LED_DIR_54;
++static const std::string kToggleSwitch = kLedDir + "led:switch_0/brightness";
++static std::string kTorchLedPath = kLedDir + "led:torch_0";
+ 
+ /**
+  * Write value to path and close file.
+@@ -62,11 +68,11 @@ int32_t getTorchStrengthLevelExt() {
+ }
+ 
+ void setTorchStrengthLevelExt(int32_t torchStrength, bool enabled) {
+-    set(TOGGLE_SWITCH, 0);
++    set(kToggleSwitch, 0);
+     auto node = kTorchLedPath + "/" + TORCH_BRIGHTNESS;
+     set(node, torchStrength);
+     if (enabled)
+-        set(TOGGLE_SWITCH, 255);
++        set(kToggleSwitch, 255);
+ }
+ 
+ void setTorchModeExt(bool enabled) {
+diff --git a/sepolicy/vendor/genfs_contexts b/sepolicy/vendor/genfs_contexts
+index 598da61..aa43e38 100644
+--- a/sepolicy/vendor/genfs_contexts
++++ b/sepolicy/vendor/genfs_contexts
+@@ -70,3 +70,7 @@ genfscon sysfs /devices/platform/pmic-glink/pmic_glink.power-supply.0/power_supp
+ genfscon sysfs /devices/platform/pmic-glink/pmic_glink.power-supply.0/power_supply/qcom-battmgr-wls/wakeup u:object_r:sysfs_wakeup:s0
+ genfscon sysfs /devices/platform/pmic-glink/pmic_glink.power-supply.0/power_supply/qcom-battmgr-usb/wakeup u:object_r:sysfs_wakeup:s0
+ genfscon sysfs /devices/platform/pmic-glink/pmic_glink.ucsi.0/power_supply/ucsi-source-psy-pmic_glink.ucsi.01/wakeup u:object_r:sysfs_wakeup:s0
++# 6.18 flash LED (upstream spmi naming): torch strength / toggle from the camera provider extension
++genfscon sysfs /devices/platform/soc/c440000.spmi/spmi-0/0-02/c440000.spmi:pmic@2:qcom,flash_led@ee00/leds/led:torch_0/brightness u:object_r:sysfs_torch:s0
++genfscon sysfs /devices/platform/soc/c440000.spmi/spmi-0/0-02/c440000.spmi:pmic@2:qcom,flash_led@ee00/leds/led:torch_0/max_brightness u:object_r:sysfs_torch:s0
++genfscon sysfs /devices/platform/soc/c440000.spmi/spmi-0/0-02/c440000.spmi:pmic@2:qcom,flash_led@ee00/leds/led:switch_0/brightness u:object_r:sysfs_torch:s0
+-- 
+2.56.1
+

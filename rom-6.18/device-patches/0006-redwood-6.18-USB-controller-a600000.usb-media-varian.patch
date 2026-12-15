@@ -1,0 +1,54 @@
+From 665875f9bff22f28635eb91426b4da673d94f046 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Mon, 23 Nov 2026 19:58:37 +0300
+Subject: [PATCH] redwood: 6.18: USB controller a600000.usb, media variant
+ after vidc load, psy wakeup labels
+
+First 6.18 daily boot (owner 19:50: Hey Google, camera, most features work) had no USB
+(gadget HAL used the 5.4 UDC name), a camera crash in video mode (no camcorder profiles:
+_yupik_v0 picked before msm-vidc loaded) and system_suspend denials on the battmgr/UCSI
+supply wakeup sources.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ rootdir/etc/init.target.rc     | 9 +++++++++
+ sepolicy/vendor/genfs_contexts | 6 ++++++
+ 2 files changed, 15 insertions(+)
+
+diff --git a/rootdir/etc/init.target.rc b/rootdir/etc/init.target.rc
+index 594ad4f..f8435f2 100644
+--- a/rootdir/etc/init.target.rc
++++ b/rootdir/etc/init.target.rc
+@@ -99,6 +99,15 @@ on post-fs
+ # and keystore (qseecom), as in the tested RAM harness, which starts Android only after the chain.
+ on post-fs && property:ro.boot.redwood_618=1
+     exec u:r:vendor_modprobe:s0 -- /vendor/bin/redwood_618_load.sh
++    # msm-vidc is a module on 6.18 (just loaded): init.qti.media.sh's early-init run found no vidc sku_version and
++    # chose _yupik_v0, for which redwood ships no media_profiles/codecs XML -> camcorder profiles missing, the camera
++    # app crashed in video mode. Run it again now, same domain/user as its service, before post-fs-data copies the value.
++    exec u:r:vendor_qti_media:s0 media media -- /vendor/bin/init.qti.media.sh
++
++# 6.18: the UDC is a600000.usb (5.4: a600000.dwc3, vendor build.prop); the QTI gadget HAL reads vendor.usb.controller
++# once at start (setCurrentUsbFunctions failed, status 1 -> no USB at all on the first 6.18 daily boot)
++on early-init && property:ro.boot.redwood_618=1
++    setprop vendor.usb.controller a600000.usb
+ 
+ # 6.18 only: bind ath11k with the factory MAC once vendor.nv_mac (late_start oneshot) has written it
+ on property:init.svc.vendor.nv_mac=stopped && property:ro.boot.redwood_618=1
+diff --git a/sepolicy/vendor/genfs_contexts b/sepolicy/vendor/genfs_contexts
+index 0add7f7..598da61 100644
+--- a/sepolicy/vendor/genfs_contexts
++++ b/sepolicy/vendor/genfs_contexts
+@@ -64,3 +64,9 @@ genfscon sysfs /devices/platform/soc/soc:qcom,gpubw u:object_r:vendor_sysfs_msm_
+ genfscon sysfs /devices/platform/soc/soc:qcom,gpubw/devfreq u:object_r:vendor_sysfs_msm_subsys:s0
+ genfscon sysfs /module/ath11k/parameters/redwood_mac u:object_r:redwood_618_wlan_sysfs:s0
+ genfscon sysfs /bus/platform/drivers/ath11k/bind u:object_r:redwood_618_wlan_sysfs:s0
++# 6.18 power-supply wakeup sources (system_suspend reads them; the supply dirs above carry other labels)
++genfscon sysfs /devices/platform/pmic-glink/pmic_glink.power-supply.0/power_supply/usb/wakeup u:object_r:sysfs_wakeup:s0
++genfscon sysfs /devices/platform/pmic-glink/pmic_glink.power-supply.0/power_supply/qcom-battmgr-bat/wakeup u:object_r:sysfs_wakeup:s0
++genfscon sysfs /devices/platform/pmic-glink/pmic_glink.power-supply.0/power_supply/qcom-battmgr-wls/wakeup u:object_r:sysfs_wakeup:s0
++genfscon sysfs /devices/platform/pmic-glink/pmic_glink.power-supply.0/power_supply/qcom-battmgr-usb/wakeup u:object_r:sysfs_wakeup:s0
++genfscon sysfs /devices/platform/pmic-glink/pmic_glink.ucsi.0/power_supply/ucsi-source-psy-pmic_glink.ucsi.01/wakeup u:object_r:sysfs_wakeup:s0
+-- 
+2.56.1
+

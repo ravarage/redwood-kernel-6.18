@@ -1,0 +1,230 @@
+From 4748e81b1b9a77a1cc3275d9502875b2f6f4ddc1 Mon Sep 17 00:00:00 2001
+From: ravarage <noreply@localhost>
+Date: Wed, 25 Nov 2026 21:47:30 +0300
+Subject: [PATCH] redwood: zero-denial pass (6.18 daily): label HAL-read
+ properties, user-build debug-prop reads, hwservice contexts (DVS, diag),
+ vendor_init sets, USB IIO, CIT binder, camera app SP-HAL libs, zygote fonts,
+ bootanim colours/theme, odm marketname, ro.* build props;
+ ro.sf.blurs_are_expensive moved to product.prop
+
+---
+ configs/props/product.prop         |  3 ++
+ configs/props/vendor.prop          |  1 -
+ sepolicy/private/bootanim.te       |  2 ++
+ sepolicy/private/platform_app.te   |  3 ++
+ sepolicy/private/property_contexts | 44 ++++++++++++++++++++++++++++++
+ sepolicy/private/zygote.te         |  7 +++++
+ sepolicy/vendor/file_contexts      |  6 ++++
+ sepolicy/vendor/hwservice_contexts |  4 +++
+ sepolicy/vendor/property_contexts  | 19 +++++++++++++
+ sepolicy/vendor/redwood_denials.te | 36 ++++++++++++++++++++++++
+ 10 files changed, 124 insertions(+), 1 deletion(-)
+ create mode 100644 sepolicy/private/bootanim.te
+ create mode 100644 sepolicy/private/platform_app.te
+ create mode 100644 sepolicy/vendor/redwood_denials.te
+
+diff --git a/configs/props/product.prop b/configs/props/product.prop
+index 21d1d90..9655952 100644
+--- a/configs/props/product.prop
++++ b/configs/props/product.prop
+@@ -16,3 +16,6 @@ ro.lmk.swap_free_low_percentage=100
+ 
+ # Launcher (moved from vendor.prop: vendor_init may not set this system property)
+ ro.launcher.blur.appLaunch=0
++
++# SurfaceFlinger blur cost hint (moved from vendor.prop 2026-11-25: vendor_init may not set ro.sf.*, so it never applied)
++ro.sf.blurs_are_expensive=1
+diff --git a/configs/props/vendor.prop b/configs/props/vendor.prop
+index fc0dc7d..593ff62 100644
+--- a/configs/props/vendor.prop
++++ b/configs/props/vendor.prop
+@@ -172,7 +172,6 @@ ro.hardware.vulkan=adreno
+ debug.hwui.renderer=skiavk
+ ro.opengles.version=196610
+ debug.renderengine.backend=skiavkthreaded
+-ro.sf.blurs_are_expensive=1
+ ro.surface_flinger.enable_frame_rate_override=false
+ ro.surface_flinger.force_hwc_copy_for_virtual_displays=true
+ ro.surface_flinger.game_default_frame_rate_override=120
+diff --git a/sepolicy/private/bootanim.te b/sepolicy/private/bootanim.te
+new file mode 100644
+index 0000000..e15141f
+--- /dev/null
++++ b/sepolicy/private/bootanim.te
+@@ -0,0 +1,2 @@
++# 2026-11-25: DerpFest's boot animation picks its colours from the theme properties (read denied, ROM t)
++get_prop(bootanim, theme_prop)
+diff --git a/sepolicy/private/platform_app.te b/sepolicy/private/platform_app.te
+new file mode 100644
+index 0000000..618354d
+--- /dev/null
++++ b/sepolicy/private/platform_app.te
+@@ -0,0 +1,3 @@
++# 2026-11-25: DerpFest Settings stores the boot animation colours in persist.bootanim.color* (set denied, ROM t).
++# bootanim_system_prop is a system_restricted_prop: platform_app is a system domain.
++set_prop(platform_app, bootanim_system_prop)
+diff --git a/sepolicy/private/property_contexts b/sepolicy/private/property_contexts
+index e2a5cd2..4e5d32b 100644
+--- a/sepolicy/private/property_contexts
++++ b/sepolicy/private/property_contexts
+@@ -22,3 +22,47 @@ persist.camera.aiasd.isovalue  u:object_r:build_prop:s0 exact string
+ persist.camera.eebin.write     u:object_r:build_prop:s0 exact string
+ persist.offlinelog.kernel.size u:object_r:build_prop:s0 exact string
+ persist.offlinelog.logcat.size u:object_r:build_prop:s0 exact string
++
++# 2026-11-25: the ODM SKU build.prop (configs/sku/*_build.prop) sets ro.product.odm.marketname; unlabelled it
++# fell back to default_prop and vendor_init's set was denied. Label it like the other ro.product.odm.* props.
++ro.product.odm.marketname      u:object_r:build_odm_prop:s0 exact string
++
++# 2026-11-25 (ROM u): every set read-only property that still resolved to default_prop (getprop -Z on the
++# phone). Vendor HALs (camera, sensors, RIL) read some of them and were denied; the avc does not name the
++# property, so all are labelled like the other read-only build properties, readable by every domain.
++ro.allow.mock.location                               u:object_r:build_prop:s0 exact string
++ro.appcompat_override.ro.boot.verifiedbootstate      u:object_r:build_prop:s0 exact string
++ro.build.keys                                        u:object_r:build_prop:s0 exact string
++ro.build.uuid                                        u:object_r:build_prop:s0 exact string
++ro.build.version.known_codenames                     u:object_r:build_prop:s0 exact string
++ro.build.version.release_or_preview_display          u:object_r:build_prop:s0 exact string
++ro.build.version.sdk_full                            u:object_r:build_prop:s0 exact string
++ro.com.android.mobiledata                            u:object_r:build_prop:s0 exact string
++ro.com.google.clientidbase                           u:object_r:build_prop:s0 exact string
++ro.com.google.lens.oem_camera_package                u:object_r:build_prop:s0 exact string
++ro.face.sense_service                                u:object_r:build_prop:s0 exact string
++ro.input.video_enabled                               u:object_r:build_prop:s0 exact string
++ro.is_ever_orange                                    u:object_r:build_prop:s0 exact string
++ro.kernel.version                                    u:object_r:build_prop:s0 exact string
++ro.launcher.blur.appLaunch                           u:object_r:build_prop:s0 exact string
++ro.launcher.depth.widget                             u:object_r:build_prop:s0 exact string
++ro.lineage.device                                    u:object_r:build_prop:s0 exact string
++ro.media.recorder-max-base-layer-fps                 u:object_r:build_prop:s0 exact string
++ro.miui.notch                                        u:object_r:build_prop:s0 exact string
++ro.nfc.port                                          u:object_r:build_prop:s0 exact string
++ro.opa.eligible_device                               u:object_r:build_prop:s0 exact string
++ro.postinstall.fstab.prefix                          u:object_r:build_prop:s0 exact string
++ro.product.build.uuid                                u:object_r:build_prop:s0 exact string
++ro.product.build.version.sdk_full                    u:object_r:build_prop:s0 exact string
++ro.product.locale                                    u:object_r:build_prop:s0 exact string
++ro.secureboot.devicelock                             u:object_r:build_prop:s0 exact string
++ro.secureboot.lockstate                              u:object_r:build_prop:s0 exact string
++ro.sf.blurs_are_expensive                            u:object_r:build_prop:s0 exact string
++ro.support_one_handed_mode                           u:object_r:build_prop:s0 exact string
++ro.system.build.uuid                                 u:object_r:build_prop:s0 exact string
++ro.system.build.version.sdk_full                     u:object_r:build_prop:s0 exact string
++ro.system_dlkm.build.type                            u:object_r:build_prop:s0 exact string
++ro.system_ext.build.uuid                             u:object_r:build_prop:s0 exact string
++ro.system_ext.build.version.sdk_full                 u:object_r:build_prop:s0 exact string
++ro.warranty_bit                                      u:object_r:build_prop:s0 exact string
++ro.wifi.channels                                     u:object_r:build_prop:s0 exact string
+diff --git a/sepolicy/private/zygote.te b/sepolicy/private/zygote.te
+index c34ffc6..052002c 100644
+--- a/sepolicy/private/zygote.te
++++ b/sepolicy/private/zygote.te
+@@ -1,3 +1,10 @@
+ # App data isolation stats /data/fonts/files while specializing an app (getattr denied for
+ # com.facebook.katana, run j). Only getattr on the directory; no read or write.
+ allow zygote font_data_file:dir getattr;
++
++# 2026-11-25 (ROM t): app data isolation also lists /data/fonts/files and walks /data/app while specializing
++# an app (read on the font directory, search on the APK directory denied). Directory access only.
++allow zygote font_data_file:dir { open read search };
++allow zygote apk_data_file:dir search;
++# ...and then reads the updated font files themselves (getattr/read denied, ROM u). AOSP forbids only writes.
++allow zygote font_data_file:file r_file_perms;
+diff --git a/sepolicy/vendor/file_contexts b/sepolicy/vendor/file_contexts
+index 6ee56b8..8b125f5 100644
+--- a/sepolicy/vendor/file_contexts
++++ b/sepolicy/vendor/file_contexts
+@@ -68,3 +68,9 @@
+ /vendor/bin/nv_mac                                                        u:object_r:vendor_wcnss_service_exec:s0
+ # 6.18 module package: vendor_file, the only label vendor_modprobe may read and module_load (/vendor/etc is vendor_configs_file)
+ /vendor/etc/redwood_618(/.*)?                                              u:object_r:vendor_file:s0
++
++# 2026-11-25: the Xiaomi camera app (platform_app) loads the VPP HIDL client in-process (read denied on vendor_file)
++/vendor/lib(64)?/vendor\.qti\.hardware\.vpp@1\.[0-9]+\.so      u:object_r:same_process_hal_file:s0
++# and, through the VPP client, the vendor copies of the gralloc HIDL interface libraries (closure checked with readelf)
++/vendor/lib(64)?/android\.hardware\.graphics\.allocator@4\.0\.so  u:object_r:same_process_hal_file:s0
++/vendor/lib(64)?/android\.hardware\.graphics\.common@1\.[0-2]\.so  u:object_r:same_process_hal_file:s0
+diff --git a/sepolicy/vendor/hwservice_contexts b/sepolicy/vendor/hwservice_contexts
+index 9bae0de..6e06721 100644
+--- a/sepolicy/vendor/hwservice_contexts
++++ b/sepolicy/vendor/hwservice_contexts
+@@ -17,3 +17,7 @@ vendor.xiaomi.hardware.mlipay::IMlipayService                                 u:
+ 
+ # Sensors
+ vendor.xiaomi.hardware.citsensorservice::ICitSensorService                    u:object_r:vendor_hal_citsensorservice_xiaomi_hwservice:s0
++
++# 2026-11-25 zero-denial pass
++vendor.dolby.dvs::IDvs                         u:object_r:vendor_hal_dvs_hwservice:s0
++vendor.qti.diaghal::Idiag                      u:object_r:vendor_hal_diag_hwservice:s0
+diff --git a/sepolicy/vendor/property_contexts b/sepolicy/vendor/property_contexts
+index d735df0..beb4f30 100644
+--- a/sepolicy/vendor/property_contexts
++++ b/sepolicy/vendor/property_contexts
+@@ -24,3 +24,22 @@ ro.vendor.oem.imei             u:object_r:vendor_deviceid_prop:s0
+ ro.vendor.oem.meid             u:object_r:vendor_deviceid_prop:s0
+ persist.vendor.radio.imei      u:object_r:vendor_deviceid_prop:s0
+ persist.vendor.radio.meid      u:object_r:vendor_deviceid_prop:s0
++
++# 2026-11-25 zero-denial pass (6.18 daily ROM t capture). Names found with `getprop -Z` over the strings of the
++# HAL binaries: all resolved to default_prop (read denied for the reader).
++# Camera HAL: Vidhance stabilisation, Xiaomi EIS/OIS, camera logging, ArcSoft, LKL
++vendor.vidhance.                 u:object_r:vendor_camera_prop:s0
++vendor.xiaomi.ois.               u:object_r:vendor_camera_prop:s0
++vendor.xiaomi.eis.               u:object_r:vendor_camera_prop:s0
++vendor.camera.lkl.               u:object_r:vendor_camera_prop:s0
++persist.vendor.camlog.           u:object_r:vendor_camera_prop:s0
++persist.vendor.arcsoft.          u:object_r:vendor_camera_prop:s0
++# Sensors HAL
++vendor.slpi.ssrsimulate          u:object_r:vendor_sensors_prop:s0 exact string
++persist.vendor.debug.sensors.    u:object_r:vendor_sensors_prop:s0
++# RIL (qcrilNrd): region as stock, IMEI SV with the other device IDs, radio tunables
++ro.vendor.miui.build.region      u:object_r:vendor_miui_region_prop:s0 exact string
++ro.vendor.imeisv                 u:object_r:vendor_deviceid_prop:s0 exact string
++vendor.rild.libargs              u:object_r:vendor_radio_prop:s0 exact string
++persist.vendor.env.              u:object_r:vendor_radio_prop:s0
++persist.vendor.cb.               u:object_r:vendor_radio_prop:s0
+diff --git a/sepolicy/vendor/redwood_denials.te b/sepolicy/vendor/redwood_denials.te
+new file mode 100644
+index 0000000..9bf3f91
+--- /dev/null
++++ b/sepolicy/vendor/redwood_denials.te
+@@ -0,0 +1,36 @@
++# 2026-11-25 zero-denial pass on the 6.18 daily (ROM t capture). No dontaudit: every rule grants what the
++# component really does, matching stock where stock has a rule.
++
++# Property readers (labels in property_contexts; these were default_prop)
++get_prop(hal_camera_default, vendor_camera_prop)
++get_prop(rild, vendor_radio_prop)
++vendor_internal_prop(vendor_miui_region_prop)
++get_prop(rild, vendor_miui_region_prop)
++get_prop(rild, vendor_deviceid_prop)
++
++# QCOM grants these debug-property reads only on userdebug/eng; the readers look them up on user builds too
++get_prop(rild, vendor_pd_locater_dbg_prop)
++get_prop(vendor_hal_gnss_qti, vendor_pd_locater_dbg_prop)
++get_prop(vendor_hal_capabilityconfigstore_qti_default, vendor_cap_configstore_dbg_prop)
++get_prop(hal_wifi_default, persist_vendor_debug_wifi_prop)
++
++# vendor_init: IMS VT camera interface and mi_thermald data path set from vendor rc files;
++# copy_per_line /dev/cpuctl/tasks (init.lahaina.perf.rc) stats the source first
++set_prop(vendor_init, vendor_ims_prop)
++set_prop(vendor_init, vendor_thermal_prop)
++allow vendor_init cgroup:file getattr;
++
++# USB HAL reads the connector/charger IIO channels
++allow vendor_hal_usb_qti vendor_sysfs_iio:dir r_dir_perms;
++allow vendor_hal_usb_qti vendor_sysfs_iio:file r_file_perms;
++
++# Xiaomi CIT sensor service passes binder objects in its calls to system_server
++allow vendor_hal_citsensorservice_xiaomi_default system_server:binder transfer;
++allow system_server vendor_hal_citsensorservice_xiaomi_default:binder transfer;
++
++# HIDL services looked up without a context (default_android_hwservice): Dolby DVS registers/looks up its own
++# interface; dpmd probes the QTI diag HAL (absent on user builds: find returns no service)
++type vendor_hal_dvs_hwservice, hwservice_manager_type;
++type vendor_hal_diag_hwservice, hwservice_manager_type;
++add_hwservice(hal_dvs_default, vendor_hal_dvs_hwservice)
++allow vendor_dpmd vendor_hal_diag_hwservice:hwservice_manager find;
+-- 
+2.56.1
+

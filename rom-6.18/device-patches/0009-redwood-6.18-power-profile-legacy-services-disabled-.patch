@@ -1,0 +1,421 @@
+From 8628533de548ec8337b6035d71c4f948da46a5b6 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Tue, 24 Nov 2026 17:35:24 +0300
+Subject: [PATCH] redwood: 6.18: power profile, legacy services disabled on
+ 6.18, native BPF kver, wakeup labels, SDE load check
+
+---
+ configs/power/powerhint-6.18.json | 220 ++++++++++++++++++++++++++++++
+ device.mk                         |   3 +-
+ rootdir/bin/redwood_618_load.sh   |   1 +
+ rootdir/etc/init.qcom.rc          |  16 ++-
+ rootdir/etc/init.redwood_618.rc   |  32 +----
+ rootdir/etc/init.target.rc        |   9 ++
+ sepolicy/vendor/genfs_contexts    |  14 ++
+ sepolicy/vendor/redwood_618.te    |   3 +
+ 8 files changed, 270 insertions(+), 28 deletions(-)
+ create mode 100644 configs/power/powerhint-6.18.json
+
+diff --git a/configs/power/powerhint-6.18.json b/configs/power/powerhint-6.18.json
+new file mode 100644
+index 0000000..4cda71a
+--- /dev/null
++++ b/configs/power/powerhint-6.18.json
+@@ -0,0 +1,220 @@
++{
++  "Nodes": [
++    {
++      "Name": "CPULittleClusterMaxFreq",
++      "Path": "/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq",
++      "Values": [
++        "1804800",
++        "1516800"
++      ],
++      "DefaultIndex": 0,
++      "ResetOnInit": true
++    },
++    {
++      "Name": "CPULittleClusterMinFreq",
++      "Path": "/sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq",
++      "Values": [
++        "1804800",
++        "1651200",
++        "1324800",
++        "691200"
++      ],
++      "ResetOnInit": true
++    },
++    {
++      "Name": "CPUBigClusterMaxFreq",
++      "Path": "/sys/devices/system/cpu/cpu4/cpufreq/scaling_max_freq",
++      "Values": [
++        "2400000",
++        "1651200"
++      ],
++      "DefaultIndex": 0,
++      "ResetOnInit": true
++    },
++    {
++      "Name": "CPUBigClusterMinFreq",
++      "Path": "/sys/devices/system/cpu/cpu4/cpufreq/scaling_min_freq",
++      "Values": [
++        "2400000",
++        "1651200",
++        "1516800",
++        "1228800",
++        "691200"
++      ],
++      "ResetOnInit": true
++    },
++    {
++      "Name": "CPUBigPlusClusterMaxFreq",
++      "Path": "/sys/devices/system/cpu/cpu7/cpufreq/scaling_max_freq",
++      "Values": [
++        "2400000",
++        "1516800",
++        "1324800"
++      ],
++      "DefaultIndex": 0,
++      "ResetOnInit": true
++    },
++    {
++      "Name": "CPUBigPlusClusterMinFreq",
++      "Path": "/sys/devices/system/cpu/cpu7/cpufreq/scaling_min_freq",
++      "Values": [
++        "2400000",
++        "1324800",
++        "806400"
++      ],
++      "ResetOnInit": true
++    },
++    {
++      "Name": "UclampTAMin",
++      "Path": "/dev/cpuctl/top-app/cpu.uclamp.min",
++      "Values": [
++        "30",
++        "0"
++      ],
++      "DefaultIndex": 0,
++      "ResetOnInit": true
++    },
++    {
++      "Name": "GPUMaxFreq",
++      "Path": "/sys/class/kgsl/kgsl-3d0/max_pwrlevel",
++      "Values": [
++        "0",
++        "2"
++      ],
++      "Comments": [
++        "0 => 550000000",
++        "2 => 320000000"
++      ],
++      "DefaultIndex": 0,
++      "ResetOnInit": true
++    },
++    {
++      "Name": "GPUMinFreq",
++      "Path": "/sys/class/kgsl/kgsl-3d0/min_pwrlevel",
++      "Values": [
++        "0",
++        "1",
++        "3"
++      ],
++      "Comments": [
++        "0 => 550000000",
++        "1 => 450000000",
++        "3 => 180000000"
++      ],
++      "ResetOnInit": true
++    },
++    {
++      "Name": "GPUIdleTimer",
++      "Path": "/sys/class/kgsl/kgsl-3d0/idle_timer",
++      "Values": [
++        "10000",
++        "58"
++      ],
++      "ResetOnInit": true
++    },
++    {
++      "Name": "PowerHALMainState",
++      "Path": "vendor.powerhal.state",
++      "Values": [
++        "SUSTAINED_PERFORMANCE",
++        ""
++      ],
++      "Type": "Property"
++    },
++    {
++      "Name": "PowerHALRenderingState",
++      "Path": "vendor.powerhal.rendering",
++      "Values": [
++        "EXPENSIVE_RENDERING",
++        ""
++      ],
++      "Type": "Property"
++    }
++  ],
++  "Actions": [
++    {
++      "PowerHint": "INTERACTION",
++      "Node": "UclampTAMin",
++      "Duration": 58,
++      "Value": "30"
++    },
++    {
++      "PowerHint": "LAUNCH",
++      "Node": "CPUBigClusterMinFreq",
++      "Duration": 1000,
++      "Value": "2400000"
++    },
++    {
++      "PowerHint": "LAUNCH",
++      "Node": "CPUBigPlusClusterMinFreq",
++      "Duration": 1000,
++      "Value": "2400000"
++    },
++    {
++      "PowerHint": "LAUNCH",
++      "Node": "CPULittleClusterMinFreq",
++      "Duration": 1000,
++      "Value": "1804800"
++    },
++    {
++      "PowerHint": "LAUNCH",
++      "Node": "GPUIdleTimer",
++      "Duration": 1000,
++      "Value": "10000"
++    },
++    {
++      "PowerHint": "EXPENSIVE_RENDERING",
++      "Node": "PowerHALRenderingState",
++      "Duration": 0,
++      "Value": "EXPENSIVE_RENDERING"
++    },
++    {
++      "PowerHint": "EXPENSIVE_RENDERING",
++      "Node": "CPULittleClusterMinFreq",
++      "Duration": 0,
++      "Value": "1804800"
++    },
++    {
++      "PowerHint": "EXPENSIVE_RENDERING",
++      "Node": "CPUBigClusterMinFreq",
++      "Duration": 0,
++      "Value": "1651200"
++    },
++    {
++      "PowerHint": "EXPENSIVE_RENDERING",
++      "Node": "GPUMinFreq",
++      "Duration": 0,
++      "Value": "0"
++    },
++    {
++      "PowerHint": "SUSTAINED_PERFORMANCE",
++      "Node": "PowerHALMainState",
++      "Duration": 0,
++      "Value": "SUSTAINED_PERFORMANCE"
++    },
++    {
++      "PowerHint": "SUSTAINED_PERFORMANCE",
++      "Node": "CPUBigClusterMaxFreq",
++      "Duration": 0,
++      "Value": "1651200"
++    },
++    {
++      "PowerHint": "SUSTAINED_PERFORMANCE",
++      "Node": "CPUBigPlusClusterMaxFreq",
++      "Duration": 0,
++      "Value": "1516800"
++    },
++    {
++      "PowerHint": "SUSTAINED_PERFORMANCE",
++      "Node": "CPULittleClusterMaxFreq",
++      "Duration": 0,
++      "Value": "1516800"
++    },
++    {
++      "PowerHint": "SUSTAINED_PERFORMANCE",
++      "Node": "GPUMaxFreq",
++      "Duration": 0,
++      "Value": "2"
++    }
++  ]
++}
+diff --git a/device.mk b/device.mk
+index 2b8881a..54af673 100644
+--- a/device.mk
++++ b/device.mk
+@@ -437,7 +437,8 @@ PRODUCT_DEFAULT_PROPERTY_OVERRIDES += \
+     debug.hwui.use_hint_manager=true
+ 
+ PRODUCT_COPY_FILES += \
+-    $(LOCAL_PATH)/configs/power/powerhint.json:$(TARGET_COPY_OUT_VENDOR)/etc/powerhint.json
++    $(LOCAL_PATH)/configs/power/powerhint.json:$(TARGET_COPY_OUT_VENDOR)/etc/powerhint.json \
++    $(LOCAL_PATH)/configs/power/powerhint-6.18.json:$(TARGET_COPY_OUT_VENDOR)/etc/powerhint-6.18.json
+ 
+ $(call soong_config_set,power_libperfmgr,mode_extension_lib,//$(LOCAL_PATH):libperfmgr-ext-xiaomi)
+ 
+diff --git a/rootdir/bin/redwood_618_load.sh b/rootdir/bin/redwood_618_load.sh
+index 6b3357e..6a79f3f 100755
+--- a/rootdir/bin/redwood_618_load.sh
++++ b/rootdir/bin/redwood_618_load.sh
+@@ -55,6 +55,7 @@ for i in $(seq 1 150); do
+ done
+ grep -q '^qti_qmi_sensor ' /proc/modules || fail "audio/data module chain did not finish"
+ grep -q '^msm_drm ' /proc/modules || sh "$MOD_DIR/load-sde.sh" || fail "SDE module load failed"
++grep -q '^msm_drm ' /proc/modules || fail "SDE module did not register"
+ sh "$MOD_DIR/load-gpu.sh" || fail "GPU module load failed"
+ # normally already loaded at early-init by vendor_modprobe.sh (Keymaster needs them before post-fs)
+ grep -q '^qtee_shmbridge_redwood ' /proc/modules || insmod "$MOD_DIR/qtee_shmbridge_redwood.ko" || fail "QTEE bridge load failed"
+diff --git a/rootdir/etc/init.qcom.rc b/rootdir/etc/init.qcom.rc
+index 8945b2c..4fefeed 100644
+--- a/rootdir/etc/init.qcom.rc
++++ b/rootdir/etc/init.qcom.rc
+@@ -126,9 +126,15 @@ on boot
+     # Enable qcrild and data services
+     enable vendor.qcrild
+     enable vendor.qcrild2
+-    enable vendor.dataqti
+     enable vendor.dataadpl
+ 
++# Only the legacy kernel uses the downstream USB GSI control device.
++on boot && property:ro.boot.redwood_618=
++    enable vendor.dataqti
++
++on boot && property:ro.boot.redwood_618=0
++    enable vendor.dataqti
++
+ # msm specific files that need to be created on /data
+ on post-fs-data
+     mkdir /data/vendor/misc 01771 system system
+@@ -270,7 +276,15 @@ on property:sys.boot_completed=1
+     chmod 0664 /sys/devices/system/cpu/cpu7/cpufreq/schedutil/up_rate_limit_us
+     chmod 0664 /sys/devices/system/cpu/cpu7/cpufreq/schedutil/down_rate_limit_us
+ 
++# The 6.18 QRTR stack already provides its own name server.
++on early-init && property:ro.boot.redwood_618=
++    enable vendor.qrtr-ns
++
++on early-init && property:ro.boot.redwood_618=0
++    enable vendor.qrtr-ns
++
+ service vendor.qrtr-ns /vendor/bin/qrtr-ns -f
++    disabled
+     class core
+     user vendor_qrtr
+     group vendor_qrtr
+diff --git a/rootdir/etc/init.redwood_618.rc b/rootdir/etc/init.redwood_618.rc
+index 393588e..4d8a091 100644
+--- a/rootdir/etc/init.redwood_618.rc
++++ b/rootdir/etc/init.redwood_618.rc
+@@ -1,30 +1,10 @@
+-# Installed on /product so init runs it in its own context, not vendor_init:
+-# ro.bpf.kver_override has no property context (default_prop), which vendor_init
+-# may not set. 5.4 keeps 5.10.239 (as the old product.prop line did); a 6.18
+-# boot passes androidboot.bpf_kver_override=6.18.x on the kernel command line.
+-on early-init
+-    setprop ro.bpf.kver_override ${ro.boot.bpf_kver_override:-5.10.239}
++# Product init owns ro.bpf.kver_override. Keep the synthetic version for
++# the legacy 5.4 fallback; on 6.18 the BPF loader reads uname directly.
++on early-init && property:ro.boot.redwood_618=
++    setprop ro.bpf.kver_override 5.10.239
+ 
+-# 6.18 only (androidboot.redwood_618=1): the kernel runs the QRTR name server itself
+-# (net/qrtr/ns.c), so the vendor qrtr-ns cannot bind the control port and exits 1;
+-# init restarted it ~46 times per boot. Nothing changes on 5.4.
+-on property:ro.boot.redwood_618=1 && property:init.svc.vendor.qrtr-ns=restarting
+-    stop vendor.qrtr-ns
+-
+-# 6.18 only: qti (vendor.dataqti, enabled in init.qcom.rc) needs /dev/rmnet_ctrl from the 5.4
+-# USB GSI gadget function, which 6.18 does not have; it exits 255 in a loop (22x per boot). It runs ~10 s before
+-# each exit, so stopping at restarting still reached 4 exits (UPDATABLE_CRASHING, run 180636): stop it at start.
+-on property:ro.boot.redwood_618=1 && property:init.svc.vendor.dataqti=running
+-    stop vendor.dataqti
+-
+-# 6.18 only, without the msm_subsys compat (SUBSYS=0): pm-service finds no /dev/subsys_*
+-# and exits 255, pm-proxy follows (46/50x per boot). With SUBSYS=1 they run, so this never fires.
+-on property:ro.boot.redwood_618=1 && property:init.svc.vendor.per_mgr=restarting
+-    stop vendor.per_proxy
+-    stop vendor.per_mgr
+-
+-on property:ro.boot.redwood_618=1 && property:init.svc.vendor.per_proxy=restarting
+-    stop vendor.per_proxy
++on early-init && property:ro.boot.redwood_618=0
++    setprop ro.bpf.kver_override 5.10.239
+ 
+ # 6.18: this ROM's QTI media stack is ION-based (5.4 has no /dev/dma_heap, so Codec2 always runs in ION mode there).
+ # On 6.18 the ACK DMA-BUF heaps exist and vendor/build.prop forces debug.c2.use_dmabufheaps=1: the vendor Codec2
+diff --git a/rootdir/etc/init.target.rc b/rootdir/etc/init.target.rc
+index f8435f2..b20a380 100644
+--- a/rootdir/etc/init.target.rc
++++ b/rootdir/etc/init.target.rc
+@@ -108,6 +108,7 @@ on post-fs && property:ro.boot.redwood_618=1
+ # once at start (setCurrentUsbFunctions failed, status 1 -> no USB at all on the first 6.18 daily boot)
+ on early-init && property:ro.boot.redwood_618=1
+     setprop vendor.usb.controller a600000.usb
++    setprop vendor.powerhal.config powerhint-6.18.json
+ 
+ # 6.18 only: bind ath11k with the factory MAC once vendor.nv_mac (late_start oneshot) has written it
+ on property:init.svc.vendor.nv_mac=stopped && property:ro.boot.redwood_618=1
+@@ -213,7 +214,15 @@ service vendor.pd_mapper /vendor/bin/pd-mapper
+     user system
+     group system
+ 
++# Only the legacy kernel exposes the msm_subsys peripheral-manager ABI.
++on early-init && property:ro.boot.redwood_618=
++    enable vendor.per_mgr
++
++on early-init && property:ro.boot.redwood_618=0
++    enable vendor.per_mgr
++
+ service vendor.per_mgr /vendor/bin/pm-service
++    disabled
+     class core
+     user system
+     group system
+diff --git a/sepolicy/vendor/genfs_contexts b/sepolicy/vendor/genfs_contexts
+index aa43e38..7874729 100644
+--- a/sepolicy/vendor/genfs_contexts
++++ b/sepolicy/vendor/genfs_contexts
+@@ -67,9 +67,23 @@ genfscon sysfs /bus/platform/drivers/ath11k/bind u:object_r:redwood_618_wlan_sys
+ # 6.18 power-supply wakeup sources (system_suspend reads them; the supply dirs above carry other labels)
+ genfscon sysfs /devices/platform/pmic-glink/pmic_glink.power-supply.0/power_supply/usb/wakeup u:object_r:sysfs_wakeup:s0
+ genfscon sysfs /devices/platform/pmic-glink/pmic_glink.power-supply.0/power_supply/qcom-battmgr-bat/wakeup u:object_r:sysfs_wakeup:s0
++genfscon sysfs /devices/platform/pmic-glink/pmic_glink.power-supply.0/power_supply/battery/wakeup u:object_r:sysfs_wakeup:s0
+ genfscon sysfs /devices/platform/pmic-glink/pmic_glink.power-supply.0/power_supply/qcom-battmgr-wls/wakeup u:object_r:sysfs_wakeup:s0
+ genfscon sysfs /devices/platform/pmic-glink/pmic_glink.power-supply.0/power_supply/qcom-battmgr-usb/wakeup u:object_r:sysfs_wakeup:s0
+ genfscon sysfs /devices/platform/pmic-glink/pmic_glink.ucsi.0/power_supply/ucsi-source-psy-pmic_glink.ucsi.01/wakeup u:object_r:sysfs_wakeup:s0
++# 6.18 device wakeup sources read by system_suspend.
++genfscon sysfs /devices/platform/soc/17a10040.wifi/wakeup u:object_r:sysfs_wakeup:s0
++genfscon sysfs /devices/platform/soc/3700000.remoteproc/wakeup u:object_r:sysfs_wakeup:s0
++genfscon sysfs /devices/platform/soc/8a00000.remoteproc/wakeup u:object_r:sysfs_wakeup:s0
++genfscon sysfs /devices/platform/soc/9c0000.geniqup/990000.i2c/i2c-4/4-0028/wakeup u:object_r:sysfs_wakeup:s0
++genfscon sysfs /devices/platform/soc/a300000.remoteproc/wakeup u:object_r:sysfs_wakeup:s0
++genfscon sysfs /devices/platform/soc/a600000.usb/wakeup u:object_r:sysfs_wakeup:s0
++genfscon sysfs /devices/platform/soc/ae00000.qcom,mdss_mdp/wakeup u:object_r:sysfs_wakeup:s0
++genfscon sysfs /devices/platform/soc/c440000.spmi/spmi-0/0-00/c440000.spmi:pmic@0:pon@1300/c440000.spmi:pmic@0:pon@1300:pwrkey/wakeup u:object_r:sysfs_wakeup:s0
++genfscon sysfs /devices/platform/soc/c440000.spmi/spmi-0/0-00/c440000.spmi:pmic@0:rtc@6100/rtc/rtc0/alarmtimer.0.auto/wakeup u:object_r:sysfs_wakeup:s0
++genfscon sysfs /devices/platform/soc/c440000.spmi/spmi-0/0-00/c440000.spmi:pmic@0:rtc@6100/wakeup u:object_r:sysfs_wakeup:s0
++genfscon sysfs /devices/platform/soc/soc:fingerprint_goodix/wakeup u:object_r:sysfs_wakeup:s0
++genfscon sysfs "/devices/platform/soc/soc:qcom,msm-audio-apr/soc:qcom,msm-audio-apr:qcom,q6core-audio/soc:qcom,msm-audio-apr:qcom,q6core-audio:sound/Listen 2 Audio Service/wakeup" u:object_r:sysfs_wakeup:s0
+ # 6.18 flash LED (upstream spmi naming): torch strength / toggle from the camera provider extension
+ genfscon sysfs /devices/platform/soc/c440000.spmi/spmi-0/0-02/c440000.spmi:pmic@2:qcom,flash_led@ee00/leds/led:torch_0/brightness u:object_r:sysfs_torch:s0
+ genfscon sysfs /devices/platform/soc/c440000.spmi/spmi-0/0-02/c440000.spmi:pmic@2:qcom,flash_led@ee00/leds/led:torch_0/max_brightness u:object_r:sysfs_torch:s0
+diff --git a/sepolicy/vendor/redwood_618.te b/sepolicy/vendor/redwood_618.te
+index 587497c..3799f8b 100644
+--- a/sepolicy/vendor/redwood_618.te
++++ b/sepolicy/vendor/redwood_618.te
+@@ -15,6 +15,9 @@ allowxperm vendor_netmgrd self:netlink_route_socket nlmsg { 0x10-0x7a };
+ allowxperm vendor_fstman self:netlink_route_socket nlmsg { 0x10-0x7a };
+ allowxperm netutils_wrapper self:netlink_route_socket nlmsg { 0x10-0x7a };
+ 
++# ipacm queries link and address state on 6.18 (RTM_GETLINK and RTM_GETADDR).
++allowxperm hal_tetheroffload_default self:netlink_route_socket nlmsg { 0x12 0x16 };
++
+ # 6.18 Wi-Fi: redwood_618_wlan.sh reads the factory MAC written by vendor.nv_mac and binds the built-in ath11k
+ type redwood_618_wlan_sysfs, fs_type, sysfs_type;
+ allow vendor_modprobe redwood_618_wlan_sysfs:file { getattr open write };
+-- 
+2.56.1
+
