@@ -64,7 +64,7 @@ unless its own files say otherwise; their copyright notices are kept in the sour
 | Qualcomm open-source vendor drivers | Qualcomm / CodeLinaro (`git.codelinaro.org/clo/la`) | graphics-kernel (KGSL, `gfx-16.0`), display-drivers 12.13, mm-drivers 12.13, wlan platform 22.3, audio-kernel, camera-kernel, dataipa, video, securemsm, devicetree, `kernel/qcom` 6.12; ported to 6.18 here |
 | Vajra 5.4 redwood kernel | **genie1997** (Vajra kernel, the stock kernel of DerpFest redwood) | the 5.4 reference for every driver and the stock device tree (pins, rails, camera slots); FM driver port; the kernel we compared every behaviour against |
 | Vajra-Neo 6.12 redwood kernel | **genie1997** (`github.com/genie1997/android_kernel_xiaomi_redwood-6.12`) | port base for several techpacks (data/IPA, DCVS, mi_thermal, rq_stats, QTI SCM calls), redwood device-tree reference |
-| redwood 6.18 and 6.12 kernels | **suvojeet-sengupta** (`github.com/suvojeet-sengupta`: redwood-6.18-devicetrees, redwood-6.18-modules, redwood-6.12-kernel) | 6.18 device trees and modules: goodix fingerprint driver, rmnet_shs/rmnet_offload, an alternative msm-vidc, device-tree reference |
+| redwood 6.18 kernel | **suvojeet-sengupta** (`github.com/suvojeet-sengupta`: redwood-6.18-devicetrees, redwood-6.18-modules) | 6.18 device trees and modules: goodix fingerprint driver, rmnet_shs/rmnet_offload, an alternative msm-vidc, device-tree reference |
 | Xiaomi stock kernel and firmware (redwood, Android 14) | Xiaomi | reference only: decompiled stock modules (e.g. `goodix_core.ko`) to compare behaviour; vendor firmware and HALs stay on the phone and are not in this repository |
 | FocalTech FT3680 driver | FocalTech / Xiaomi (via the redwood vendor kernels) | `modules/touch-6.18` |
 | Awinic AW882xx amplifier and haptic drivers | Awinic (via the vendor kernels) | `modules/audio-6.18`, `modules/haptics-6.18` |
@@ -75,7 +75,7 @@ unless its own files say otherwise; their copyright notices are kept in the sour
 ### Thanks
 
 Special thanks to **genie1997** for the Vajra 5.4 and Vajra-Neo 6.12 redwood kernels, and to **suvojeet-sengupta**
-for the redwood 6.18 and 6.12 kernel work. This port could not have been done without their kernels: they were the
+for the redwood 6.18 kernel work. This port could not have been done without their kernels: they were the
 reference for every driver, every pin and every rail on this board.
 
 Port work: ravarage (owner), with AI coding assistants (Anthropic Claude, Xiaomi MiMo, and others) under the
