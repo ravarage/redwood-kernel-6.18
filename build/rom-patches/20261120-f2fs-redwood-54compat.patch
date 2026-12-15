@@ -1,0 +1,86 @@
+diff --git a/fs/f2fs/super.c b/fs/f2fs/super.c
+index ac11a7fe8..dc4734506 100644
+--- a/fs/f2fs/super.c
++++ b/fs/f2fs/super.c
+@@ -2829,6 +2829,38 @@ static int f2fs_enable_checkpoint(struct f2fs_sb_info *sbi)
+ 	return ret;
+ }
+ 
++/*
++ * Redwood (2026-11-20): the daily kernel of this phone is 5.4 and shares /data with this 6.18 kernel. A writable
++ * 6.18 mount must leave nothing that 5.4 cannot read. Fail closed: if the raw superblock has a feature bit 5.4 does
++ * not know (DEVICE_ALIAS, PACKED_SSA, ...) or COMPRESSION (the daily 5.4 config has no F2FS compression), or a
++ * geometry 5.4 rejects, the mount is forced read-only and a remount to rw is refused. Turn off with
++ * f2fs.redwood_54compat=0 on the command line only (0444).
++ */
++static bool redwood_54compat = true;
++module_param(redwood_54compat, bool, 0444);
++MODULE_PARM_DESC(redwood_54compat, "Redwood: allow rw only for F2FS images the daily 5.4 kernel can read (default Y)");
++
++#define REDWOOD_54_RW_FEATURES (F2FS_FEATURE_ENCRYPT | F2FS_FEATURE_BLKZONED | F2FS_FEATURE_ATOMIC_WRITE |	\
++	F2FS_FEATURE_EXTRA_ATTR | F2FS_FEATURE_PRJQUOTA | F2FS_FEATURE_INODE_CHKSUM |			\
++	F2FS_FEATURE_FLEXIBLE_INLINE_XATTR | F2FS_FEATURE_QUOTA_INO | F2FS_FEATURE_INODE_CRTIME |	\
++	F2FS_FEATURE_LOST_FOUND | F2FS_FEATURE_VERITY | F2FS_FEATURE_SB_CHKSUM | F2FS_FEATURE_CASEFOLD |	\
++	F2FS_FEATURE_RO)
++
++static const char *redwood_54_unsafe(struct f2fs_sb_info *sbi)
++{
++	struct f2fs_super_block *raw = F2FS_RAW_SUPER(sbi);
++	u32 feat = le32_to_cpu(raw->feature);
++
++	if (!redwood_54compat)
++		return NULL;
++	if (feat & ~REDWOOD_54_RW_FEATURES)
++		return "superblock feature the daily 5.4 kernel cannot use";
++	if (le32_to_cpu(raw->log_blocksize) != F2FS_BLKSIZE_BITS ||
++	    le32_to_cpu(raw->log_sectors_per_block) + le32_to_cpu(raw->log_sectorsize) != F2FS_BLKSIZE_BITS)
++		return "block geometry other than 4 KiB";
++	return NULL;
++}
++
+ static int __f2fs_remount(struct fs_context *fc, struct super_block *sb)
+ {
+ 	struct f2fs_sb_info *sbi = F2FS_SB(sb);
+@@ -2915,6 +2947,12 @@ static int __f2fs_remount(struct fs_context *fc, struct super_block *sb)
+ 		goto restore_opts;
+ 	}
+ 
++	if (f2fs_readonly(sb) && !(flags & SB_RDONLY) && redwood_54_unsafe(sbi)) {
++		f2fs_warn(sbi, "redwood 5.4-compat: %s: refusing remount rw", redwood_54_unsafe(sbi));
++		err = -EROFS;
++		goto restore_opts;
++	}
++
+ #ifdef CONFIG_QUOTA
+ 	if (!f2fs_readonly(sb) && (flags & SB_RDONLY)) {
+ 		err = dquot_suspend(sb, -1);
+@@ -3821,7 +3859,8 @@ static const struct fscrypt_operations f2fs_cryptops = {
+ 				  (int)offsetof(struct f2fs_inode_info, vfs_inode),
+ 	.needs_bounce_pages	= 1,
+ 	.has_32bit_inodes	= 1,
+-	.supports_subblock_data_units = 1,
++	/* Redwood: 5.4 rejects a nonzero log2_data_unit_size byte in v2 policies; keep new policies 5.4-readable */
++	.supports_subblock_data_units = 0,
+ 	.legacy_key_prefix	= "f2fs:",
+ 	.get_context		= f2fs_get_context,
+ 	.set_context		= f2fs_set_context,
+@@ -5113,6 +5152,19 @@ static int f2fs_fill_super(struct super_block *sb, struct fs_context *fc)
+ 
+ 	sb->s_fs_info = sbi;
+ 	sbi->raw_super = raw_super;
++
++	if (redwood_54compat) {
++		const char *why = redwood_54_unsafe(sbi);
++
++		if (why && !f2fs_readonly(sb)) {
++			f2fs_warn(sbi, "redwood 5.4-compat: %s (features 0x%x): mounting READ-ONLY",
++				  why, le32_to_cpu(raw_super->feature));
++			sb->s_flags |= SB_RDONLY;
++		} else if (!why) {
++			f2fs_info(sbi, "redwood 5.4-compat: features 0x%x OK for rw",
++				  le32_to_cpu(raw_super->feature));
++		}
++	}
+ 	sbi->max_atc_write_bio_size = UINT_MAX;
+ 
+ 	INIT_WORK(&sbi->s_error_work, f2fs_record_error_work);

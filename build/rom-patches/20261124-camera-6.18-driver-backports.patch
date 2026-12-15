@@ -1,0 +1,88 @@
+diff --git a/drivers/cam_core/cam_node.c b/drivers/cam_core/cam_node.c
+index af86369..63434c0 100644
+--- a/drivers/cam_core/cam_node.c
++++ b/drivers/cam_core/cam_node.c
+@@ -407,6 +407,7 @@ static int __cam_node_handle_release_dev(struct cam_node *node,
+ {
+ 	int rc = 0;
+ 	struct cam_context *ctx = NULL;
++	bool put_ctx = false;
+ 
+ 	if (!release)
+ 		return -EINVAL;
+@@ -439,16 +440,14 @@ static int __cam_node_handle_release_dev(struct cam_node *node,
+ 		if (rc)
+ 			CAM_ERR(CAM_CORE, "context release failed for node %s",
+ 				node->name);
++		put_ctx = true;
+ 	} else {
+ 		CAM_WARN(CAM_CORE,
+ 			"node %s context id %u state %d invalid to release hdl",
+ 			node->name, ctx->ctx_id, ctx->state);
+-		goto destroy_dev_hdl;
+ 	}
+ 
+-	cam_context_putref(ctx);
+-
+-destroy_dev_hdl:
++	/* Invalidate the handle before returning the context to the free list. */
+ 	rc = cam_destroy_device_hdl(release->dev_handle);
+ 	if (rc)
+ 		CAM_ERR(CAM_CORE, "destroy device hdl failed for node %s",
+@@ -460,6 +459,9 @@ destroy_dev_hdl:
+ 		node->name, ctx->ctx_id,
+ 		atomic_read(&(ctx->refcount.refcount.refs)));
+ 
++	if (put_ctx)
++		cam_context_putref(ctx);
++
+ 	return rc;
+ }
+ 
+diff --git a/drivers/cam_isp/isp_hw_mgr/hw_utils/cam_isp_packet_parser.c b/drivers/cam_isp/isp_hw_mgr/hw_utils/cam_isp_packet_parser.c
+index 91b6c25..4e6031d 100644
+--- a/drivers/cam_isp/isp_hw_mgr/hw_utils/cam_isp_packet_parser.c
++++ b/drivers/cam_isp/isp_hw_mgr/hw_utils/cam_isp_packet_parser.c
+@@ -668,6 +668,14 @@ int cam_isp_add_io_buffers(
+ 					return rc;
+ 				}
+ 
++				if (io_cfg[i].offsets[plane_id] >= size) {
++					CAM_ERR_RATE_LIMIT(CAM_ISP,
++						"invalid offset for plane%d: offset=%u size=%zu",
++						plane_id, io_cfg[i].offsets[plane_id],
++						size);
++					return -EINVAL;
++				}
++
+ 				/* need to update with offset */
+ 				io_addr[plane_id] +=
+ 						io_cfg[i].offsets[plane_id];
+@@ -829,6 +837,14 @@ int cam_isp_add_io_buffers(
+ 					return rc;
+ 				}
+ 
++				if (io_cfg[i].offsets[plane_id] >= size) {
++					CAM_ERR_RATE_LIMIT(CAM_ISP,
++						"invalid offset for plane%d: offset=%u size=%zu",
++						plane_id, io_cfg[i].offsets[plane_id],
++						size);
++					return -EINVAL;
++				}
++
+ 				/* need to update with offset */
+ 				io_addr[plane_id] +=
+ 						io_cfg[i].offsets[plane_id];
+diff --git a/drivers/cam_req_mgr/cam_req_mgr_core.c b/drivers/cam_req_mgr/cam_req_mgr_core.c
+index d7a681c..7807283 100644
+--- a/drivers/cam_req_mgr/cam_req_mgr_core.c
++++ b/drivers/cam_req_mgr/cam_req_mgr_core.c
+@@ -231,7 +231,7 @@ static void __cam_req_mgr_find_dev_name(
+ 					req_id, link->link_hdl, pd,
+ 					dev->dev_info.name, link->open_req_cnt);
+ 			else
+-				CAM_INFO(CAM_CRM,
++				CAM_INFO_RATE_LIMIT(CAM_CRM,
+ 					"Skip Frame: req: %lld not ready on link: 0x%x for pd: %d dev: %s open_req count: %d",
+ 					req_id, link->link_hdl, pd,
+ 					dev->dev_info.name, link->open_req_cnt);

@@ -1,0 +1,86 @@
+From 2df8a4f39b72df2349f6cc65132bd6555c14d44c Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Thu, 29 Oct 2026 19:05:16 +0300
+Subject: [PATCH 041/180] redwood m3l: battmgr: Xiaomi battery property ids
+ (BATT_CONSTANT_CURRENT at 12)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit b71d35ee33ba4415206fa2a750bc345e270b4ee9)
+---
+ .../boot/dts/qcom/sm7325-xiaomi-redwood.dts    |  2 ++
+ drivers/power/supply/qcom_battmgr.c            | 18 ++++++++++++++++++
+ 2 files changed, 20 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index a7920d8611910..1cc78af4d2f47 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -48,6 +48,8 @@ aliases {
+ 	/* m3l: battery manager on the ADSP (qcom_battmgr); no USB-C connector/UCSI yet */
+ 	pmic-glink {
+ 		compatible = "qcom,qcm6490-pmic-glink", "qcom,pmic-glink";
++		/* Xiaomi battery fw: BATT_CONSTANT_CURRENT at id 12 (qti_battery_charger.c) */
++		xiaomi,battmgr-constant-current-id;
+ 		#address-cells = <1>;
+ 		#size-cells = <0>;
+ 	};
+diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_battmgr.c
+index ff77dba29a3ef..499fa43fe12dc 100644
+--- a/drivers/power/supply/qcom_battmgr.c
++++ b/drivers/power/supply/qcom_battmgr.c
+@@ -8,6 +8,7 @@
+ #include <linux/module.h>
+ #include <linux/mutex.h>
+ #include <linux/nvmem-consumer.h>
++#include <linux/of.h>
+ #include <linux/of_device.h>
+ #include <linux/power_supply.h>
+ #include <linux/property.h>
+@@ -314,6 +315,12 @@ struct qcom_battmgr {
+ 
+ 	enum qcom_battmgr_variant variant;
+ 
++	/*
++	 * Xiaomi battery firmware has an extra BATT_CONSTANT_CURRENT at id 12,
++	 * so battery property ids from BATT_TEMP up are one higher.
++	 */
++	bool xiaomi_bat_ids;
++
+ 	struct power_supply *ac_psy;
+ 	struct power_supply *bat_psy;
+ 	struct power_supply *usb_psy;
+@@ -364,6 +371,10 @@ static int qcom_battmgr_request(struct qcom_battmgr *battmgr, void *data, size_t
+ static int qcom_battmgr_request_property(struct qcom_battmgr *battmgr, int opcode,
+ 					 int property, u32 value)
+ {
++	if (battmgr->xiaomi_bat_ids && property >= BATT_TEMP &&
++	    (opcode == BATTMGR_BAT_PROPERTY_GET || opcode == BATTMGR_BAT_PROPERTY_SET))
++		property++;
++
+ 	struct qcom_battmgr_property_request request = {
+ 		.hdr.owner = cpu_to_le32(PMIC_GLINK_OWNER_BATTMGR),
+ 		.hdr.type = cpu_to_le32(PMIC_GLINK_REQ_RESP),
+@@ -1385,6 +1396,11 @@ static void qcom_battmgr_sm8350_callback(struct qcom_battmgr *battmgr,
+ 	switch (opcode) {
+ 	case BATTMGR_BAT_PROPERTY_GET:
+ 		property = le32_to_cpu(resp->intval.property);
++		if (battmgr->xiaomi_bat_ids && property >= BATT_TEMP) {
++			if (property == BATT_TEMP)
++				break;	/* BATT_CONSTANT_CURRENT */
++			property--;
++		}
+ 		if (property == BATT_MODEL_NAME) {
+ 			if (payload_len != sizeof(resp->strval)) {
+ 				dev_warn(battmgr->dev,
+@@ -1659,6 +1675,8 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
+ 		battmgr->variant = (unsigned long)match->data;
+ 	else
+ 		battmgr->variant = QCOM_BATTMGR_SM8350;
++	battmgr->xiaomi_bat_ids = of_property_read_bool(dev->parent->of_node,
++							"xiaomi,battmgr-constant-current-id");
+ 
+ 	ret = qcom_battmgr_charge_control_thresholds_init(battmgr);
+ 	if (ret < 0)
+-- 
+2.56.1
+

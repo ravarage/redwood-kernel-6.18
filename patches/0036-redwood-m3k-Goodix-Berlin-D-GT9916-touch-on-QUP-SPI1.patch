@@ -1,0 +1,117 @@
+From a1f9d349ad91557a607e2c29a3681b13b239682b Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Thu, 29 Oct 2026 18:46:28 +0300
+Subject: [PATCH 036/180] redwood m3k: Goodix Berlin-D (GT9916) touch on QUP
+ SPI13
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 4a5333b4cf3107ed7d804ab7c82d70df4fe1347e)
+---
+ .../boot/dts/qcom/sm7325-xiaomi-redwood.dts   | 61 +++++++++++++++++++
+ arch/arm64/configs/redwood_m3k.fragment       |  4 ++
+ 2 files changed, 65 insertions(+)
+ create mode 100644 arch/arm64/configs/redwood_m3k.fragment
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index df74a10a159b9..8e7074ed56b9c 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -151,6 +151,17 @@ dfps_data_mem: dfps@e3300000 {
+ 		};
+ 	};
+ 
++	/* m3k: touch avdd, enabled by tlmm 107 (stock goodix,avdd-gpio) */
++	ts_avdd: ts-avdd-regulator {
++		compatible = "regulator-fixed";
++		regulator-name = "ts_avdd";
++		gpio = <&tlmm 107 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		startup-delay-us = <3000>;
++		pinctrl-0 = <&ts_avdd_en>;
++		pinctrl-names = "default";
++	};
++
+ 	vph_pwr: vph-pwr-regulator {
+ 		compatible = "regulator-fixed";
+ 		regulator-name = "vph_pwr";
+@@ -250,6 +261,14 @@ vreg_l10c_0p88: ldo10 {
+ 						   RPMH_REGULATOR_MODE_HPM>;
+ 		};
+ 
++		/* m3k: touch vddio (stock vdd-supply = L2C, 1.8 V on the ROM) */
++		vreg_l2c_1p8: ldo2 {
++			regulator-name = "vreg_l2c_1p8";
++			regulator-min-microvolt = <1800000>;
++			regulator-max-microvolt = <1800000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++		};
++
+ 		/* m3j: panel vddio (stock L12C 1.8 V) */
+ 		vreg_l12c_1p8: ldo12 {
+ 			regulator-name = "vreg_l12c_1p8";
+@@ -384,6 +403,21 @@ &gcc {
+ &tlmm {
+ 	gpio-reserved-ranges = <32 2>, <48 4>, <56 4>;
+ 
++	/* m3k: touch reset / irq / avdd enable (stock gpio105 / gpio81 / gpio107) */
++	ts_avdd_en: ts-avdd-en-state {
++		pins = "gpio107";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
++	ts_irq_reset: ts-irq-reset-state {
++		pins = "gpio81", "gpio105";
++		function = "gpio";
++		drive-strength = <8>;
++		bias-pull-up;
++	};
++
+ 	/* stock sde_dsi_active: gpio44 8 mA, no pull */
+ 	panel_reset_active: panel-reset-active-state {
+ 		pins = "gpio44";
+@@ -812,3 +846,30 @@ &gfx_0_tbu {
+ &gfx_1_tbu {
+ 	status = "disabled";
+ };
++
++/* m3k: Goodix Berlin-D (GT9916) touch on QUP SPI13 (stock xiaomi_m20_touch@0, goodix,brl-d) */
++&qupv3_id_1 {
++	status = "okay";
++};
++
++&spi13 {
++	status = "okay";
++
++	touchscreen@0 {
++		compatible = "goodix,gt9916";
++		reg = <0>;
++		spi-max-frequency = <5000000>;
++
++		interrupts-extended = <&tlmm 81 IRQ_TYPE_LEVEL_LOW>;
++		reset-gpios = <&tlmm 105 GPIO_ACTIVE_LOW>;
++
++		avdd-supply = <&ts_avdd>;
++		vddio-supply = <&vreg_l2c_1p8>;
++
++		touchscreen-size-x = <10800>;
++		touchscreen-size-y = <24000>;
++
++		pinctrl-0 = <&ts_irq_reset>;
++		pinctrl-names = "default";
++	};
++};
+diff --git a/arch/arm64/configs/redwood_m3k.fragment b/arch/arm64/configs/redwood_m3k.fragment
+new file mode 100644
+index 0000000000000..49404330507f0
+--- /dev/null
++++ b/arch/arm64/configs/redwood_m3k.fragment
+@@ -0,0 +1,4 @@
++# m3k: touch (Goodix Berlin-D = GT9916 on QUP SPI13), modules loaded after adb
++CONFIG_QCOM_GPI_DMA=m
++CONFIG_SPI_QCOM_GENI=m
++CONFIG_TOUCHSCREEN_GOODIX_BERLIN_SPI=m
+-- 
+2.56.1
+

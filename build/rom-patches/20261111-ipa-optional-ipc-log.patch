@@ -1,0 +1,19 @@
+diff --git a/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa.c b/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa.c
+index f4462be..58e3f8c 100644
+--- a/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa.c
++++ b/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa.c
+@@ -8758,8 +8758,12 @@ static int ipa3_post_init(const struct ipa3_plat_drv_res *resource_p,
+ 	ipa_ssr_driver_dump_init();
+ 	ipa_ssr_driver_dump_register_region("ipa_ctx", ipa3_ctx,
+ 	 sizeof(struct ipa3_context));
+-	ipa_ssr_driver_dump_register_region("ipc_logs", ipa3_ctx->logbuf,
+-	((struct ipc_log_context *)(ipa3_ctx->logbuf))->write_avail);
++	/* IPC logging is optional (the 6.18 compatibility provider returns NULL).
++	 * Keep the normal data path usable when there is no log buffer to dump.
++	 */
++	if (ipa3_ctx->logbuf)
++		ipa_ssr_driver_dump_register_region("ipc_logs", ipa3_ctx->logbuf,
++		((struct ipc_log_context *)(ipa3_ctx->logbuf))->write_avail);
+ 	ipa_ssr_driver_dump_register_region("gsi_ctx", gsi_ctx, sizeof(struct gsi_ctx));
+ 
+ #ifdef CONFIG_IPA_RTP

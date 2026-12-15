@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+#include "sm7325-xiaomi-redwood.dts"
+#include "sm7325-redwood-hwkm-probe.dtsi"
+
+&ice {
+	compatible = "xiaomi,redwood-ice-hwkm-v1", "qcom,inline-crypto-engine";
+	reg = <0 0x01d88000 0 0x8000>, <0 0x01d90000 0 0x9000>;
+	reg-names = "ice", "hwkm_slave";
+	status = "okay";
+};
+
+&ufs_mem_hc {
+	qcom,ice = <&ice>;
+};

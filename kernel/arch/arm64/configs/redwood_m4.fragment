@@ -1,0 +1,53 @@
+# m4: what the ROM's Android userspace needs on top of the bring-up kernel.
+# F2FS stays off on purpose: the test kernel must not be able to mount the real /data.
+CONFIG_FTRACE=y
+CONFIG_ENABLE_DEFAULT_TRACERS=y
+# CONFIG_FUNCTION_TRACER is not set
+# CONFIG_FUNCTION_GRAPH_TRACER is not set
+# CONFIG_DYNAMIC_FTRACE is not set
+# CONFIG_STACK_TRACER is not set
+CONFIG_ANDROID_BINDER_IPC=y
+CONFIG_ANDROID_BINDERFS=y
+CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"
+CONFIG_NETFILTER=y
+CONFIG_EROFS_FS=y
+CONFIG_HID=y
+CONFIG_TMPFS_XATTR=y
+CONFIG_TMPFS_POSIX_ACL=y
+# 7.8 MB of debug metadata; ABL limits the kernel runtime size to 0x2aa5000
+# CONFIG_DEBUG_INFO_BTF is not set
+CONFIG_DMABUF_HEAPS_SYSTEM=y
+CONFIG_REDWOOD_ION=y
+CONFIG_REDWOOD_WLAN_CTRL=y
+# IR blaster (ir-spi-led on spi15, stock node in rom-live.dts:15143)
+CONFIG_IR_SPI=y
+# Venus video codec (mainline qcom,sc7280-venus; node already in sc7280.dtsi)
+CONFIG_VIDEO_QCOM_VENUS=y
+# NFC: QTI SN1xx char driver /dev/nq-nci (stock drivers/nfc/qti, no NFC core needed)
+CONFIG_NFC_QTI_I2C=y
+# Haptics: awinic hv (stock techpack/vibrator/hv_haptics, aw869x+aw8692x)
+CONFIG_AWINIC_VIBRATOR=y
+# socinfo stand-in: /sys/devices/soc0 for the QTI audio HAL
+CONFIG_REDWOOD_SOCINFO=y
+# qfprom fuse stand-in: soc:qfprom@0 for the display HAL frame-rate read
+CONFIG_REDWOOD_QFPROM=y
+# voice mixer control stubs: the QTI audio HAL SEGVs without the stock
+# "CVD Version" / Voice * / Voip * controls (see sound/soc/qcom/redwood-voice-stub.c)
+CONFIG_SND_SOC_REDWOOD_VOICE_STUB=y
+# audio calibration stand-in: /dev/msm_audio_cal for libacdbloader's init
+# (see drivers/misc/redwood-audio-cal.c)
+CONFIG_REDWOOD_AUDIO_CAL=y
+# real-time audio calibration stub: /dev/msm_rtac for libacdbrtac.so
+# (see drivers/misc/redwood-rtac.c)
+CONFIG_REDWOOD_RTAC=y
+# m4-sim item A: UIO sharedmem for the modem NV storage (rmt_storage reads
+# /sys/class/uio/uioN and mmaps /dev/uioN; stock drivers/uio/msm_sharedmem)
+CONFIG_UIO_MSM_SHAREDMEM=y
+# m4 SIM: QTI netmgr (qcrild/netmgrd/dataqti) opens AF_TIPC sockets; =m was never loaded -> netmgr_tipc_init fails -> qcrild aborts (boot30)
+CONFIG_TIPC=y
+# m4-ipa: mainline sc7280 IPA v4.11 (modem data path; modem crashes in enl2_dl without it)
+CONFIG_QCOM_IPA=y
+# 2026-11-25 daily perf: CASS task placement (as the Vajra 5.4 kernel the ROM ran on; kernel/sched/cass.c)
+CONFIG_SCHED_CASS=y
+# 2026-11-25 daily perf: the Vajra 5.4 performance boot flags, built in (redwood ABL drops header extra_cmdline past 512 bytes)
+CONFIG_CMDLINE="console=ttynull stack_depot_disable=on cgroup_disable=pressure kasan.stacktrace=off kvm-arm.mode=protected bootconfig rcupdate.rcu_expedited=1 rcu_nocbs=0-7 noirqdebug ufs_qcom.redwood_hardirq_compl=0"

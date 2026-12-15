@@ -1,0 +1,52 @@
+From 4761b4042354b870efadb8b9954a78b7d6179b41 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 5 Dec 2026 18:19:03 +0300
+Subject: [PATCH 142/180] redwood: sysfb: accept XBGR8888 (Android recovery
+ minui), convert by R/B swap
+
+ROM recovery minui (ro.minui.pixel_format=RGBX_8888) only does
+drmModeAddFB2(XBGR8888); simpledrm offered only XRGB8888, so the 6.18
+recovery stayed on a grey screen.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/gpu/drm/drm_format_helper.c       | 5 +++++
+ drivers/gpu/drm/sysfb/drm_sysfb_modeset.c | 6 ++++++
+ 2 files changed, 11 insertions(+)
+
+diff --git a/drivers/gpu/drm/drm_format_helper.c b/drivers/gpu/drm/drm_format_helper.c
+index 006836554cc2f..c25e2a2298222 100644
+--- a/drivers/gpu/drm/drm_format_helper.c
++++ b/drivers/gpu/drm/drm_format_helper.c
+@@ -1247,6 +1247,11 @@ int drm_fb_blit(struct iosys_map *dst, const unsigned int *dst_pitch, uint32_t d
+ 			drm_fb_xrgb8888_to_rgb332(dst, dst_pitch, src, fb, clip, state);
+ 			return 0;
+ 		}
++	} else if (fb_format == DRM_FORMAT_XBGR8888 &&
++		   (dst_format == DRM_FORMAT_XRGB8888 || dst_format == DRM_FORMAT_ARGB8888)) {
++		/* swapping R and B is its own inverse; alpha is set opaque */
++		drm_fb_xrgb8888_to_xbgr8888(dst, dst_pitch, src, fb, clip, state);
++		return 0;
+ 	}
+ 
+ 	drm_warn_once(fb->dev, "No conversion helper from %p4cc to %p4cc found.\n",
+diff --git a/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c b/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
+index ddb4a7523ee61..191673b73127f 100644
+--- a/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
++++ b/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
+@@ -129,6 +129,12 @@ size_t drm_sysfb_build_fourcc_list(struct drm_device *dev,
+ 	 */
+ 	static const u32 extra_fourccs[] = {
+ 		DRM_FORMAT_XRGB8888,
++		/*
++		 * redwood: Android recovery (minui, ro.minui.pixel_format=RGBX_8888)
++		 * only uses XBGR8888; without it drmModeAddFB2 fails and the
++		 * recovery screen stays blank.
++		 */
++		DRM_FORMAT_XBGR8888,
+ 	};
+ 	static const size_t extra_nfourccs = ARRAY_SIZE(extra_fourccs);
+ 
+-- 
+2.56.1
+

@@ -1,0 +1,22 @@
+# redwood 6.18: touch for the FocalTech panel variant (FT3680 on SPI) + the Xiaomi touch
+# interface, from the Vajra-Neo 6.12 techpack/touch. The Goodix variant uses the mainline
+# goodix_berlin driver in the kernel tree, so the Neo Goodix driver is not built here.
+ccflags-y += -I$(src) -DCONFIG_QCOM_PANEL_EVENT_NOTIFIER=1
+
+# Qualcomm panel event notifier (qcom-6.12 drivers/soc/qcom): the touch driver registers
+# for panel blank/unblank. The SDE port must be built with the same option to send events.
+obj-m += panel_event_notifier.o
+
+obj-m += xiaomi_touch.o
+xiaomi_touch-y := xiaomi/xiaomi_touch.o
+
+obj-m += focaltech_touch.o
+focaltech_touch-y := \
+	focaltech_3680/focaltech_core.o \
+	focaltech_3680/focaltech_ex_fun.o \
+	focaltech_3680/focaltech_ex_mode.o \
+	focaltech_3680/focaltech_gesture.o \
+	focaltech_3680/focaltech_esdcheck.o \
+	focaltech_3680/focaltech_point_report_check.o \
+	focaltech_3680/focaltech_flash.o \
+	focaltech_3680/focaltech_spi.o

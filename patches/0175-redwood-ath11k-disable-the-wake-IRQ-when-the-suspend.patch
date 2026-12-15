@@ -1,0 +1,30 @@
+From 4ba58638f72a75b6b3d22a8c11a426d4af068d4b Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sun, 13 Dec 2026 19:54:09 +0300
+Subject: [PATCH 175/180] redwood: ath11k: disable the wake IRQ when the
+ suspend message fails
+
+Same fix as posted upstream on 2026-09-10 ("wifi: ath11k: disable wake
+IRQ on AHB suspend failure"): the WoW error path never calls
+ath11k_ahb_hif_resume(), so enable_irq_wake() stayed unbalanced.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/net/wireless/ath/ath11k/ahb.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/drivers/net/wireless/ath/ath11k/ahb.c b/drivers/net/wireless/ath/ath11k/ahb.c
+index b6bcc1d2356fa..cf80379bed913 100644
+--- a/drivers/net/wireless/ath/ath11k/ahb.c
++++ b/drivers/net/wireless/ath/ath11k/ahb.c
+@@ -818,6 +818,7 @@ static int ath11k_ahb_hif_suspend(struct ath11k_base *ab)
+ 					  ATH11K_AHB_SMP2P_SMEM_VALUE_MASK, value);
+ 	if (ret) {
+ 		ath11k_err(ab, "failed to send smp2p power save enter cmd :%d\n", ret);
++		disable_irq_wake(wake_irq);
+ 		return ret;
+ 	}
+ 
+-- 
+2.56.1
+

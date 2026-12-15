@@ -1,0 +1,57 @@
+From 238ffafdf8370e85dedfe158db4be3a92ea8918d Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Mon, 23 Nov 2026 21:15:07 +0300
+Subject: [PATCH 111/180] arm64: dts: redwood: reboot reasons via reboot-mode +
+ PMK8350 SDAM (daily)
+
+ on the 6.18 daily booted Android: reboot-mode and the SDAM holding the
+reboot-reason cell were disabled for milestone 1, and NVMEM_REBOOT_MODE/NVMEM_SPMI_SDAM were off.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 759247cda524f4b09092c639bbd0658920daadb0)
+---
+ arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts | 7 +++++--
+ arch/arm64/configs/redwood_m1.fragment             | 4 ++++
+ 2 files changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 2dbb8a695872e..e82ca49122fcf 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -89,8 +89,10 @@ smp2p-mpss {
+ 		status = "okay";
+ 	};
+ 
++	/* daily (2026-11-23): reboot reasons for ABL (bootloader/recovery) in PMK8350 SDAM 0x7100+0x48, as on stock 5.4;
++	 * was disabled for milestone 1 (no PMIC writes). `adb reboot bootloader` booted Android instead of fastboot. */
+ 	reboot-mode {
+-		status = "disabled";
++		status = "okay";
+ 	};
+ 
+ 	chosen {
+@@ -837,7 +839,8 @@ &pmk8350_sdam_1 {
+ };
+ 
+ &pmk8350_sdam_2 {
+-	status = "disabled";
++	/* holds the reboot-reason cell used by reboot-mode */
++	status = "okay";
+ };
+ 
+ &pmk8350_sdam_5 {
+diff --git a/arch/arm64/configs/redwood_m1.fragment b/arch/arm64/configs/redwood_m1.fragment
+index c3e4937f750a0..b31669ea4032f 100644
+--- a/arch/arm64/configs/redwood_m1.fragment
++++ b/arch/arm64/configs/redwood_m1.fragment
+@@ -102,3 +102,7 @@ CONFIG_PRINTK_TIME=y
+ # CONFIG_KPROBES is not set
+ 
+ CONFIG_QCOM_STATS=y
++
++# daily 2026-11-23: reboot reasons (reboot-mode -> PMK8350 SDAM), as stock 5.4
++CONFIG_NVMEM_SPMI_SDAM=y
++CONFIG_NVMEM_REBOOT_MODE=y
+-- 
+2.56.1
+

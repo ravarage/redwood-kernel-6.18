@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* WCN6750 power/UART wiring from the stock live DT and Neo 6.12. */
+/ {
+	aliases { hsuart0 = &uart7; };
+};
+
+&uart7 {
+	status = "okay";
+};
+
+&tlmm {
+	redwood_bt_en_sleep: redwood-bt-en-sleep-state {
+		pins = "gpio85";
+		function = "gpio";
+		drive-strength = <2>;
+		output-low;
+		bias-pull-down;
+	};
+};
+
+&apps_rsc {
+	regulators-0 {
+		vdd-s8-supply = <&vph_pwr>;
+		vdd-l11-l17-l18-l19-supply = <&vreg_bob>;
+		vreg_s8b_bt: smps8 {
+			regulator-name = "vreg_s8b_bt";
+			regulator-min-microvolt = <1256000>;
+			regulator-max-microvolt = <1500000>;
+		};
+		vreg_l19b_bt: ldo19 {
+			regulator-name = "vreg_l19b_bt";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <2000000>;
+		};
+	};
+	regulators-1 {
+		vdd-s1-supply = <&vph_pwr>;
+		vdd-l6-l9-l11-supply = <&vreg_bob>;
+		vreg_s1c_bt: smps1 {
+			regulator-name = "vreg_s1c_bt";
+			regulator-min-microvolt = <2180000>;
+			regulator-max-microvolt = <2210000>;
+		};
+		vreg_l11c_bt: ldo11 {
+			regulator-name = "vreg_l11c_bt";
+			regulator-min-microvolt = <2800000>;
+			regulator-max-microvolt = <3544000>;
+		};
+	};
+};
+
+&soc {
+	redwood_bt: bt-wcn6750 {
+		compatible = "qcom,wcn6750-bt";
+		pinctrl-names = "default";
+		pinctrl-0 = <&redwood_bt_en_sleep>;
+		qcom,bt-reset-gpio = <&tlmm 85 GPIO_ACTIVE_HIGH>;
+		qcom,bt-sw-ctrl-gpio = <&tlmm 86 GPIO_ACTIVE_HIGH>;
+		qcom,wl-reset-gpio = <&tlmm 84 GPIO_ACTIVE_HIGH>;
+		qcom,bt-vdd-io-supply = <&vreg_l19b_bt>;
+		qcom,bt-vdd-aon-supply = <&vreg_s7b_0p952>;
+		qcom,bt-vdd-dig-supply = <&vreg_s7b_0p952>;
+		qcom,bt-vdd-rfacmn-supply = <&vreg_s7b_0p952>;
+		qcom,bt-vdd-rfa-0p8-supply = <&vreg_s7b_0p952>;
+		qcom,bt-vdd-rfa1-supply = <&vreg_s1b_1p856>;
+		qcom,bt-vdd-rfa2-supply = <&vreg_s8b_bt>;
+		qcom,bt-vdd-ipa-2p2-supply = <&vreg_s1c_bt>;
+		qcom,bt-vdd-asd-supply = <&vreg_l11c_bt>;
+		qcom,bt-vdd-io-config = <1800000 2000000 0 1>;
+		qcom,bt-vdd-aon-config = <824000 1120000 0 1>;
+		qcom,bt-vdd-dig-config = <824000 1120000 0 1>;
+		qcom,bt-vdd-rfacmn-config = <824000 1120000 0 1>;
+		qcom,bt-vdd-rfa-0p8-config = <824000 1120000 0 1>;
+		qcom,bt-vdd-rfa1-config = <1872000 2040000 0 1>;
+		qcom,bt-vdd-rfa2-config = <1256000 1500000 0 1>;
+		qcom,bt-vdd-ipa-2p2-config = <2200000 2210000 0 1>;
+		qcom,bt-vdd-asd-config = <2800000 3544000 0 1>;
+	};
+};

@@ -1,0 +1,16 @@
+--- a/drivers/iommu/arm/arm-smmu/arm-smmu.c
++++ b/drivers/iommu/arm/arm-smmu/arm-smmu.c
+@@ -1214,7 +1214,12 @@
+ 		s2cr[idx].type = type;
+ 		s2cr[idx].privcfg = S2CR_PRIVCFG_DEFAULT;
+ 		s2cr[idx].cbndx = cbndx;
+-		arm_smmu_write_s2cr(smmu, idx);
++		/*
++		 * Firmware may reject an SMR while its S2CR still selects a
++		 * blocked/bypass target. Publish the match again after installing
++		 * the live context bank, otherwise protected streams stay unmatched.
++		 */
++		arm_smmu_write_sme(smmu, idx);
+ 	}
+ }
+ 

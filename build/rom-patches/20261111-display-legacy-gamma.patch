@@ -1,0 +1,75 @@
+diff --git a/msm/sde/sde_color_processing.c b/msm/sde/sde_color_processing.c
+index d70e997..581ab90 100644
+--- a/msm/sde/sde_color_processing.c
++++ b/msm/sde/sde_color_processing.c
+@@ -1608,6 +1608,50 @@ do { \
+ 	wrappers[SDE_CP_CRTC_DSPP_DEMURA_PU] = _check_spr_pu_feature; \
+ } while (0)
+ 
++/* Consume the lookup reference and pad only the known 5.4 gamma ABI layouts.
++ * Hardware handlers always receive a full modern payload. Keep the userspace
++ * blob ID and its data unchanged, including when two CRTCs share that blob.
++ */
++static struct drm_property_blob *_sde_cp_normalize_lut_blob(
++		struct drm_device *dev, u32 feature, struct drm_property_blob *blob)
++{
++	struct drm_property_blob *padded;
++	size_t legacy_size, modern_size;
++	u64 high_precision;
++
++	if (!blob)
++		return NULL;
++
++	switch (feature) {
++	case SDE_CP_CRTC_DSPP_IGC:
++		legacy_size = offsetof(struct drm_msm_igc_lut, c0_extended);
++		modern_size = sizeof(struct drm_msm_igc_lut);
++		high_precision = IGC_HIGH_PREC_ENABLE;
++		break;
++	case SDE_CP_CRTC_DSPP_GC:
++	case SDE_CP_CRTC_LM_GC:
++		legacy_size = offsetof(struct drm_msm_pgc_lut, c0_extended);
++		modern_size = sizeof(struct drm_msm_pgc_lut);
++		high_precision = PGC_HIGHPREC_EN;
++		break;
++	default:
++		return blob;
++	}
++
++	if (blob->length != legacy_size)
++		return blob;
++	/* The short ABI cannot supply the extended tables requested by this bit. */
++	if (*(u64 *)blob->data & high_precision) {
++		drm_property_blob_put(blob);
++		return ERR_PTR(-EINVAL);
++	}
++	padded = drm_property_create_blob(dev, modern_size, NULL);
++	if (!IS_ERR(padded))
++		memcpy(padded->data, blob->data, legacy_size);
++	drm_property_blob_put(blob);
++	return padded;
++}
++
+ /* Return blob to ensure reference can be freed when finished with data */
+ static struct drm_property_blob *_sde_cp_get_crtc_feature_data(u32 feature,
+ 					struct sde_crtc *crtc,
+@@ -1633,6 +1677,9 @@ static struct drm_property_blob *_sde_cp_get_crtc_feature_data(u32 feature,
+ 	if (property->flags & DRM_MODE_PROP_BLOB) {
+ 		blob = drm_property_lookup_blob(crtc->base.dev,
+ 				pstate->prop_val);
++		blob = _sde_cp_normalize_lut_blob(crtc->base.dev, feature, blob);
++		if (IS_ERR(blob))
++			return blob;
+ 		if (blob) {
+ 			*feature_enabled = true;
+ 			hw_cfg->len = blob->length;
+@@ -1776,6 +1823,9 @@ static int _sde_cp_crtc_cache_blob_property(struct drm_crtc *crtc,
+ 		DRM_ERROR("invalid blob id %lld feature %d\n", val, prop_node->feature);
+ 		return -EINVAL;
+ 	}
++	blob = _sde_cp_normalize_lut_blob(crtc->dev, prop_node->feature, blob);
++	if (IS_ERR(blob))
++		return PTR_ERR(blob);
+ 	if (blob->length != prop_node->prop_blob_sz) {
+ 		DRM_ERROR("invalid blob len %zd exp %d feature %d\n",
+ 		    blob->length, prop_node->prop_blob_sz, prop_node->feature);

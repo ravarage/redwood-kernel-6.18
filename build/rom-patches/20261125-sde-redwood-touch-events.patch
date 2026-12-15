@@ -1,0 +1,87 @@
+diff --git a/msm/Kbuild b/msm/Kbuild
+index 516e065..d5ad179 100644
+--- a/msm/Kbuild
++++ b/msm/Kbuild
+@@ -8,6 +8,9 @@ ifeq ($(SDE_REDWOOD), 1)
+ 	SDE_REDWOOD_OBJ := y
+ 	include $(DISPLAY_ROOT)/config/gki_redwooddisp.conf
+ 	LINUX_INC += -include $(DISPLAY_ROOT)/config/gki_redwooddispconf.h
++ifeq ($(SDE_REDWOOD_TOUCH), 1)
++	LINUX_INC += -DCONFIG_QCOM_PANEL_EVENT_NOTIFIER=1 -DSDE_REDWOOD_TOUCH
++endif
+ 	LINUX_INC += -idirafter $(SDE_VENDOR_INC) -idirafter $(SDE_MM_INC)/msm_ext_display/include -idirafter $(SDE_MM_INC)/hfi_core/inc -idirafter $(SDE_MM_INC)/hfi_core/include -idirafter $(SDE_MM_INC)/hw_fence/include -idirafter $(SDE_MM_INC)/sync_fence/include
+ endif
+ 
+diff --git a/msm/sde/sde_kms.c b/msm/sde/sde_kms.c
+index d807113..d77cf5f 100644
+--- a/msm/sde/sde_kms.c
++++ b/msm/sde/sde_kms.c
+@@ -1077,6 +1077,7 @@ static void _sde_kms_drm_check_dpms(struct drm_atomic_state *old_state,
+ 	struct drm_connector *connector;
+ 	struct drm_connector_state *old_conn_state;
+ 	struct drm_crtc_state *old_crtc_state;
++	struct drm_encoder *encoder;
+ 	struct drm_crtc *crtc;
+ 	struct sde_connector *c_conn;
+ 	struct sde_encoder_virt *sde_enc;
+@@ -1089,6 +1090,9 @@ static void _sde_kms_drm_check_dpms(struct drm_atomic_state *old_state,
+ 			old_conn_state->crtc;
+ 		if (!crtc)
+ 			continue;
++		encoder = connector->state->best_encoder ?: old_conn_state->best_encoder;
++		if (!encoder)
++			continue;
+ 
+ 		new_fps = drm_mode_vrefresh(&crtc->state->mode);
+ 		new_mode = _sde_kms_get_blank(crtc->state, connector->state);
+@@ -1102,9 +1106,12 @@ static void _sde_kms_drm_check_dpms(struct drm_atomic_state *old_state,
+ 				old_state, old_conn_state->crtc);
+ #endif
+ 
++		} else {
++			old_crtc_state = NULL;
++		}
++		if (old_crtc_state) {
+ 			old_fps = drm_mode_vrefresh(&old_crtc_state->mode);
+-			old_mode = _sde_kms_get_blank(old_crtc_state,
+-							old_conn_state);
++			old_mode = _sde_kms_get_blank(old_crtc_state, old_conn_state);
+ 		} else {
+ 			old_fps = 0;
+ 			old_mode = DRM_PANEL_EVENT_BLANK;
+@@ -1118,7 +1125,7 @@ static void _sde_kms_drm_check_dpms(struct drm_atomic_state *old_state,
+ 			pr_debug("change detected for connector:%s (power mode %d->%d, fps %d->%d)\n",
+ 				c_conn->name, old_mode, new_mode, old_fps, new_fps);
+ 
+-			sde_enc = to_sde_encoder_virt(connector->encoder);
++			sde_enc = to_sde_encoder_virt(encoder);
+ 			if (sde_enc && sde_enc->disp_info.event_notification_disabled)
+ 				continue;
+ 
+@@ -1130,14 +1137,21 @@ static void _sde_kms_drm_check_dpms(struct drm_atomic_state *old_state,
+ 			if ((old_mode == new_mode) && (old_fps != new_fps))
+ 				new_mode = DRM_PANEL_EVENT_FPS_CHANGE;
+ 
+-			if (!c_conn->panel)
+-				continue;
+-
+-			panel_type = sde_encoder_is_primary_display(
+-				connector->encoder) ?
++			panel_type = sde_encoder_is_primary_display(encoder) ?
+ 				PANEL_EVENT_NOTIFICATION_PRIMARY :
+ 				PANEL_EVENT_NOTIFICATION_SECONDARY;
+ 
++			if (!c_conn->panel) {
++#ifdef SDE_REDWOOD_TOUCH
++				/* Redwood's internal DSI panel has no drm_panel object. */
++				if (connector->connector_type != DRM_MODE_CONNECTOR_DSI ||
++				    panel_type != PANEL_EVENT_NOTIFICATION_PRIMARY)
++					continue;
++#else
++				continue;
++#endif
++			}
++
+ 			notification.notif_type = new_mode;
+ 			notification.panel = c_conn->panel;
+ 			notification.notif_data.old_fps = old_fps;

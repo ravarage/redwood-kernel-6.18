@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * redwood 6.18 (SUBSYS=1 in tools/build-redwood-m4.sh; not runtime-tested): the 5.4-era vendor
+ * services (per_mgr / per_proxy, ...) start and hold the remote processors through
+ * /dev/subsys_<node name> and read /sys/bus/msm_subsys. Node from the Vajra-Neo 6.12 yupik.dtsi,
+ * driver drivers/remoteproc/qcom_msm_subsys.c (CONFIG_QCOM_MSM_SUBSYS).
+ * Without it both services restart in a loop (about 40 times per boot, FINDINGS 2026-11-13).
+ */
+
+&soc {
+	qcom,msm-subsys {
+		compatible = "qcom,msm-subsys";
+
+		adsp {
+			qcom,rproc-handle = <&remoteproc_adsp>;
+			qcom,ssr-name = "lpass";
+		};
+
+		modem {
+			qcom,rproc-handle = <&remoteproc_mpss>;
+			qcom,ssr-name = "mpss";
+		};
+
+		cdsp {
+			qcom,rproc-handle = <&remoteproc_cdsp>;
+			qcom,ssr-name = "cdsp";
+		};
+
+		wpss {
+			qcom,rproc-handle = <&remoteproc_wpss>;
+			qcom,ssr-name = "wpss";
+		};
+	};
+};

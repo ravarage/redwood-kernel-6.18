@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
+// redwood 6.18: GPU ACD message to the AOP through the upstream aoss_qmp driver (KGSL a6xx qmp_get()).
+/dts-v1/;
+/plugin/;
+&kgsl_gmu {
+	qcom,qmp = <&aoss_qmp>;
+};

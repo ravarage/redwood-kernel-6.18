@@ -1,0 +1,32 @@
+diff --git a/tools/build-redwood-m4.sh b/tools/build-redwood-m4.sh
+index 1504b56..dd5236d 100755
+--- a/tools/build-redwood-m4.sh
++++ b/tools/build-redwood-m4.sh
+@@ -70,7 +70,8 @@ esac
+ # --- 2026-11-13: options that undo early bring-up workarounds (reports/audit-20261113-early-workarounds.md).
+ # Any of them builds a generated wrapper dts (sm7325-xiaomi-redwood-custom) on top of the board chosen above.
+ # LPM=1: keep the mainline CPU/cluster idle states + CONTROL_TCS 1, and no cpuidle.off=1 on the cmdline.
+-# UCSI=1: USB-C connector + role switch + ucsi_glink.ko (cable unplug becomes visible; USB host possible).
++# UCSI=1: USB-C connector + role switch + GLINK altmode/UCSI. The firmware needs
++# altmode PAN notifications enabled before it reports connector state (boot224).
+ # VIDEO_DL=1 (needs AUDIO_DL=1): downstream msm-vidc (src/video-6.18) + videocc.
+ # THERMAL=1: PMIC ADC + ADC thermal monitor + temp alarms with the stock zone names (sm7325-redwood-thermal.dtsi).
+ # CAMERA_DL=1 (needs BT_DL=1 for the S8B regulator node): downstream CamX KMD (src/camera-6.18 camera.ko), camcc,
+@@ -279,7 +280,7 @@ MAINLINE_AUDIO = {"snd-soc-aw88261.ko", "apr.ko", "q6core.ko", "q6afe.ko", "q6af
+                   "snd-soc-wcd938x-sdw.ko", "snd-soc-wcd938x.ko", "snd-soc-sm8250.ko"}
+ for name in ("dispcc-sc7280.ko",
+              "gpi.ko", "spi-geni-qcom.ko", "goodix_berlin_spi.ko",
+-             "pmic_glink.ko", "qcom_battmgr.ko", "ucsi_glink.ko",
++             "pmic_glink.ko", "qcom_battmgr.ko", "pmic_glink_altmode.ko", "ucsi_glink.ko",
+              # m3m: speaker audio
+              "i2c-qcom-geni.ko", "snd-soc-aw88261.ko", "apr.ko", "q6core.ko", "q6afe.ko",
+              "q6afe-clocks.ko", "q6afe-dai.ko", "q6adm.ko", "q6routing.ko", "q6asm.ko",
+@@ -290,7 +291,7 @@ for name in ("dispcc-sc7280.ko",
+              "snd-soc-sm8250.ko"):
+     if audio_dl and name in MAINLINE_AUDIO:
+         continue
+-    if name == "ucsi_glink.ko" and os.environ.get("UCSI") != "1":
++    if name in ("pmic_glink_altmode.ko", "ucsi_glink.ko") and os.environ.get("UCSI") != "1":
+         continue
+     # UCSI_LATE=1 (2026-11-15): not loaded by /init (boot181/182 lost USB at that insmod with no surviving log);
+     # copied to out/tools for the test script to load late with state logging (RW_UCSI_LATE=1)

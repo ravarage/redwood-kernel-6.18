@@ -1,0 +1,42 @@
+--- a/smcinvoke/smcinvoke.c
++++ b/smcinvoke/smcinvoke.c
+@@ -1822,6 +1822,8 @@
+ 	cmd = invoke_cmd;
+ 
+ 	while (1) {
++		/* Keep returned callback objects live until they are marshalled. */
++		mutex_lock(&g_smcinvoke_lock);
+ 		do {
+ 			ret = invoke_cmd_handler(cmd, in_paddr, in_buf_len, out_buf,
+ 					out_paddr, out_buf_len, &req->result,
+@@ -1829,7 +1831,9 @@
+ 
+ 			if (ret == -EBUSY) {
+ 				smci_err_ratelimited("Secure side is busy,will retry after 30 ms, retry_count = %d\n",retry_count);
++				mutex_unlock(&g_smcinvoke_lock);
+ 				msleep(SMCINVOKE_SCM_EBUSY_WAIT_MS);
++				mutex_lock(&g_smcinvoke_lock);
+ 			}
+ 
+ 		} while (retry && (ret == -EBUSY) &&
+@@ -1846,6 +1850,8 @@
+ 			*tz_acked = true;
+ 		}
+ 
++		mutex_unlock(&g_smcinvoke_lock);
++
+ 		if (cmd == SMCINVOKE_CB_RSP_CMD)
+ 			release_filp(arr_filp, OBJECT_COUNTS_MAX_OO);
+ 
+@@ -1862,9 +1868,11 @@
+ 
+ 			if (!req->result &&
+ 			response_type != SMCINVOKE_RESULT_INBOUND_REQ_NEEDED) {
++				mutex_lock(&g_smcinvoke_lock);
+ 				ret = marshal_out_invoke_req(in_buf,
+ 						in_buf_len, req, args_buf,
+ 						context_type);
++				mutex_unlock(&g_smcinvoke_lock);
+ 			}
+ 			*tz_acked = true;
+ 		}

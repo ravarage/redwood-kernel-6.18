@@ -1,0 +1,43 @@
+diff --git a/msm/vidc/msm_smem.c b/msm/vidc/msm_smem.c
+index 68d1dc0..df04efc 100644
+--- a/msm/vidc/msm_smem.c
++++ b/msm/vidc/msm_smem.c
+@@ -348,15 +348,19 @@ static int get_secure_flag_for_buffer_type(
+  */
+ static struct dma_buf *vidc_dma_heap_alloc(size_t size, u32 ion_flags)
+ {
+-	static struct dma_heap *heap;
++	static struct dma_heap *heaps[2];
++	bool cached = ion_flags & ION_FLAG_CACHED;
+ 
+ 	if (ion_flags & ION_FLAG_SECURE)
+ 		return ERR_PTR(-EOPNOTSUPP);
+-	if (!heap)
+-		heap = dma_heap_find("system");
+-	if (!heap)
++	/* HFI queues require an uncached CPU mapping: barriers alone cannot
++	 * publish cached queue writes to the video firmware.
++	 */
++	if (!heaps[cached])
++		heaps[cached] = dma_heap_find(cached ? "system" : "system-uncached");
++	if (!heaps[cached])
+ 		return ERR_PTR(-ENODEV);
+-	return dma_heap_buffer_alloc(heap, size, O_RDWR, 0);
++	return dma_heap_buffer_alloc(heaps[cached], size, O_RDWR, 0);
+ }
+ 
+ static int alloc_dma_mem(size_t size, u32 align, u32 flags,
+@@ -396,9 +400,10 @@ static int alloc_dma_mem(size_t size, u32 align, u32 flags,
+ 	if (flags & SMEM_CACHED)
+ 		ion_flags |= ION_FLAG_CACHED;
+ 
+-	if ((flags & SMEM_SECURE) ||
+-		(buffer_type == HAL_BUFFER_INTERNAL_PERSIST &&
+-		 session_type == MSM_VIDC_ENCODER)) {
++	/* Follow the session's protection requirement. Upstream Venus uses
++	 * normal DMA buffers for nonsecure encoder persist data as well.
++	 */
++	if (flags & SMEM_SECURE) {
+ 		int secure_flag =
+ 			get_secure_flag_for_buffer_type(
+ 				session_type, buffer_type);

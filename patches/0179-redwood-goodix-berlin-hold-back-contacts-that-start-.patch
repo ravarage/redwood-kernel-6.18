@@ -1,0 +1,118 @@
+From 0c277c7c4c374ba4bf7e6ad216270b75c338df7a Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Tue, 15 Dec 2026 18:43:36 +0300
+Subject: [PATCH 179/180] redwood: goodix-berlin: hold back contacts that start
+ on the top edge row
+
+With a charger in, the GT9916 reports ghost contacts on its top sensor
+row (y 40-52 px, mostly x 447/628 beside the camera hole), which pressed
+buttons and locked the screen. Stock goodix_core.ko does the same charger
+handling and no filtering, so filter here: a contact that starts in the
+top 60 px is reported only after 5 frames and 100 px of downward travel.
+A notification pull-down passes; replayed recordings drop 61 of 61 ghosts.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../input/touchscreen/goodix_berlin_core.c    | 56 +++++++++++++++++++
+ 1 file changed, 56 insertions(+)
+
+diff --git a/drivers/input/touchscreen/goodix_berlin_core.c b/drivers/input/touchscreen/goodix_berlin_core.c
+index 3fc6088d4e47c..cab981ecd2384 100644
+--- a/drivers/input/touchscreen/goodix_berlin_core.c
++++ b/drivers/input/touchscreen/goodix_berlin_core.c
+@@ -192,6 +192,12 @@ struct goodix_berlin_core {
+ 
+ 	const struct goodix_berlin_ic_data *ic_data;
+ 
++	/* redwood: contacts held back because they began in the top edge strip */
++	u16 edge_y0[GOODIX_BERLIN_MAX_TOUCH];
++	u8 edge_frames[GOODIX_BERLIN_MAX_TOUCH];
++	unsigned long edge_held;
++	unsigned long edge_seen;
++
+ 	struct goodix_berlin_event event;
+ };
+ 
+@@ -477,8 +483,46 @@ static int goodix_berlin_get_remaining_contacts(struct goodix_berlin_core *cd,
+ 	return 0;
+ }
+ 
++/*
++ * redwood: with a charger in, the chip reports ghost contacts on the top sensor
++ * row (y 40-52 px, mostly beside the camera hole). They stay on that row or
++ * jump down within 4 frames; a real pull-down keeps moving. A contact that
++ * starts in the top strip is reported only after 5 frames and 100 px of
++ * downward travel. Nothing on the panel's top 6 mm takes taps in portrait.
++ */
++#define GOODIX_BERLIN_EDGE_Y		600	/* 60 px, raw units are 0.1 px */
++#define GOODIX_BERLIN_EDGE_TRAVEL	1000
++#define GOODIX_BERLIN_EDGE_FRAMES	5
++
++static bool goodix_berlin_edge_hold(struct goodix_berlin_core *cd, u8 id, u16 y)
++{
++	if (!test_bit(id, &cd->edge_seen)) {
++		/* new contact */
++		if (y >= GOODIX_BERLIN_EDGE_Y)
++			return false;
++		__set_bit(id, &cd->edge_held);
++		cd->edge_y0[id] = y;
++		cd->edge_frames[id] = 0;
++	}
++
++	if (!test_bit(id, &cd->edge_held))
++		return false;
++
++	if (cd->edge_frames[id] < U8_MAX)
++		cd->edge_frames[id]++;
++	if (cd->edge_frames[id] >= GOODIX_BERLIN_EDGE_FRAMES &&
++	    y >= cd->edge_y0[id] + GOODIX_BERLIN_EDGE_TRAVEL) {
++		__clear_bit(id, &cd->edge_held);
++		return false;
++	}
++
++	return true;
++}
++
+ static void goodix_berlin_report_state(struct goodix_berlin_core *cd, int n)
+ {
++	unsigned long seen = 0;
++	bool held;
+ 	struct goodix_berlin_touch *touch_data =
+ 			(struct goodix_berlin_touch *)cd->event.data;
+ 	struct goodix_berlin_touch *t;
+@@ -501,6 +545,12 @@ static void goodix_berlin_report_state(struct goodix_berlin_core *cd, int n)
+ 			continue;
+ 		}
+ 
++		__set_bit(id, &seen);
++		held = goodix_berlin_edge_hold(cd, id, __le16_to_cpu(t->y));
++		__set_bit(id, &cd->edge_seen);
++		if (held)
++			continue;
++
+ 		input_mt_slot(cd->input_dev, id);
+ 		input_mt_report_slot_state(cd->input_dev, MT_TOOL_FINGER, true);
+ 
+@@ -511,6 +561,10 @@ static void goodix_berlin_report_state(struct goodix_berlin_core *cd, int n)
+ 				 __le16_to_cpu(t->w));
+ 	}
+ 
++	/* lifted contacts start over */
++	cd->edge_seen &= seen;
++	cd->edge_held &= seen;
++
+ 	input_mt_sync_frame(cd->input_dev);
+ 	input_sync(cd->input_dev);
+ }
+@@ -835,6 +889,8 @@ static int goodix_berlin_resume(struct device *dev)
+ 	}
+ 
+ ready:
++	cd->edge_seen = 0;
++	cd->edge_held = 0;
+ 	cd->charger_sent = -1;
+ 	cd->suspended = false;
+ 	mutex_unlock(&cd->charger_lock);
+-- 
+2.56.1
+

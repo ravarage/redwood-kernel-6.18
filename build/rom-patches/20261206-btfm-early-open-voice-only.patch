@@ -1,0 +1,38 @@
+From 99662ad77983e382c652fe017dbe81dbb70302fc Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 5 Dec 2026 23:53:16 +0300
+Subject: [PATCH] btfm: open early in hw_params only for voice rates (#40)
+
+#39 opened every channel in hw_params. For A2DP offload (48 kHz) the ADSP
+then rejected the AFE port start (ADSP_EFAILED, -131): no A2DP audio and
+slow playback on the phone. Open early only below 44.1 kHz (SCO); A2DP
+keeps the prepare-time open after the CPU DAI, as in #38.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ slimbus/btfm_slim_codec.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/slimbus/btfm_slim_codec.c b/slimbus/btfm_slim_codec.c
+index bd1b7c1..9d47e14 100644
+--- a/slimbus/btfm_slim_codec.c
++++ b/slimbus/btfm_slim_codec.c
+@@ -248,6 +248,15 @@ static int btfm_slim_dai_hw_params(struct snd_pcm_substream *substream,
+ 	BTFMSLIM_DBG("dai->name = %s DAI-ID %x rate %d bps %d num_ch %d",
+ 		dai->name, dai->id, params_rate(params), params_width(params),
+ 		params_channels(params));
++	/*
++	 * Voice (SCO 8/16/32 kHz): the channel must exist before the AFE
++	 * port starts, or the ADSP audio PD crashes. A2DP offload (>= 44.1
++	 * kHz): the ADSP rejects the AFE port start (ADSP_EFAILED) if the
++	 * channel is already active, so keep opening it in prepare, after
++	 * the CPU DAI, as before.
++	 */
++	if (params_rate(params) >= 44100)
++		return 0;
+ 	return btfm_slim_dai_open_ch(substream, dai, params_rate(params),
+ 				     "hw_params");
+ }
+-- 
+2.56.1
+

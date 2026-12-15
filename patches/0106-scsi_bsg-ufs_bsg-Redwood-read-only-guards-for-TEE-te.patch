@@ -1,0 +1,176 @@
+From 13d7a193aeb13109ecb51256fc860d268c03d5e7 Mon Sep 17 00:00:00 2001
+From: ravarage <noreply@local>
+Date: Fri, 20 Nov 2026 09:15:36 +0300
+Subject: [PATCH 106/180] scsi_bsg, ufs_bsg: Redwood read-only guards for TEE
+ tests (RPMB reads only)
+
+scsi_mod.redwood_rpmb_readonly (default Y, 0444): SCSI BSG passthrough allows only non-modifying
+commands, SECURITY PROTOCOL IN, and SECURITY PROTOCOL OUT for UFS RPMB (0xEC) whose 512-byte frames
+all have read request types 0x0002/0x0004/0x0005; checked frames are sent from a kernel copy.
+redwood_ufs_bsg_readonly (default Y, 0444): UFS BSG allows NOP and query reads only.
+Lets stock qseecomd/librpmb serve TrustZone RPMB reads while the RPMB write counter cannot move.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit d0093e70404015a9abf3bfe83ebc979dc5bfb102)
+---
+ drivers/scsi/scsi_bsg.c    | 75 +++++++++++++++++++++++++++++++++++++-
+ drivers/ufs/core/ufs_bsg.c | 22 +++++++++++
+ 2 files changed, 95 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/scsi/scsi_bsg.c b/drivers/scsi/scsi_bsg.c
+index a9a9ec086a7e3..0c8c2a295c18c 100644
+--- a/drivers/scsi/scsi_bsg.c
++++ b/drivers/scsi/scsi_bsg.c
+@@ -5,16 +5,62 @@
+ #include <scsi/scsi_cmnd.h>
+ #include <scsi/scsi_device.h>
+ #include <scsi/sg.h>
++#include <linux/slab.h>
++#include <linux/unaligned.h>
+ #include "scsi_priv.h"
+ 
+ #define uptr64(val) ((void __user *)(uintptr_t)(val))
+ 
++/*
++ * Redwood TEE test guard (2026-11-20). With it on, SCSI BSG passthrough may only read: a small
++ * allowlist of non-modifying commands, SECURITY PROTOCOL IN, and SECURITY PROTOCOL OUT for the UFS
++ * RPMB protocol (0xEC) whose 512-byte frames all carry a read-type request (0x0002 read write
++ * counter, 0x0004 authenticated data read, 0x0005 result read). Authenticated writes (0x0003),
++ * key programming (0x0001), secure write protect config (0x0006) and anything else are refused,
++ * so stock qseecomd/librpmb can serve TrustZone reads but the RPMB write counter never moves.
++ * The checked frames are sent from a kernel copy (no change between check and send).
++ */
++static bool redwood_rpmb_readonly = true;
++module_param(redwood_rpmb_readonly, bool, 0444);
++MODULE_PARM_DESC(redwood_rpmb_readonly, "Redwood: SCSI BSG passthrough read-only, RPMB reads only");
++
++static bool redwood_bsg_cmd_ok(const u8 *cdb)
++{
++	switch (cdb[0]) {
++	case TEST_UNIT_READY: case REQUEST_SENSE: case INQUIRY: case MODE_SENSE:
++	case MODE_SENSE_10: case READ_CAPACITY: case SERVICE_ACTION_IN_16:
++	case REPORT_LUNS: case SECURITY_PROTOCOL_IN:
++		return true;
++	default:
++		return false;
++	}
++}
++
++static int redwood_rpmb_frames_ok(const u8 *buf, unsigned int len)
++{
++	unsigned int off;
++
++	if (!len || len % 512)
++		return -EINVAL;
++	for (off = 0; off < len; off += 512) {
++		u16 type = get_unaligned_be16(buf + off + 510);
++
++		if (type != 0x0002 && type != 0x0004 && type != 0x0005) {
++			pr_warn_ratelimited("redwood rpmb guard: refused RPMB request type 0x%04x (%u bytes)\n",
++					    type, len);
++			return -EPERM;
++		}
++	}
++	return 0;
++}
++
+ static int scsi_bsg_sg_io_fn(struct request_queue *q, struct sg_io_v4 *hdr,
+ 		bool open_for_write, unsigned int timeout)
+ {
+ 	struct scsi_cmnd *scmd;
+ 	struct request *rq;
+ 	struct bio *bio;
++	void *kbuf = NULL;
+ 	int ret;
+ 
+ 	if (hdr->protocol != BSG_PROTOCOL_SCSI  ||
+@@ -45,8 +91,31 @@ static int scsi_bsg_sg_io_fn(struct request_queue *q, struct sg_io_v4 *hdr,
+ 	if (!scsi_cmd_allowed(scmd->cmnd, open_for_write))
+ 		goto out_put_request;
+ 
++	if (redwood_rpmb_readonly) {
++		if (scmd->cmnd[0] == SECURITY_PROTOCOL_OUT && scmd->cmd_len >= 2 &&
++		    scmd->cmnd[1] == 0xEC && hdr->dout_xfer_len &&
++		    hdr->dout_xfer_len <= SZ_64K) {
++			kbuf = memdup_user(uptr64(hdr->dout_xferp), hdr->dout_xfer_len);
++			if (IS_ERR(kbuf)) {
++				ret = PTR_ERR(kbuf);
++				kbuf = NULL;
++				goto out_put_request;
++			}
++			ret = redwood_rpmb_frames_ok(kbuf, hdr->dout_xfer_len);
++			if (ret)
++				goto out_put_request;
++		} else if (!redwood_bsg_cmd_ok(scmd->cmnd) || hdr->dout_xfer_len) {
++			pr_warn_ratelimited("redwood rpmb guard: refused SCSI BSG opcode 0x%02x\n",
++					    scmd->cmnd[0]);
++			ret = -EPERM;
++			goto out_put_request;
++		}
++	}
++
+ 	ret = 0;
+-	if (hdr->dout_xfer_len) {
++	if (kbuf) {
++		ret = blk_rq_map_kern(rq, kbuf, hdr->dout_xfer_len, GFP_KERNEL);
++	} else if (hdr->dout_xfer_len) {
+ 		ret = blk_rq_map_user(rq->q, rq, NULL, uptr64(hdr->dout_xferp),
+ 				hdr->dout_xfer_len, GFP_KERNEL);
+ 	} else if (hdr->din_xfer_len) {
+@@ -89,10 +158,12 @@ static int scsi_bsg_sg_io_fn(struct request_queue *q, struct sg_io_v4 *hdr,
+ 	else
+ 		hdr->dout_resid = scmd->resid_len;
+ 
+-	blk_rq_unmap_user(bio);
++	if (!kbuf)
++		blk_rq_unmap_user(bio);
+ 
+ out_put_request:
+ 	blk_mq_free_request(rq);
++	kfree(kbuf);
+ 	return ret;
+ }
+ 
+diff --git a/drivers/ufs/core/ufs_bsg.c b/drivers/ufs/core/ufs_bsg.c
+index 22f0afe5626a8..fad62ba8fbc02 100644
+--- a/drivers/ufs/core/ufs_bsg.c
++++ b/drivers/ufs/core/ufs_bsg.c
+@@ -12,6 +12,14 @@
+ #include "ufs_bsg.h"
+ #include <ufs/ufshcd.h>
+ #include "ufshcd-priv.h"
++#include <linux/moduleparam.h>
++
++/* Redwood TEE test guard (2026-11-20): /dev/ufs-bsg0 may only read descriptors, attributes and
++ * flags (librpmb reads UFS descriptors there). Writes, task management, UIC and ARPMB are refused.
++ */
++static bool redwood_ufs_bsg_readonly = true;
++module_param(redwood_ufs_bsg_readonly, bool, 0444);
++MODULE_PARM_DESC(redwood_ufs_bsg_readonly, "Redwood: UFS BSG read-only (query reads and NOP only)");
+ 
+ static int ufs_bsg_get_query_desc_size(struct ufs_hba *hba, int *desc_len,
+ 				       struct utp_upiu_query *qr)
+@@ -147,6 +155,20 @@ static int ufs_bsg_request(struct bsg_job *job)
+ 	ufshcd_rpm_get_sync(hba);
+ 
+ 	msgcode = bsg_request->msgcode;
++	if (redwood_ufs_bsg_readonly) {
++		u8 op = bsg_request->upiu_req.qr.opcode;
++		bool ok = msgcode == UPIU_TRANSACTION_NOP_OUT ||
++			  (msgcode == UPIU_TRANSACTION_QUERY_REQ &&
++			   (op == UPIU_QUERY_OPCODE_READ_DESC || op == UPIU_QUERY_OPCODE_READ_ATTR ||
++			    op == UPIU_QUERY_OPCODE_READ_FLAG));
++
++		if (!ok) {
++			dev_warn_ratelimited(hba->dev, "redwood ufs-bsg guard: refused msgcode 0x%x op 0x%x\n",
++					     msgcode, op);
++			ret = -EPERM;
++			goto out;
++		}
++	}
+ 	switch (msgcode) {
+ 	case UPIU_TRANSACTION_QUERY_REQ:
+ 		desc_op = bsg_request->upiu_req.qr.opcode;
+-- 
+2.56.1
+

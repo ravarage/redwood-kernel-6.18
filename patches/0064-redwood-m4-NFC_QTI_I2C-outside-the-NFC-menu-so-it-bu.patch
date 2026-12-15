@@ -1,0 +1,55 @@
+From 696013ee218188e55e37216d7463d8f62f5d3e26 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 30 Oct 2026 19:01:32 +0300
+Subject: [PATCH 064/180] redwood m4: NFC_QTI_I2C outside the NFC menu so it
+ builds in (=y)
+
+The drivers/nfc menu depends on NFC (=m here), which clamps tristate entries
+inside it to modules. Stock puts NFC_QTI_I2C after endmenu for the same
+reason. Fixes CONFIG_NFC_QTI_I2C=m sneaking in despite the fragment's =y.
+
+(cherry picked from commit 72c660b9acf8f48b470aac89550689f48f1afa16)
+---
+ drivers/nfc/Kconfig | 22 ++++++++++++----------
+ 1 file changed, 12 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/nfc/Kconfig b/drivers/nfc/Kconfig
+index 4f5de310407dc..26f03e25c16f4 100644
+--- a/drivers/nfc/Kconfig
++++ b/drivers/nfc/Kconfig
+@@ -60,16 +60,6 @@ config NFC_VIRTUAL_NCI
+ 
+ 	  If unsure, say N.
+ 
+-config NFC_QTI_I2C
+-	tristate "QTI NCI based NFC I2C Slave Driver for SNxxx"
+-	depends on I2C
+-	help
+-	  This enables the NFC driver for SNxxx based devices.
+-	  This is for I2C connected version. NCI protocol logic
+-	  resides in the usermode and it has no other NFC dependencies.
+-
+-	  If unsure, say N.
+-
+ source "drivers/nfc/fdp/Kconfig"
+ source "drivers/nfc/pn544/Kconfig"
+ source "drivers/nfc/pn533/Kconfig"
+@@ -81,3 +71,15 @@ source "drivers/nfc/nxp-nci/Kconfig"
+ source "drivers/nfc/s3fwrn5/Kconfig"
+ source "drivers/nfc/st95hf/Kconfig"
+ endmenu
++
++# redwood m4: outside the NFC menu on purpose — the menu depends on NFC (=m
++# here), which would clamp this to a module. Stock places it the same way.
++config NFC_QTI_I2C
++	tristate "QTI NCI based NFC I2C Slave Driver for SNxxx"
++	depends on I2C
++	help
++	  This enables the NFC driver for SNxxx based devices.
++	  This is for I2C connected version. NCI protocol logic
++	  resides in the usermode and it has no other NFC dependencies.
++
++	  If unsure, say N.
+-- 
+2.56.1
+

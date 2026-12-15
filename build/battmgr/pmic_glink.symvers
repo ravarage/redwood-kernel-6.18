@@ -1,0 +1,3 @@
+0x328bc8e0	devm_pmic_glink_client_alloc	drivers/soc/qcom/pmic_glink	EXPORT_SYMBOL_GPL	
+0xd6efe7e2	pmic_glink_client_register	drivers/soc/qcom/pmic_glink	EXPORT_SYMBOL_GPL	
+0x0dec7cc3	pmic_glink_send	drivers/soc/qcom/pmic_glink	EXPORT_SYMBOL_GPL	

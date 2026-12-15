@@ -1,0 +1,72 @@
+From a05275aeda8eadf469fbf93bfa0abac7de9236db Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 30 Oct 2026 19:13:50 +0300
+Subject: [PATCH 066/180] redwood m4: modem (MPSS) remoteproc + glink channels
+ for SIM/telephony
+
+Enable smp2p-mpss (off since m1) and remoteproc_mpss (qcom,sc7280-mpss-pas,
+already wired in sc7280.dtsi: GIC 264 wdog + modem_smp2p_in, mpss_mem, glink
+doorbell via IPCC). Name firmware 'modem' (read from /vendor/firmware like the
+ADSP boot) and declare the stock glink channels IPCRTR/DS/glink_ssr with the
+stock intents (rom-live.dts:7027). DT + firmware read path only: nothing here
+writes modem/persist/fsg/modemst*; tests keep the block-layer RO lock and
+rmt_storage disabled.
+
+(cherry picked from commit ca2b278d7e04836067b5fe8f5862fb2f661f1d31)
+---
+ .../boot/dts/qcom/sm7325-xiaomi-redwood.dts   | 32 ++++++++++++++++++-
+ 1 file changed, 31 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 4030d27343c46..dc829b697a46c 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -85,7 +85,8 @@ pmic-glink {
+ 	};
+ 
+ 	smp2p-mpss {
+-		status = "disabled";
++		/* m4: modem (MPSS) needs modem_smp2p_in/out + ipa_smp2p_* (was off since m1) */
++		status = "okay";
+ 	};
+ 
+ 	reboot-mode {
+@@ -1125,6 +1126,35 @@ wf_9 {
+ 	};
+ };
+ 
++/* m4: modem (MPSS) remoteproc for SIM/telephony. Stock rom-live.dts:7395
++ * qcom,mss@4080000: firmware-name "modem" (read from /vendor/firmware like
++ * the ADSP boot; DT + firmware read path only, nothing here writes
++ * modem/persist/fsg/modemst*). sc7280.dtsi already has the sc7280-mpss-pas
++ * node wired to GIC 264 (wdog) + modem_smp2p_in 0/1/2/3/7 (fatal/ready/
++ * handover/stop-ack/shutdown-ack) and &mpss_mem; only enable it, name the
++ * firmware and declare the stock glink channels (rom-live.dts:7013). */
++&remoteproc_mpss {
++	status = "okay";
++	qcom,firmware-name = "modem";
++
++	glink-edge {
++		qcom,modem_qrtr {
++			qcom,glink-channels = "IPCRTR";
++			qcom,low-latency;
++			qcom,intents = <0x800 0x05 0x2000 0x03 0x4400 0x02>;
++		};
++
++		qcom,modem_ds {
++			qcom,glink-channels = "DS";
++			qcom,intents = <0x4000 0x02>;
++		};
++
++		qcom,modem_glink_ssr {
++			qcom,glink-channels = "glink_ssr";
++		};
++	};
++};
++
+ &sound {
+ 	compatible = "xiaomi,redwood-sndcard";
+ 	/* stock qcom,model: the QTI audio HAL (audio.primary.lahaina.so) only accepts
+-- 
+2.56.1
+

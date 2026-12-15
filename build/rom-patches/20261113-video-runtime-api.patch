@@ -1,0 +1,87 @@
+diff --git a/msm/vidc/hfi_common.c b/msm/vidc/hfi_common.c
+index c52e258..e2662e9 100644
+--- a/msm/vidc/hfi_common.c
++++ b/msm/vidc/hfi_common.c
+@@ -3446,6 +3446,7 @@ static void __deinit_resources(struct venus_hfi_device *device)
+ static int __protect_cp_mem(struct venus_hfi_device *device)
+ {
+ 	struct tzbsp_memprot memprot;
++	u32 nonpixel_range[2];
+ 	int rc = 0;
+ 	struct context_bank_info *cb;
+ 
+@@ -3477,6 +3478,17 @@ static int __protect_cp_mem(struct venus_hfi_device *device)
+ 	}
+ 	mutex_unlock(&device->res->cb_lock);
+ 
++	/* The firmware still requires the protected IOVA layout when secure
++	 * context banks are not exposed to Linux. Keep that metadata separate
++	 * from the context banks used to map buffers.
++	 */
++	if (!memprot.cp_nonpixel_size &&
++	    !of_property_read_u32_array(device->res->pdev->dev.of_node,
++			"qcom,cp-nonpixel-range", nonpixel_range, 2)) {
++		memprot.cp_nonpixel_start = nonpixel_range[0];
++		memprot.cp_nonpixel_size = nonpixel_range[1];
++	}
++
+ 	rc = qcom_scm_mem_protect_video_var(memprot.cp_start, memprot.cp_size,
+ 			memprot.cp_nonpixel_start, memprot.cp_nonpixel_size);
+ 
+diff --git a/msm/vidc/msm_v4l2_vidc.c b/msm/vidc/msm_v4l2_vidc.c
+index 69baaf4..5a25663 100644
+--- a/msm/vidc/msm_v4l2_vidc.c
++++ b/msm/vidc/msm_v4l2_vidc.c
+@@ -251,7 +251,6 @@ static int msm_v4l2_open(struct file *filp)
+ 		}
+ 	}
+ #endif
+-	clear_bit(V4L2_FL_USES_V4L2_FH, &vdev->flags);
+ 	/* 6.18: v4l2_fh_add() takes the file and sets filp->private_data */
+ 	v4l2_fh_add(&vidc_inst->event_handler, filp);
+ 	trace_msm_v4l2_vidc_open_end("msm v4l2_open end");
+@@ -413,8 +412,8 @@ static int msm_v4l2_enum_framesizes(struct file *file, void *fh,
+ 
+ /*
+  * 6.18 dropped vidioc_s_ctrl/g_ctrl/queryctrl; the core turns the legacy ioctls into the
+- * extended ops. This driver clears V4L2_FL_USES_V4L2_FH, so the core cannot reach its
+- * ctrl handler itself: implement the extended ops on top of the per-control helpers.
++ * extended ops. The file handle has no control handler, so implement these ops
++ * on top of the driver's per-instance control helpers.
+  */
+ static int msm_v4l2_s_ext_ctrls(struct file *file, void *fh,
+ 	struct v4l2_ext_controls *a)
+diff --git a/msm/vidc/msm_vidc.c b/msm/vidc/msm_vidc.c
+index 9262bcd..c12cb7e 100644
+--- a/msm/vidc/msm_vidc.c
++++ b/msm/vidc/msm_vidc.c
+@@ -1288,8 +1288,10 @@ static inline int vb2_bufq_init(struct msm_vidc_inst *inst,
+ 
+ 	if (type == OUTPUT_MPLANE) {
+ 		q = &inst->bufq[OUTPUT_PORT].vb2_bufq;
++		q->lock = &inst->bufq[OUTPUT_PORT].lock;
+ 	} else if (type == INPUT_MPLANE) {
+ 		q = &inst->bufq[INPUT_PORT].vb2_bufq;
++		q->lock = &inst->bufq[INPUT_PORT].lock;
+ 	} else {
+ 		s_vpr_e(inst->sid, "buf_type = %d not recognised\n", type);
+ 		return -EINVAL;
+diff --git a/msm/vidc/msm_vidc_res_parse.c b/msm/vidc/msm_vidc_res_parse.c
+index c1cbab9..5ca64b0 100644
+--- a/msm/vidc/msm_vidc_res_parse.c
++++ b/msm/vidc/msm_vidc_res_parse.c
+@@ -1127,8 +1127,12 @@ static int msm_vidc_populate_context_bank(struct device *dev,
+ 		goto err_setup_cb;
+ 	}
+ 
+-	iommu_set_fault_handler(cb->domain,
+-		msm_vidc_smmu_fault_handler, (void *)core);
++	/* DMA domains own their cookie in 6.18; retain the SMMU's default
++	 * fault reporting rather than replacing the DMA allocator's state.
++	 */
++	if (cb->domain && cb->domain->cookie_type == IOMMU_COOKIE_NONE)
++		iommu_set_fault_handler(cb->domain,
++			msm_vidc_smmu_fault_handler, (void *)core);
+ 
+ 	return 0;
+ 

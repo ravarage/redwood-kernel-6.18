@@ -1,0 +1,30 @@
+From 176d74effe062bfabccfbf28984f3dc18ec6d9e7 Mon Sep 17 00:00:00 2001
+From: ravarage <noreply@localhost>
+Date: Wed, 25 Nov 2026 21:36:51 +0300
+Subject: [PATCH 116/180] redwood: f2fs 5.4-compat: compare the block size with
+ 4 KiB explicitly (6.18.33 F2FS_BLKSIZE_BITS is per-sb)
+
+(cherry picked from commit b0c09a196e8a739161f5ff79782aefad23dc7db8)
+---
+ fs/f2fs/super.c | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/fs/f2fs/super.c b/fs/f2fs/super.c
+index eb3158d62cff8..9576f6a164fc4 100644
+--- a/fs/f2fs/super.c
++++ b/fs/f2fs/super.c
+@@ -2889,8 +2889,9 @@ static const char *redwood_54_unsafe(struct f2fs_sb_info *sbi)
+ 		return NULL;
+ 	if (feat & ~REDWOOD_54_RW_FEATURES)
+ 		return "superblock feature the daily 5.4 kernel cannot use";
+-	if (le32_to_cpu(raw->log_blocksize) != F2FS_BLKSIZE_BITS ||
+-	    le32_to_cpu(raw->log_sectors_per_block) + le32_to_cpu(raw->log_sectorsize) != F2FS_BLKSIZE_BITS)
++	/* 4 KiB blocks (log2 12): 6.18.33 made F2FS_BLKSIZE_BITS a per-sb macro; the 5.4 kernel only does 4 KiB */
++	if (le32_to_cpu(raw->log_blocksize) != 12 ||
++	    le32_to_cpu(raw->log_sectors_per_block) + le32_to_cpu(raw->log_sectorsize) != 12)
+ 		return "block geometry other than 4 KiB";
+ 	return NULL;
+ }
+-- 
+2.56.1
+

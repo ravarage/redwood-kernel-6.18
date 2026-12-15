@@ -1,0 +1,27 @@
+From 3c7f0176850b08cc6e8960889ebfa9b1be584943 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Thu, 29 Oct 2026 18:07:31 +0300
+Subject: [PATCH 031/180] redwood m3j: print DSI FIFO_STATUS (ratelimited)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 7a2b4c4f503122c519518bea91e5b4f15dcd1b92)
+---
+ drivers/gpu/drm/msm/dsi/dsi_host.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
+index 9eb1666d571a2..32361846dbfdb 100644
+--- a/drivers/gpu/drm/msm/dsi/dsi_host.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
+@@ -1621,6 +1621,8 @@ static void dsi_fifo_status(struct msm_dsi_host *msm_host)
+ 
+ 	/* fifo underflow, overflow */
+ 	if (status) {
++		/* redwood m3j: which FIFO over/underflows (video MDP vs lane HS FIFOs) */
++		pr_err_ratelimited("redwood dsi: FIFO_STATUS=0x%08x\n", status);
+ 		dsi_write(msm_host, REG_DSI_FIFO_STATUS, status);
+ 		msm_host->err_work_state |= DSI_ERR_STATE_FIFO;
+ 		if (status & DSI_FIFO_STATUS_CMD_MDP_FIFO_UNDERFLOW)
+-- 
+2.56.1
+

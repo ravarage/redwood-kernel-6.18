@@ -1,0 +1,71 @@
+From e71235ba481c5e5a0b23d7b8134f5aad3e54a295 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 16 Oct 2026 20:05:11 +0300
+Subject: [PATCH 004/180] arm64: configs: redwood_m1: add built-in drivers for
+ PDC, SMMU, SMEM, and PMIC
+
+Enable built-in (=y) support for critical platform drivers required by
+the enabled Device Tree nodes and the USB peripheral stack:
+- CONFIG_QCOM_PDC=y (interrupt routing for USB and TLMM wakeups)
+- CONFIG_ARM_SMMU=y and CONFIG_ARM_SMMU_QCOM=y (SMMUv2 for USB DMA/IOMMU)
+- CONFIG_QCOM_SMEM=y and CONFIG_QCOM_SMEM_STATE=y (Qualcomm shared memory)
+- CONFIG_QCOM_AOSS_QMP=y and CONFIG_QCOM_IPCC=y (AOSS messaging and IPCC mailbox)
+- CONFIG_HWSPINLOCK_QCOM=y (TCSR hardware spinlock)
+- CONFIG_PINCTRL_QCOM_SPMI_PMIC=y (Qualcomm SPMI PMIC GPIO pin controller)
+- CONFIG_QCOM_LLCC=y (System Cache / Last Level Cache Controller)
+- CONFIG_PHY_QCOM_SNPS_FEMTO_V2=y and CONFIG_PHY_QCOM_QMP_USB=y (USB PHYs)
+
+(cherry picked from commit 25001737ce47091392a8a686c29376756d825538)
+---
+ arch/arm64/configs/redwood_m1.fragment | 19 ++++++++++++++++++-
+ 1 file changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm64/configs/redwood_m1.fragment b/arch/arm64/configs/redwood_m1.fragment
+index 4560c7aeb0927..1acd3db9c0b0e 100644
+--- a/arch/arm64/configs/redwood_m1.fragment
++++ b/arch/arm64/configs/redwood_m1.fragment
+@@ -1,7 +1,21 @@
+-# Core Subsystem Dependencies
++# Core Subsystem & Interrupt Dependencies
+ CONFIG_COMMON_CLK_QCOM=y
+ CONFIG_PINCTRL_MSM=y
+ CONFIG_QCOM_SCM=y
++CONFIG_QCOM_PDC=y
++
++# SMMU / IOMMU
++CONFIG_ARM_SMMU=y
++CONFIG_ARM_SMMU_QCOM=y
++
++# Shared Memory, Mailbox, and System Controls
++CONFIG_QCOM_SMEM=y
++CONFIG_QCOM_SMEM_STATE=y
++CONFIG_QCOM_AOSS_QMP=y
++CONFIG_QCOM_IPCC=y
++CONFIG_HWSPINLOCK=y
++CONFIG_HWSPINLOCK_QCOM=y
++CONFIG_QCOM_LLCC=y
+ 
+ # SC7280 Core Clocks, Power Domains, and Pin Controller
+ CONFIG_PINCTRL_SC7280=y
+@@ -22,6 +36,7 @@ CONFIG_INTERCONNECT_QCOM_SC7280=y
+ CONFIG_SPMI=y
+ CONFIG_SPMI_MSM_PMIC_ARB=y
+ CONFIG_MFD_SPMI_PMIC=y
++CONFIG_PINCTRL_QCOM_SPMI_PMIC=y
+ CONFIG_REGULATOR_QCOM_RPMH=y
+ 
+ # USB Controller & PHYs
+@@ -31,8 +46,10 @@ CONFIG_USB_DWC3=y
+ CONFIG_USB_DWC3_QCOM=y
+ CONFIG_GENERIC_PHY=y
+ CONFIG_PHY_QCOM_USB_SNPS_FEMTO_V2=y
++CONFIG_PHY_QCOM_SNPS_FEMTO_V2=y
+ CONFIG_PHY_QCOM_QMP=y
+ CONFIG_PHY_QCOM_QMP_COMBO=y
++CONFIG_PHY_QCOM_QMP_USB=y
+ CONFIG_PHY_QCOM_QUSB2=y
+ 
+ # USB Gadget & Configfs (ACM, NCM)
+-- 
+2.56.1
+

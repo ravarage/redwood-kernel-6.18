@@ -1,0 +1,248 @@
+diff --git a/slimbus/btfm_slim.c b/slimbus/btfm_slim.c
+--- a/slimbus/btfm_slim.c
++++ b/slimbus/btfm_slim.c
+@@ -111,24 +111,28 @@
+ 	int i = 0;
+ 	struct btfmslim_ch *chan = ch;
+ 	int chipset_ver;
++	bool prepared = false;
+ 
+-	if (!btfmslim || !ch)
++	if (!btfmslim || !ch || !nchan)
+ 		return -EINVAL;
+ 
+ 	BTFMSLIM_DBG("port: %d ch: %d", ch->port, ch->ch);
+ 
+ 	chan->dai.sruntime = slim_stream_allocate(btfmslim->slim_pgd, "BTFM_SLIM");
+-	if (chan->dai.sruntime == NULL) {
+-		BTFMSLIM_ERR("slim_stream_allocate failed");
+-		return -EINVAL;
++	if (IS_ERR(chan->dai.sruntime)) {
++		ret = PTR_ERR(chan->dai.sruntime);
++		chan->dai.sruntime = NULL;
++		return ret;
+ 	}
+ 	chan->dai.sconfig.bps = btfmslim->bps;
+ 	chan->dai.sconfig.direction = btfmslim->direction;
+ 	chan->dai.sconfig.rate = rates;
+ 	chan->dai.sconfig.ch_count = nchan;
+ 	chan->dai.sconfig.chs = kcalloc(nchan, sizeof(unsigned int), GFP_KERNEL);
+-	if (!chan->dai.sconfig.chs)
+-		return -ENOMEM;
++	if (!chan->dai.sconfig.chs) {
++		ret = -ENOMEM;
++		goto error;
++	}
+ 
+ 	for (i = 0; i < nchan; i++, ch++) {
+ 		/* Enable port through registration setting */
+@@ -181,6 +185,7 @@
+ 		goto error;
+ 	}
+ 
++	prepared = true;
+ 	ret = slim_stream_enable(chan->dai.sruntime);
+ 	if (ret) {
+ 		BTFMSLIM_ERR("slim_stream_enable failed = %d", ret);
+@@ -194,6 +199,15 @@
+ error:
+ 	BTFMSLIM_INFO("error %d while opening port, btfm_num_ports_open: %d",
+ 			ret, btfm_num_ports_open);
++	if (prepared)
++		slim_stream_unprepare(chan->dai.sruntime);
++	while (i-- > 0) {
++		if (btfmslim->vendor_port_en)
++			btfmslim->vendor_port_en(btfmslim, chan[i].port, rxport, 0);
++	}
++	slim_stream_free(chan->dai.sruntime);
++	chan->dai.sruntime = NULL;
++	chan->dai.sconfig.port_mask = 0;
+ 	kfree(chan->dai.sconfig.chs);
+ 	chan->dai.sconfig.chs = NULL;
+ 	return ret;
+@@ -202,75 +216,54 @@
+ int btfm_slim_disable_ch(struct btfmslim *btfmslim, struct btfmslim_ch *ch,
+ 			uint8_t rxport, uint8_t nchan)
+ {
+-	int ret = -1;
+-	int i = 0;
+-	int chipset_ver = 0;
+-	if (!btfmslim || !ch)
+-		return -EINVAL;
++	struct slim_stream_runtime *stream;
++	bool disconnected = false;
++	int ret = 0, err, i, chipset_ver;
+ 
+-	BTFMSLIM_INFO("port:%d ", ch->port);
+-	if (ch->dai.sruntime == NULL) {
+-		BTFMSLIM_ERR("Channel not enabled yet. returning");
++	if (!btfmslim || !ch || !nchan || !ch->dai.sruntime)
+ 		return -EINVAL;
+-	}
+ 
++	stream = ch->dai.sruntime;
+ 	btfm_is_port_opening_delayed = false;
+ 
++	/* These receive rates require disconnect before channel removal. */
+ 	if (rxport && (btfmslim->sample_rate == 44100 ||
+-		btfmslim->sample_rate == 88200)) {
+-		BTFMSLIM_INFO("disconnecting the ports, removing the channel");
+-		/* disconnect the ports of the stream */
+-		ret = slim_stream_unprepare_disconnect_port(ch->dai.sruntime,
+-				true, false);
+-		if (ret != 0)
+-			BTFMSLIM_ERR("slim_stream_unprepare failed %d", ret);
+-	}
+-
+-	ret = slim_stream_disable(ch->dai.sruntime);
+-	if (ret != 0) {
+-		BTFMSLIM_ERR("slim_stream_disable failed returned val = %d", ret);
+-		if ((btfmslim->sample_rate != 44100) && (btfmslim->sample_rate != 88200)) {
+-			/* disconnect the ports of the stream */
+-			ret = slim_stream_unprepare_disconnect_port(ch->dai.sruntime,
+-					true, false);
+-			if (ret != 0)
+-				BTFMSLIM_ERR("slim_stream_unprepare failed %d", ret);
+-		}
++		      btfmslim->sample_rate == 88200)) {
++		ret = slim_stream_unprepare_disconnect_port(stream, true, false);
++		disconnected = !ret;
++	}
++
++	err = slim_stream_disable(stream);
++	if (!ret)
++		ret = err;
++	if (err && !disconnected) {
++		err = slim_stream_unprepare_disconnect_port(stream, true, false);
++		if (!ret)
++			ret = err;
++	}
++
++	err = slim_stream_unprepare_disconnect_port(stream, false, true);
++	if (!ret)
++		ret = err;
++
++	for (i = 0; i < nchan; i++) {
++		if (!btfmslim->vendor_port_en)
++			continue;
++		err = btfmslim->vendor_port_en(btfmslim, ch[i].port, rxport, 0);
++		if (!ret)
++			ret = err;
+ 	}
+ 
+-	/* free the ports allocated to the stream */
+-	ret = slim_stream_unprepare_disconnect_port(ch->dai.sruntime, false, true);
+-	if (ret != 0)
+-		BTFMSLIM_ERR("slim_stream_unprepare failed returned val = %d", ret);
+-
+-	/* Disable port through registration setting */
+-	for (i = 0; i < nchan; i++, ch++) {
+-		if (btfmslim->vendor_port_en) {
+-			ret = btfmslim->vendor_port_en(btfmslim, ch->port,
+-				rxport, 0);
+-			if (ret < 0) {
+-				BTFMSLIM_ERR("vendor_port_en failed [%d]", ret);
+-				break;
+-			}
+-		}
+-	}
+ 	ch->dai.sconfig.port_mask = 0;
+-	if (ch->dai.sconfig.chs != NULL) {
+-		kfree(ch->dai.sconfig.chs);
+-		BTFMSLIM_INFO("setting ch->dai.sconfig.chs to NULL");
+-		ch->dai.sconfig.chs = NULL;
+-	} else
+-		BTFMSLIM_ERR("ch->dai.sconfig.chs is already NULL");
++	kfree(ch->dai.sconfig.chs);
++	ch->dai.sconfig.chs = NULL;
++	slim_stream_free(stream);
++	ch->dai.sruntime = NULL;
+ 
+ 	if (btfm_num_ports_open > 0)
+ 		btfm_num_ports_open--;
+ 
+-	ch->dai.sruntime = NULL;
+-
+-	BTFMSLIM_INFO("btfm_num_ports_open: %d", btfm_num_ports_open);
+-
+ 	chipset_ver = btpower_get_chipset_version();
+-
+ 	if (btfm_num_ports_open == 0 && (chipset_ver == QCA_HSP_SOC_ID_0200 ||
+ 		chipset_ver == QCA_HSP_SOC_ID_0210 ||
+ 		chipset_ver == QCA_HSP_SOC_ID_1201 ||
+@@ -279,10 +272,8 @@
+ 		chipset_ver == QCA_HAMILTON_SOC_ID_0101 ||
+ 		chipset_ver == QCA_HAMILTON_SOC_ID_0200 ||
+ 		chipset_ver == QCA_MOSELLE_SOC_ID_0100 ||
+-		chipset_ver == QCA_MOSELLE_SOC_ID_0110)) {
+-		BTFMSLIM_INFO("SB reset needed after all ports disabled, sleeping");
++		chipset_ver == QCA_MOSELLE_SOC_ID_0110))
+ 		msleep(DELAY_FOR_PORT_OPEN_MS);
+-	}
+ 
+ 	return ret;
+ }
+@@ -566,6 +557,7 @@
+ }
+ 
+ static const struct file_operations bt_dev_fops = {
++	.owner = THIS_MODULE,
+ 	.unlocked_ioctl = btfm_slim_ioctl,
+ 	.compat_ioctl = btfm_slim_ioctl,
+ };
+@@ -574,6 +566,7 @@
+ {
+ 	int ret = 0;
+ 	struct btfmslim *btfm_slim;
++	struct device *chardev;
+ 
+ 	pr_info("%s: name = %s\n", __func__, dev_name(&slim->dev));
+ 	/*this as true during the probe then slimbus won't check for logical address*/
+@@ -620,21 +613,21 @@
+ 	btfm_slim_major = register_chrdev(0, "btfm_slim", &bt_dev_fops);
+ 	if (btfm_slim_major < 0) {
+ 		BTFMSLIM_ERR("%s: failed to allocate char dev\n", __func__);
+-		ret = -1;
++		ret = btfm_slim_major;
+ 		goto register_err;
+ 	}
+ 
+ 	btfm_slim_class = class_create("btfmslim-dev");
+ 	if (IS_ERR(btfm_slim_class)) {
+ 		BTFMSLIM_ERR("%s: coudn't create class\n", __func__);
+-		ret = -1;
++		ret = PTR_ERR(btfm_slim_class);
+ 		goto class_err;
+ 	}
+ 
+-	if (device_create(btfm_slim_class, NULL, MKDEV(btfm_slim_major, 0),
+-		NULL, "btfmslim") == NULL) {
+-		BTFMSLIM_ERR("%s: failed to allocate char dev\n", __func__);
+-		ret = -1;
++	chardev = device_create(btfm_slim_class, NULL,
++			MKDEV(btfm_slim_major, 0), NULL, "btfmslim");
++	if (IS_ERR(chardev)) {
++		ret = PTR_ERR(chardev);
+ 		goto device_err;
+ 	}
+ 	return ret;
+@@ -648,6 +641,8 @@
+ dealloc:
+ 	mutex_destroy(&btfm_slim->io_lock);
+ 	mutex_destroy(&btfm_slim->xfer_lock);
++	btfm_slim_drv_data = NULL;
++	dev_set_drvdata(&slim->dev, NULL);
+ 	kfree(btfm_slim);
+ 	return ret;
+ }
+@@ -657,6 +652,10 @@
+ 	struct device *dev = &slim->dev;
+ 	struct btfmslim *btfm_slim = dev_get_drvdata(dev);
+ 	BTFMSLIM_DBG("");
++	device_destroy(btfm_slim_class, MKDEV(btfm_slim_major, 0));
++	class_destroy(btfm_slim_class);
++	unregister_chrdev(btfm_slim_major, "btfm_slim");
++	btfm_slim_drv_data = NULL;
+ 	mutex_destroy(&btfm_slim->io_lock);
+ 	mutex_destroy(&btfm_slim->xfer_lock);
+ 	snd_soc_unregister_component(&slim->dev);

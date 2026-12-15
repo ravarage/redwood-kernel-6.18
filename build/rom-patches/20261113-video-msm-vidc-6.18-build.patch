@@ -1,0 +1,352 @@
+From 16b11e300c8441aa26ca570da57746b8a97941dd Mon Sep 17 00:00:00 2001
+From: ravarage <noreply@localhost>
+Date: Fri, 13 Nov 2026 00:33:52 +0300
+Subject: [PATCH] msm-vidc: build against android17-6.18 (out of tree)
+
+- Kbuild: include paths relative to the module, trace header path '.'
+- v4l2: 6.18 removed vidioc_s_ctrl/g_ctrl/queryctrl; implement s/try/g_ext_ctrls and
+  query_ext_ctrl on top of the per-control helpers (driver clears V4L2_FL_USES_V4L2_FH,
+  so the core cannot use its ctrl handler directly)
+- v4l2_fh_add/del take the file in 6.18: moved into msm_v4l2_open/close
+- no ION: non-secure buffers from the DMA-BUF system heap, secure buffers -EOPNOTSUPP,
+  secure-heap prefetch/drain become no-ops
+- MODULE_IMPORT_NS takes a string
+
+Compile/link only; not runtime-tested. Needs the stock msm-vidc DT node and firmware.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .gitignore                 |  9 ++++
+ Kbuild                     |  2 +-
+ msm/vidc/msm_smem.c        | 97 +++++++++++++-------------------------
+ msm/vidc/msm_v4l2_vidc.c   | 88 +++++++++++++++++++++++++++++++---
+ msm/vidc/msm_vidc.c        |  4 +-
+ msm/vidc/msm_vidc_events.h |  2 +-
+ 6 files changed, 128 insertions(+), 74 deletions(-)
+ create mode 100644 .gitignore
+
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..94f2791
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1,9 @@
++*.o
++*.ko
++*.mod
++*.mod.c
++*.cmd
++.*.cmd
++*.order
++Module.symvers
++.tmp_versions/
+diff --git a/Kbuild b/Kbuild
+index 4bbf402..466947a 100644
+--- a/Kbuild
++++ b/Kbuild
+@@ -1,5 +1,5 @@
+ # Qualcomm's lahaina set: every object its msm/Makefile lists for msm-vidc.ko
+-ccflags-y += -I$(srctree)/techpack/video/include/uapi
++ccflags-y += -I$(src)/include/uapi -I$(src)/msm/vidc
+ 
+ obj-$(CONFIG_MSM_VIDC_V4L2) += msm-vidc.o
+ msm-vidc-y := msm/vidc/msm_v4l2_vidc.o msm/vidc/msm_vidc_platform.o msm/vidc/msm_vidc_common.o msm/vidc/msm_vidc.o \
+diff --git a/msm/vidc/msm_smem.c b/msm/vidc/msm_smem.c
+index 733943d..68d1dc0 100644
+--- a/msm/vidc/msm_smem.c
++++ b/msm/vidc/msm_smem.c
+@@ -4,13 +4,15 @@
+  */
+ 
+ #include <linux/dma-buf.h>
++#include <linux/dma-heap.h>
++#include <linux/fcntl.h>
+ #include <linux/ion.h>
+ #include <linux/qcom-dma-mapping.h>
+ #include "msm_vidc.h"
+ #include "msm_vidc_debug.h"
+ #include "msm_vidc_resources.h"
+ 
+-MODULE_IMPORT_NS(DMA_BUF);
++MODULE_IMPORT_NS("DMA_BUF");
+ 
+ static int msm_dma_get_device_address(struct dma_buf *dbuf, unsigned long align,
+ 	dma_addr_t *iova, unsigned long *buffer_size,
+@@ -339,6 +341,24 @@ static int get_secure_flag_for_buffer_type(
+ 	}
+ }
+ 
++
++/*
++ * 6.18 has no ION: allocate non-secure buffers from the DMA-BUF system heap (as the
++ * redwood audio port does). Secure (content-protected) buffers need the TEE.
++ */
++static struct dma_buf *vidc_dma_heap_alloc(size_t size, u32 ion_flags)
++{
++	static struct dma_heap *heap;
++
++	if (ion_flags & ION_FLAG_SECURE)
++		return ERR_PTR(-EOPNOTSUPP);
++	if (!heap)
++		heap = dma_heap_find("system");
++	if (!heap)
++		return ERR_PTR(-ENODEV);
++	return dma_heap_buffer_alloc(heap, size, O_RDWR, 0);
++}
++
+ static int alloc_dma_mem(size_t size, u32 align, u32 flags,
+ 	enum hal_buffer buffer_type, int map_kernel,
+ 	struct msm_vidc_platform_resources *res, u32 session_type,
+@@ -400,7 +420,7 @@ static int alloc_dma_mem(size_t size, u32 align, u32 flags,
+ 
+ 	trace_msm_smem_buffer_dma_op_start("ALLOC", (u32)buffer_type,
+ 		heap_mask, size, align, flags, map_kernel);
+-	dbuf = ion_alloc(size, heap_mask, ion_flags);
++	dbuf = vidc_dma_heap_alloc(size, ion_flags);
+ 	if (IS_ERR_OR_NULL(dbuf)) {
+ 		s_vpr_e(sid, "Failed to allocate shared memory = %zx, %#x\n",
+ 		size, flags);
+@@ -618,71 +638,22 @@ struct context_bank_info *msm_smem_get_context_bank(u32 session_type,
+ 
+ int msm_smem_memory_prefetch(struct msm_vidc_inst *inst)
+ {
+-	int i, rc = 0;
+-	struct memory_regions *vidc_regions = NULL;
+-	struct ion_prefetch_region ion_region[MEMORY_REGIONS_MAX];
+-
+-	if (!inst) {
+-		d_vpr_e("%s: invalid parameters\n", __func__);
+-		return -EINVAL;
+-	}
+-
+-	vidc_regions = &inst->regions;
+-	if (vidc_regions->num_regions > MEMORY_REGIONS_MAX) {
+-		s_vpr_e(inst->sid, "%s: invalid num_regions %d, max %d\n",
+-			__func__, vidc_regions->num_regions,
+-			MEMORY_REGIONS_MAX);
++	/*
++	 * 6.18 redwood: no ION secure heap (secure video needs the TEE, which is
++	 * off), so there is nothing to prefetch or drain.
++	 */
++	if (!inst)
+ 		return -EINVAL;
+-	}
+-
+-	memset(ion_region, 0, sizeof(ion_region));
+-	for (i = 0; i < vidc_regions->num_regions; i++) {
+-		ion_region[i].size = vidc_regions->region[i].size;
+-		ion_region[i].vmid = vidc_regions->region[i].vmid;
+-	}
+-
+-	rc = msm_ion_heap_prefetch(ION_SECURE_HEAP_ID, ion_region,
+-		vidc_regions->num_regions);
+-	if (rc)
+-		s_vpr_e(inst->sid, "%s: prefetch failed, ret: %d\n",
+-			__func__, rc);
+-	else
+-		s_vpr_l(inst->sid, "%s: prefetch succeeded\n", __func__);
+-
+-	return rc;
++	return 0;
+ }
+ 
+ int msm_smem_memory_drain(struct msm_vidc_inst *inst)
+ {
+-	int i, rc = 0;
+-	struct memory_regions *vidc_regions = NULL;
+-	struct ion_prefetch_region ion_region[MEMORY_REGIONS_MAX];
+-
+-	if (!inst) {
+-		d_vpr_e("%s: invalid parameters\n", __func__);
+-		return -EINVAL;
+-	}
+-
+-	vidc_regions = &inst->regions;
+-	if (vidc_regions->num_regions > MEMORY_REGIONS_MAX) {
+-		s_vpr_e(inst->sid, "%s: invalid num_regions %d, max %d\n",
+-			__func__, vidc_regions->num_regions,
+-			MEMORY_REGIONS_MAX);
++	/*
++	 * 6.18 redwood: no ION secure heap (secure video needs the TEE, which is
++	 * off), so there is nothing to prefetch or drain.
++	 */
++	if (!inst)
+ 		return -EINVAL;
+-	}
+-
+-	memset(ion_region, 0, sizeof(ion_region));
+-	for (i = 0; i < vidc_regions->num_regions; i++) {
+-		ion_region[i].size = vidc_regions->region[i].size;
+-		ion_region[i].vmid = vidc_regions->region[i].vmid;
+-	}
+-
+-	rc = msm_ion_heap_drain(ION_SECURE_HEAP_ID, ion_region,
+-		vidc_regions->num_regions);
+-	if (rc)
+-		s_vpr_e(inst->sid, "%s: drain failed, ret: %d\n", __func__, rc);
+-	else
+-		s_vpr_l(inst->sid, "%s: drain succeeded\n", __func__);
+-
+-	return rc;
++	return 0;
+ }
+diff --git a/msm/vidc/msm_v4l2_vidc.c b/msm/vidc/msm_v4l2_vidc.c
+index 58408d6..69baaf4 100644
+--- a/msm/vidc/msm_v4l2_vidc.c
++++ b/msm/vidc/msm_v4l2_vidc.c
+@@ -252,7 +252,8 @@ static int msm_v4l2_open(struct file *filp)
+ 	}
+ #endif
+ 	clear_bit(V4L2_FL_USES_V4L2_FH, &vdev->flags);
+-	filp->private_data = &(vidc_inst->event_handler);
++	/* 6.18: v4l2_fh_add() takes the file and sets filp->private_data */
++	v4l2_fh_add(&vidc_inst->event_handler, filp);
+ 	trace_msm_v4l2_vidc_open_end("msm v4l2_open end");
+ 	return 0;
+ }
+@@ -267,6 +268,7 @@ static int msm_v4l2_close(struct file *filp)
+ 	kvfree(vidc_inst->compat_reserved);
+ 	vidc_inst->compat_reserved = NULL;
+ 
++	v4l2_fh_del(&vidc_inst->event_handler, filp);
+ 	rc = msm_vidc_close(vidc_inst);
+ 	filp->private_data = NULL;
+ 	trace_msm_v4l2_vidc_close_end("msm v4l2_close end");
+@@ -409,12 +411,83 @@ static int msm_v4l2_enum_framesizes(struct file *file, void *fh,
+ 	return msm_vidc_enum_framesizes((void *)vidc_inst, fsize);
+ }
+ 
+-static int msm_v4l2_queryctrl(struct file *file, void *fh,
+-	struct v4l2_queryctrl *ctrl)
++/*
++ * 6.18 dropped vidioc_s_ctrl/g_ctrl/queryctrl; the core turns the legacy ioctls into the
++ * extended ops. This driver clears V4L2_FL_USES_V4L2_FH, so the core cannot reach its
++ * ctrl handler itself: implement the extended ops on top of the per-control helpers.
++ */
++static int msm_v4l2_s_ext_ctrls(struct file *file, void *fh,
++	struct v4l2_ext_controls *a)
+ {
+ 	struct msm_vidc_inst *vidc_inst = get_vidc_inst(file, fh);
++	struct v4l2_control c;
++	u32 i;
++	int rc;
++
++	if (a->which == V4L2_CTRL_WHICH_DEF_VAL)
++		return -EINVAL;
++	for (i = 0; i < a->count; i++) {
++		c.id = a->controls[i].id;
++		c.value = a->controls[i].value;
++		rc = msm_vidc_s_ctrl((void *)vidc_inst, &c);
++		if (rc) {
++			a->error_idx = i;
++			return rc;
++		}
++	}
++	return 0;
++}
++
++static int msm_v4l2_try_ext_ctrls(struct file *file, void *fh,
++	struct v4l2_ext_controls *a)
++{
++	/* the legacy driver validates when the value is set */
++	return 0;
++}
+ 
+-	return msm_vidc_query_ctrl((void *)vidc_inst, ctrl);
++static int msm_v4l2_g_ext_ctrls(struct file *file, void *fh,
++	struct v4l2_ext_controls *a)
++{
++	struct msm_vidc_inst *vidc_inst = get_vidc_inst(file, fh);
++	struct v4l2_control c;
++	u32 i;
++	int rc;
++
++	for (i = 0; i < a->count; i++) {
++		c.id = a->controls[i].id;
++		c.value = 0;
++		rc = msm_vidc_g_ctrl((void *)vidc_inst, &c);
++		if (rc) {
++			a->error_idx = i;
++			return rc;
++		}
++		a->controls[i].value = c.value;
++	}
++	return 0;
++}
++
++static int msm_v4l2_query_ext_ctrl(struct file *file, void *fh,
++	struct v4l2_query_ext_ctrl *qec)
++{
++	struct msm_vidc_inst *vidc_inst = get_vidc_inst(file, fh);
++	struct v4l2_queryctrl q = { .id = qec->id };
++	int rc;
++
++	rc = msm_vidc_query_ctrl((void *)vidc_inst, &q);
++	if (rc)
++		return rc;
++	memset(qec, 0, sizeof(*qec));
++	qec->id = q.id;
++	qec->type = q.type;
++	strscpy(qec->name, q.name, sizeof(qec->name));
++	qec->minimum = q.minimum;
++	qec->maximum = q.maximum;
++	qec->step = q.step;
++	qec->default_value = q.default_value;
++	qec->flags = q.flags;
++	qec->elem_size = sizeof(s32);
++	qec->elems = 1;
++	return 0;
+ }
+ 
+ static int msm_v4l2_querymenu(struct file *file, void *fh,
+@@ -438,9 +511,10 @@ const struct v4l2_ioctl_ops msm_v4l2_ioctl_ops = {
+ 	.vidioc_dqbuf = msm_v4l2_dqbuf,
+ 	.vidioc_streamon = msm_v4l2_streamon,
+ 	.vidioc_streamoff = msm_v4l2_streamoff,
+-	.vidioc_s_ctrl = msm_v4l2_s_ctrl,
+-	.vidioc_g_ctrl = msm_v4l2_g_ctrl,
+-	.vidioc_queryctrl = msm_v4l2_queryctrl,
++	.vidioc_s_ext_ctrls = msm_v4l2_s_ext_ctrls,
++	.vidioc_try_ext_ctrls = msm_v4l2_try_ext_ctrls,
++	.vidioc_g_ext_ctrls = msm_v4l2_g_ext_ctrls,
++	.vidioc_query_ext_ctrl = msm_v4l2_query_ext_ctrl,
+ 	.vidioc_querymenu = msm_v4l2_querymenu,
+ 	.vidioc_subscribe_event = msm_v4l2_subscribe_event,
+ 	.vidioc_unsubscribe_event = msm_v4l2_unsubscribe_event,
+diff --git a/msm/vidc/msm_vidc.c b/msm/vidc/msm_vidc.c
+index b53c950..9262bcd 100644
+--- a/msm/vidc/msm_vidc.c
++++ b/msm/vidc/msm_vidc.c
+@@ -1313,7 +1313,7 @@ static int setup_event_queue(void *inst,
+ 	struct msm_vidc_inst *vidc_inst = (struct msm_vidc_inst *)inst;
+ 
+ 	v4l2_fh_init(&vidc_inst->event_handler, pvdev);
+-	v4l2_fh_add(&vidc_inst->event_handler);
++	/* 6.18: v4l2_fh_add(fh, filp) is done in msm_v4l2_open() */
+ 
+ 	return 0;
+ }
+@@ -1761,7 +1761,7 @@ int msm_vidc_destroy(struct msm_vidc_inst *inst)
+ 
+ 	msm_comm_ctrl_deinit(inst);
+ 
+-	v4l2_fh_del(&inst->event_handler);
++	/* 6.18: v4l2_fh_del(fh, filp) is done in msm_v4l2_close() */
+ 	v4l2_fh_exit(&inst->event_handler);
+ 
+ 	DEINIT_MSM_VIDC_LIST(&inst->scratchbufs);
+diff --git a/msm/vidc/msm_vidc_events.h b/msm/vidc/msm_vidc_events.h
+index 6fdb459..a1287f6 100644
+--- a/msm/vidc/msm_vidc_events.h
++++ b/msm/vidc/msm_vidc_events.h
+@@ -415,6 +415,6 @@ DEFINE_EVENT(msm_v4l2_vidc_log, msm_vidc_printf,
+ 
+ /* This part must be outside protection */
+ #undef TRACE_INCLUDE_PATH
+-#define TRACE_INCLUDE_PATH ../../techpack/video/msm/vidc
++#define TRACE_INCLUDE_PATH .
+ 
+ #include <trace/define_trace.h>
+-- 
+2.56.1
+

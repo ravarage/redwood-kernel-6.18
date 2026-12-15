@@ -1,0 +1,112 @@
+From bee36391a0fd05a1019fd66ca64354f0e1c53e88 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sun, 13 Dec 2026 19:12:11 +0300
+Subject: [PATCH 171/180] redwood: genirq: never set a latched edge pending in
+ the GIC
+
+On redwood a write to GICD_ISPENDR can reset or freeze the SoC. The resume
+path already avoids it (#74), but enable_irq() still retriggers an edge
+that latched while the interrupt was disabled. ath11k does that after every
+WLAN firmware restart, and about one recovery in three reset the phone right
+after the CE interrupts were enabled.
+
+Run the handler of such an interrupt from a hard irq_work instead.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel/irq/resend.c | 58 ++++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 57 insertions(+), 1 deletion(-)
+
+diff --git a/kernel/irq/resend.c b/kernel/irq/resend.c
+index ca9cc1b806a9d..a0a160b72c578 100644
+--- a/kernel/irq/resend.c
++++ b/kernel/irq/resend.c
+@@ -16,6 +16,8 @@
+ #include <linux/module.h>
+ #include <linux/random.h>
+ #include <linux/interrupt.h>
++#include <linux/irq_work.h>
++#include <linux/kernel_stat.h>
+ 
+ #include "internals.h"
+ 
+@@ -82,6 +84,55 @@ static int irq_sw_resend(struct irq_desc *desc)
+ 	return 0;
+ }
+ 
++static HLIST_HEAD(irq_replay_list);
++
++/*
++ * Redwood: setting a latched edge pending again in the GIC (GICD_ISPENDR)
++ * can reset or freeze the SoC. Run the handlers of such interrupts from a hard
++ * irq_work instead.
++ */
++static void irq_replay_edges(struct irq_work *work)
++{
++	guard(raw_spinlock)(&irq_resend_lock);
++	while (!hlist_empty(&irq_replay_list)) {
++		struct irq_desc *desc;
++
++		desc = hlist_entry(irq_replay_list.first, struct irq_desc, resend_node);
++		hlist_del_init(&desc->resend_node);
++		raw_spin_unlock(&irq_resend_lock);
++
++		scoped_guard(raw_spinlock, &desc->lock) {
++			desc->istate &= ~IRQS_REPLAY;
++			if (irqd_is_wakeup_armed(&desc->irq_data)) {
++				irq_pm_handle_wakeup(desc);
++			} else if (irqd_irq_disabled(&desc->irq_data)) {
++				/* disabled again: keep it for the next enable */
++				desc->istate |= IRQS_PENDING;
++			} else if (desc->action && !irqd_irq_inprogress(&desc->irq_data)) {
++				kstat_incr_irqs_this_cpu(desc);
++				handle_irq_event(desc);
++			}
++		}
++
++		raw_spin_lock(&irq_resend_lock);
++	}
++}
++
++static struct irq_work irq_replay_work = IRQ_WORK_INIT_HARD(irq_replay_edges);
++
++static bool irq_replay(struct irq_desc *desc)
++{
++	if (!irqd_is_handle_enforce_irqctx(&desc->irq_data))
++		return false;
++
++	scoped_guard(raw_spinlock, &irq_resend_lock) {
++		if (hlist_unhashed(&desc->resend_node))
++			hlist_add_head(&desc->resend_node, &irq_replay_list);
++	}
++	irq_work_queue(&irq_replay_work);
++	return true;
++}
++
+ void clear_irq_resend(struct irq_desc *desc)
+ {
+ 	guard(raw_spinlock)(&irq_resend_lock);
+@@ -100,6 +151,11 @@ static int irq_sw_resend(struct irq_desc *desc)
+ {
+ 	return -EINVAL;
+ }
++
++static bool irq_replay(struct irq_desc *desc)
++{
++	return false;
++}
+ #endif
+ 
+ static int try_retrigger(struct irq_desc *desc)
+@@ -141,7 +197,7 @@ int check_irq_resend(struct irq_desc *desc, bool inject)
+ 
+ 	desc->istate &= ~IRQS_PENDING;
+ 
+-	if (!try_retrigger(desc))
++	if (!irq_replay(desc) && !try_retrigger(desc))
+ 		err = irq_sw_resend(desc);
+ 
+ 	/* If the retrigger was successful, mark it with the REPLAY bit */
+-- 
+2.56.1
+

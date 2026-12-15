@@ -1,0 +1,196 @@
+From 1f821053722541a3afad58aae2dc28b4a3e70123 Mon Sep 17 00:00:00 2001
+From: ravarage <noreply@local>
+Date: Fri, 20 Nov 2026 09:07:51 +0300
+Subject: [PATCH 105/180] ath11k: low-power mode powers WPSS off and cold-boots
+ it on Wi-Fi on
+
+The in-place QMI MODE OFF -> mission-mode restart hung the SoC on 1 of 1-4 re-enables (watchdog,
+pureason 0x80110). Now the last radio stop tears down DP/CE/WMI in upstream stop_device order, sends
+MODE OFF and rproc_shutdown()s WPSS; the next start boots WPSS, waits for FW_INIT_DONE and re-inits
+through firmware_ready (crash-recovery sequence without ieee80211_restart_hw). SERVER_EXIT of the planned
+shutdown is not treated as a crash. If someone else still holds WPSS, falls back to the in-place restart.
+
+RAM test 2026-11-20 08:56: 10/10 Wi-Fi off/on cycles (WPSS offline/online, 6-10 scan results),
+plugged s2idle with Wi-Fi on: AOSS 0->1342, CX 0->105, DDR 0->105, scan OK after resume.
+Needs ath11k board data reachable after Android starts (ROM: /vendor/firmware/ath11k/WCN6750/hw1.0).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit cd877d7c6ef1a2558c503f8b1864b73528818002)
+---
+ drivers/net/wireless/ath/ath11k/core.c | 77 ++++++++++++++++++--------
+ drivers/net/wireless/ath/ath11k/core.h |  2 +
+ drivers/net/wireless/ath/ath11k/qmi.c  | 10 +++-
+ 3 files changed, 64 insertions(+), 25 deletions(-)
+
+diff --git a/drivers/net/wireless/ath/ath11k/core.c b/drivers/net/wireless/ath/ath11k/core.c
+index de90fde11e028..9e701125221b0 100644
+--- a/drivers/net/wireless/ath/ath11k/core.c
++++ b/drivers/net/wireless/ath/ath11k/core.c
+@@ -2374,7 +2374,12 @@ static bool ath11k_core_lowpower_capable(struct ath11k_base *ab)
+ 	       !ab->is_reset;
+ }
+ 
+-/* Called from mac80211 stop once every radio is OFF. */
++/* Called from mac80211 stop once every radio is OFF: tear down DP/CE/WMI (upstream v4 3/3
++ * ath11k_core_stop_device() order), MODE OFF, then shut WPSS down completely (rproc_shutdown).
++ * An in-place MODE OFF -> mission-mode restart hung the SoC on 1 of 1-4 re-enables (boots
++ * 2026-11-20 07:13, 07:59, 08:17; pureason 0x80110), so Wi-Fi on cold-boots WPSS instead and
++ * re-initialises through the crash-recovery sequence (FW_INIT_DONE -> firmware_ready).
++ */
+ void ath11k_core_lowpower_enter(struct ath11k_base *ab)
+ {
+ 	if (ab->lowpower_off || !ath11k_core_lowpower_capable(ab) ||
+@@ -2382,54 +2387,79 @@ void ath11k_core_lowpower_enter(struct ath11k_base *ab)
+ 		return;
+ 
+ 	mutex_lock(&ab->core_lock);
++	LP_STEP(ab, "enter: spectral deinit");
++	ath11k_spectral_deinit(ab);
+ 	LP_STEP(ab, "enter: pdev suspend");
+ 	ath11k_core_pdev_suspend_target(ab);
+ 	LP_STEP(ab, "enter: irq disable");
+ 	ath11k_hif_irq_disable(ab);
++	LP_STEP(ab, "enter: dp pdev free");
++	ath11k_dp_pdev_free(ab);
+ 	LP_STEP(ab, "enter: hif stop");
+ 	ath11k_hif_stop(ab);
+ 	LP_STEP(ab, "enter: qmi mode off");
+ 	ath11k_qmi_firmware_stop(ab);
+-	ab->lowpower_off = true;
++	ath11k_wmi_detach(ab);
++	ath11k_dp_pdev_reo_cleanup(ab);
+ 	mutex_unlock(&ab->core_lock);
+-	ath11k_info(ab, "low power: firmware mode off (all radios down)\n");
++
++	ath11k_dp_free(ab);
++	ath11k_hal_srng_clear(ab);
++	ab->lowpower_off = true;
++	ab->lowpower_server_gone = false;
++	LP_STEP(ab, "enter: wpss shutdown");
++	ath11k_hif_power_down(ab, false);
++	ath11k_info(ab, "low power: WPSS off (all radios down)\n");
+ }
+ 
+ /* Called from mac80211 start before the radio is configured. */
+ int ath11k_core_lowpower_exit(struct ath11k_base *ab)
+ {
+-	int ret;
++	unsigned long left;
++	int i, ret;
+ 
+ 	if (!ab->lowpower_off)
+ 		return 0;
+ 
+-	mutex_lock(&ab->core_lock);
+-	LP_STEP(ab, "exit: dp pdev free");
+-	ath11k_dp_pdev_free(ab);
+-	ath11k_spectral_deinit(ab);
+-	LP_STEP(ab, "exit: ce cleanup");
+-	ath11k_ce_cleanup_pipes(ab);
+-	ath11k_wmi_detach(ab);
+-	LP_STEP(ab, "exit: reo cleanup");
+-	ath11k_dp_pdev_reo_cleanup(ab);
+-	mutex_unlock(&ab->core_lock);
+-
+-	LP_STEP(ab, "exit: dp free");
+-	ath11k_dp_free(ab);
+-	ath11k_hal_srng_clear(ab);
+-	ab->free_vdev_map = (1LL << (ab->num_radios * TARGET_NUM_VDEVS(ab))) - 1;
++	/* let the QMI SERVER_EXIT of the shutdown be handled first */
++	for (i = 0; i < 100 && !ab->lowpower_server_gone; i++)
++		msleep(20);
+ 
+ 	ab->lowpower_restarting = true;
++	if (!ab->lowpower_server_gone) {
++		/* someone else still holds a WPSS power reference: firmware kept running in MODE OFF */
++		ath11k_warn(ab, "low power: WPSS still up, mission restart in place\n");
++		goto fw_ready;
++	}
++	reinit_completion(&ab->lowpower_ready);
++	LP_STEP(ab, "exit: wpss boot");
++	ret = ath11k_hif_power_up(ab);
++	if (ret) {
++		ath11k_err(ab, "low power: WPSS boot failed: %d\n", ret);
++		goto out;
++	}
++	left = wait_for_completion_timeout(&ab->lowpower_ready, 20 * HZ);
++	if (!left) {
++		ath11k_err(ab, "low power: no FW_INIT_DONE after WPSS boot\n");
++		ret = -ETIMEDOUT;
++		goto out;
++	}
++
++fw_ready:
++	ab->free_vdev_map = (1LL << (ab->num_radios * TARGET_NUM_VDEVS(ab))) - 1;
++	clear_bit(ATH11K_FLAG_CRASH_FLUSH, &ab->dev_flags);
+ 	LP_STEP(ab, "exit: firmware ready (mission start + core start)");
+ 	ret = ath11k_core_qmi_firmware_ready(ab);
++	if (!ret)
++		clear_bit(ATH11K_FLAG_RECOVERY, &ab->dev_flags);
++out:
+ 	ab->lowpower_restarting = false;
++	ab->lowpower_off = false;
+ 	if (ret) {
+-		ath11k_err(ab, "low power: re-init failed: %d, requesting recovery\n", ret);
+-		ab->lowpower_off = false;
++		ath11k_err(ab, "low power: re-init failed: %d\n", ret);
+ 		return ret;
+ 	}
+-	ab->lowpower_off = false;
+-	ath11k_info(ab, "low power: firmware back in mission mode\n");
++	ath11k_info(ab, "low power: WPSS back, mission mode\n");
+ 	return 0;
+ }
+ 
+@@ -2840,6 +2870,7 @@ struct ath11k_base *ath11k_core_alloc(struct device *dev, size_t priv_size,
+ 	mutex_init(&ab->vdev_id_11d_lock);
+ 	init_completion(&ab->reset_complete);
+ 	init_completion(&ab->reconfigure_complete);
++	init_completion(&ab->lowpower_ready);
+ 	init_completion(&ab->recovery_start);
+ 
+ 	INIT_LIST_HEAD(&ab->peers);
+diff --git a/drivers/net/wireless/ath/ath11k/core.h b/drivers/net/wireless/ath/ath11k/core.h
+index 86be109bcf3de..614b089151d07 100644
+--- a/drivers/net/wireless/ath/ath11k/core.h
++++ b/drivers/net/wireless/ath/ath11k/core.h
+@@ -1013,6 +1013,8 @@ struct ath11k_base {
+ 	/* Redwood: WCN6750 firmware in QMI MODE OFF while all radios are down */
+ 	bool lowpower_off;
+ 	bool lowpower_restarting;
++	bool lowpower_server_gone;
++	struct completion lowpower_ready;
+ 	struct completion recovery_start;
+ 	/* continuous recovery fail count */
+ 	atomic_t fail_cont_count;
+diff --git a/drivers/net/wireless/ath/ath11k/qmi.c b/drivers/net/wireless/ath/ath11k/qmi.c
+index a11e640ca2510..593388ad4a0cc 100644
+--- a/drivers/net/wireless/ath/ath11k/qmi.c
++++ b/drivers/net/wireless/ath/ath11k/qmi.c
+@@ -3235,6 +3235,12 @@ static void ath11k_qmi_driver_event_work(struct work_struct *work)
+ 			set_bit(ATH11K_FLAG_CRASH_FLUSH, &ab->dev_flags);
+ 			set_bit(ATH11K_FLAG_RECOVERY, &ab->dev_flags);
+ 
++			if (ab->lowpower_off) {
++				/* planned WPSS shutdown of the low-power mode, not a crash */
++				ab->lowpower_server_gone = true;
++				break;
++			}
++
+ 			if (!ab->is_reset)
+ 				ath11k_core_pre_reconfigure_recovery(ab);
+ 			break;
+@@ -3260,8 +3266,8 @@ static void ath11k_qmi_driver_event_work(struct work_struct *work)
+ 			break;
+ 		case ATH11K_QMI_EVENT_FW_INIT_DONE:
+ 			clear_bit(ATH11K_FLAG_QMI_FAIL, &ab->dev_flags);
+-			if (ab->lowpower_off || ab->lowpower_restarting) {
+-				ath11k_info(ab, "low power: ignoring fw init done during mode change\n");
++			if (ab->lowpower_restarting) {
++				complete(&ab->lowpower_ready);
+ 				break;
+ 			}
+ 			if (test_bit(ATH11K_FLAG_REGISTERED, &ab->dev_flags)) {
+-- 
+2.56.1
+

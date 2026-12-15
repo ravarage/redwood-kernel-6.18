@@ -1,0 +1,1345 @@
+diff --git a/Documentation/devicetree/bindings/nvmem/qcom,qfprom.yaml b/Documentation/devicetree/bindings/nvmem/qcom,qfprom.yaml
+index 3f6dc6a3a..2a3f56a8c 100644
+--- a/Documentation/devicetree/bindings/nvmem/qcom,qfprom.yaml
++++ b/Documentation/devicetree/bindings/nvmem/qcom,qfprom.yaml
+@@ -49,6 +49,7 @@ properties:
+           - qcom,sm6115-qfprom
+           - qcom,sm6350-qfprom
+           - qcom,sm6375-qfprom
++          - qcom,sm7325-qfprom
+           - qcom,sm8150-qfprom
+           - qcom,sm8250-qfprom
+           - qcom,sm8450-qfprom
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-redwood-kgsl.dtsi b/arch/arm64/boot/dts/qcom/sm7325-redwood-kgsl.dtsi
+index db0f2de40..6de3f0a6c 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-redwood-kgsl.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm7325-redwood-kgsl.dtsi
+@@ -30,8 +30,10 @@ kgsl_gpu: qcom,kgsl-3d0@3d00000 {
+ 				 <&gpucc GPU_CC_CX_GMU_CLK>, <&gpucc GPU_CC_HUB_AON_CLK>, <&gpucc GPU_CC_HUB_CX_INT_CLK>;
+ 			clock-names = "gcc_gpu_memnoc_gfx", "gcc_gpu_snoc_dvm_gfx", "gpu_cc_ahb", "apb_pclk",
+ 				      "gpu_cc_hlos1_vote_gpu_smmu", "gpu_cc_cx_gmu", "gpu_cc_hub_aon", "gpu_cc_hub_cx_int";
+-			nvmem-cells = <&gpu_speed_bin>;
+-			nvmem-cell-names = "speed_bin";
++			/* redwood 2026-11-24: gaming_bin as on 5.4 (yupik-gpu.dtsi); without it KGSL_PROP_GAMING_BIN
++			 * returned -EINVAL to the userspace GPU drivers (5.4 reports 1 on this phone) */
++			nvmem-cells = <&gpu_speed_bin>, <&gpu_gaming_bin>;
++			nvmem-cell-names = "speed_bin", "gaming_bin";
+ 			interconnects = <&gem_noc MASTER_GFX3D 0 &mc_virt SLAVE_EBI1 0>;
+ 			interconnect-names = "gpu_icc_path";
+ 		interrupt-names = "kgsl_3d0_irq";
+@@ -527,3 +529,11 @@ kgsl_gmu: qcom,gmu@3d69000 {
+ &{/thermal-zones/gpuss1-thermal/cooling-maps/map0} {
+ 	cooling-device = <&kgsl_gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+ };
++
++/* redwood 2026-11-24: GPU gaming-SKU fuse, same offset/bit as 5.4 yupik.dtsi gpu_gaming_bin@1f5 */
++&qfprom {
++	gpu_gaming_bin: gpu-gaming-bin@1f5 {
++		reg = <0x1f5 0x1>;
++		bits = <5 1>;
++	};
++};
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 8d0a7309a..7a54eb775 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -107,7 +107,10 @@ chosen {
+ 		 * "cpuidle on" images of 11-12/13 still ran with cpuidle off. It now lives only in
+ 		 * tools/build-redwood-m4.sh (dropped with LPM=1).
+ 		 */
+-#if defined(REDWOOD_SMMU_FAULT) && defined(REDWOOD_PD_STRICT) && defined(REDWOOD_CLK_STRICT)
++#ifdef REDWOOD_DAILY
++		/* ABL adds the production boot image command line. */
++		bootargs = "";
++#elif defined(REDWOOD_SMMU_FAULT) && defined(REDWOOD_PD_STRICT) && defined(REDWOOD_CLK_STRICT)
+ 		/* CLK_STRICT=1 (2026-11-17): also no clk_ignore_unused (unused clocks off at late init, as the other
+ 		 * developer's daily 6.18); candidate blocker for CX/AOSS collapse (boot108) */
+ 		bootargs = "panic=10 loglevel=8 ignore_loglevel reboot=warm printk.devkmsg=on";
+@@ -921,7 +924,42 @@ &sdhc_2 {
+ 	status = "disabled";
+ };
+ 
++/* Keep the current corrected GPU speed-bin bank. This board uses
++ * read-only eFuses and has no Linux fuse-programming consumer.
++ */
++&qfprom {
++	reg = <0 0x00784000 0 0xa20>;
++	/delete-property/ clocks;
++	/delete-property/ clock-names;
++	/delete-property/ power-domains;
++	read-only;
++};
++
+ &soc {
++	/* The stock Yupik DT reads these words at 0x780000 + 0x6020/0x6028. */
++	efuse@786020 {
++		compatible = "qcom,sm7325-qfprom", "qcom,qfprom";
++		reg = <0 0x00786020 0 0xc>;
++		read-only;
++		#address-cells = <1>;
++		#size-cells = <1>;
++
++		display_feat_conf_m7: feature-conf@0 {
++			reg = <0x0 0x4>;
++		};
++
++		display_feat_conf_m9: feature-conf@8 {
++			reg = <0x8 0x4>;
++		};
++	};
++
++	/* Preserve the legacy platform device name consumed by the display HAL. */
++	qfprom@0 {
++		compatible = "xiaomi,redwood-qfprom-sys";
++		nvmem-cells = <&display_feat_conf_m7>, <&display_feat_conf_m9>;
++		nvmem-cell-names = "feat_conf_m7", "feat_conf_m9";
++	};
++
+ 	/*
+ 	 * ABL requires /soc/timer (armv8 timer under a node named exactly
+ 	 * "soc") plus __symbols__.arch_timer and a phandle on the node.
+diff --git a/arch/arm64/configs/redwood_m4.fragment b/arch/arm64/configs/redwood_m4.fragment
+index d2f63408f..d40e124f6 100644
+--- a/arch/arm64/configs/redwood_m4.fragment
++++ b/arch/arm64/configs/redwood_m4.fragment
+@@ -47,3 +47,7 @@ CONFIG_UIO_MSM_SHAREDMEM=y
+ CONFIG_TIPC=y
+ # m4-ipa: mainline sc7280 IPA v4.11 (modem data path; modem crashes in enl2_dl without it)
+ CONFIG_QCOM_IPA=y
++# 2026-11-25 daily perf: CASS task placement (as the Vajra 5.4 kernel the ROM ran on; kernel/sched/cass.c)
++CONFIG_SCHED_CASS=y
++# 2026-11-25 daily perf: the Vajra 5.4 performance boot flags, built in (redwood ABL drops header extra_cmdline past 512 bytes)
++CONFIG_CMDLINE="console=ttynull stack_depot_disable=on cgroup_disable=pressure kasan.stacktrace=off kvm-arm.mode=protected bootconfig kpti=off rcupdate.rcu_expedited=1 rcu_nocbs=0-7 noirqdebug"
+diff --git a/drivers/Kconfig b/drivers/Kconfig
+index 4915a6386..44301536c 100644
+--- a/drivers/Kconfig
++++ b/drivers/Kconfig
+@@ -251,4 +251,5 @@ source "drivers/hte/Kconfig"
+ 
+ source "drivers/cdx/Kconfig"
+ 
++source "drivers/kernelsu/Kconfig"
+ endmenu
+diff --git a/drivers/Makefile b/drivers/Makefile
+index 8e1ffa435..310fc9877 100644
+--- a/drivers/Makefile
++++ b/drivers/Makefile
+@@ -197,3 +197,5 @@ obj-$(CONFIG_DPLL)		+= dpll/
+ 
+ obj-$(CONFIG_DIBS)		+= dibs/
+ obj-$(CONFIG_S390)		+= s390/
++
++obj-$(CONFIG_KSU) += kernelsu/
+diff --git a/drivers/block/zram/backend_zstd.c b/drivers/block/zram/backend_zstd.c
+index 81defb98e..90c72900b 100644
+--- a/drivers/block/zram/backend_zstd.c
++++ b/drivers/block/zram/backend_zstd.c
+@@ -58,8 +58,14 @@ static int zstd_setup_params(struct zcomp_params *params)
+ 		return -ENOMEM;
+ 
+ 	params->drv_data = zp;
++	/*
++	 * redwood 2026-11-25: level 1 by default, as the Vajra 5.4 kernel's
++	 * crypto zstd (ZSTD_DEF_LEVEL 1). zstd's default 3 costs noticeably
++	 * more CPU per swapped page for a small ratio gain; algorithm_params
++	 * can still select another level.
++	 */
+ 	if (params->level == ZCOMP_PARAM_NOT_SET)
+-		params->level = zstd_default_clevel();
++		params->level = 1;
+ 
+ 	zp->cprm = zstd_get_params(params->level, PAGE_SIZE);
+ 
+diff --git a/drivers/block/zram/zram_drv.c b/drivers/block/zram/zram_drv.c
+index b9e681864..40f03fd3f 100644
+--- a/drivers/block/zram/zram_drv.c
++++ b/drivers/block/zram/zram_drv.c
+@@ -413,7 +413,7 @@ static ssize_t mem_used_max_store(struct device *dev,
+  * Mark all pages which are older than or equal to cutoff as IDLE.
+  * Callers should hold the zram init lock in read mode
+  */
+-static void mark_idle(struct zram *zram, ktime_t cutoff)
++static void mark_idle(struct zram *zram, time64_t cutoff)
+ {
+ 	int is_idle = 1;
+ 	unsigned long nr_pages = zram->disksize >> PAGE_SHIFT;
+@@ -437,7 +437,7 @@ static void mark_idle(struct zram *zram, ktime_t cutoff)
+ 
+ #ifdef CONFIG_ZRAM_TRACK_ENTRY_ACTIME
+ 		is_idle = !cutoff ||
+-			ktime_after(cutoff, zram->table[index].attr.ac_time);
++			cutoff > zram->table[index].attr.ac_time;
+ #endif
+ 		if (is_idle)
+ 			set_slot_flag(zram, index, ZRAM_IDLE);
+@@ -451,21 +451,26 @@ static ssize_t idle_store(struct device *dev, struct device_attribute *attr,
+ 			  const char *buf, size_t len)
+ {
+ 	struct zram *zram = dev_to_zram(dev);
+-	ktime_t cutoff = 0;
++	time64_t cutoff = 0;
+ 
+ 	if (!sysfs_streq(buf, "all")) {
+ 		/*
+ 		 * If it did not parse as 'all' try to treat it as an integer
+ 		 * when we have memory tracking enabled.
+ 		 */
++		time64_t uptime;
+ 		u32 age_sec;
+ 
+-		if (IS_ENABLED(CONFIG_ZRAM_TRACK_ENTRY_ACTIME) &&
+-		    !kstrtouint(buf, 0, &age_sec))
+-			cutoff = ktime_sub((u32)ktime_get_boottime_seconds(),
+-					   age_sec);
+-		else
++		if (!IS_ENABLED(CONFIG_ZRAM_TRACK_ENTRY_ACTIME) ||
++		    kstrtouint(buf, 0, &age_sec))
+ 			return -EINVAL;
++
++		/* No slot can be older than the system uptime */
++		uptime = ktime_get_boottime_seconds();
++		if (age_sec >= uptime)
++			return len;
++
++		cutoff = uptime - age_sec;
+ 	}
+ 
+ 	guard(rwsem_read)(&zram->init_lock);
+diff --git a/drivers/cpufreq/cpufreq_stats.c b/drivers/cpufreq/cpufreq_stats.c
+index 40a9ff18d..d457848b3 100644
+--- a/drivers/cpufreq/cpufreq_stats.c
++++ b/drivers/cpufreq/cpufreq_stats.c
+@@ -52,6 +52,10 @@ static void cpufreq_stats_reset_table(struct cpufreq_stats *stats)
+ 	 * reset_pending accesses in cpufreq_stats_record_transition().
+ 	 */
+ 	smp_rmb();
++
++	if (stats->last_index == -1)
++		return;
++
+ 	cpufreq_stats_update(stats, READ_ONCE(stats->reset_time));
+ }
+ 
+diff --git a/drivers/leds/flash/leds-qti-flash.c b/drivers/leds/flash/leds-qti-flash.c
+index ff8946759..2c51c1dcd 100644
+--- a/drivers/leds/flash/leds-qti-flash.c
++++ b/drivers/leds/flash/leds-qti-flash.c
+@@ -676,8 +676,8 @@ static void qti_flash_led_brightness_set(struct led_classdev *led_cdev,
+ 	led = fnode->led;
+ 
+ 	if (is_channel_configured(fnode)) {
+-		pr_info_ratelimited("%s: brightness %d dropped, channel %d held by the other LED type\n",
+-				    led_cdev->name, brightness, fnode->id);
++		dev_dbg(led_cdev->dev, "brightness %d dropped, channel %d held by the other LED type\n",
++			brightness, fnode->id);
+ 		return;
+ 	}
+ 
+diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+index 40799e90b..b9cde97ef 100644
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -689,12 +689,11 @@ config REDWOOD_SOCINFO
+ 	  HALs that read /sys/devices/soc0/* come up on the test kernel.
+ 
+ config REDWOOD_QFPROM
+-	bool "redwood: soc:qfprom@0 fuse stand-in for the display HAL"
+-	depends on SYSFS
++	bool "Redwood display fuse sysfs interface"
++	depends on OF && NVMEM && SYSFS
+ 	help
+-	  Static /sys/devices/platform/soc/soc:qfprom@0/ with the stock
+-	  4-byte binary fuse files (feat_conf_m7, feat_conf_m9) so the ROM
+-	  display HAL (libdisplayskuutils.so) can create the primary display.
++	  Expose read-only display feature cells through the binary sysfs
++	  interface required by Xiaomi's Redwood display HAL.
+ 
+ config REDWOOD_AUDIO_CAL
+ 	bool "redwood: /dev/msm_audio_cal stand-in for the QTI audio HAL"
+diff --git a/drivers/misc/redwood_qfprom.c b/drivers/misc/redwood_qfprom.c
+index 7b52d8259..fc390976e 100644
+--- a/drivers/misc/redwood_qfprom.c
++++ b/drivers/misc/redwood_qfprom.c
+@@ -1,117 +1,118 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ /*
+- * redwood m4: /sys/devices/platform/soc/soc:qfprom@0/ stand-in for the
+- * stock "qcom,qfprom-sys" fuse files. The ROM display HAL
+- * (libdisplayskuutils.so, SDM) reads 4-byte binary fuse values to pick
+- * the panel frame rate: sku_utils::ReadFuse opens
+- *   /sys/devices/platform/soc/soc:qfprom@0/feat_conf_m7
+- *   /sys/devices/platform/soc/soc:qfprom@0/feat_conf_m9
+- * (format "feat_conf_m%d" chosen by soc id 475 = YUPIK) and fails with
+- * "Unable to open fuse file" -> "GetFrameRate: Failed to read fuse value"
+- * -> "HWCDisplay::Init: Display create failed" when they are absent,
+- * leaving a black screen. The stock driver (compatible "qcom,qfprom-sys",
+- * platform device soc:qfprom@0) exposes read-only 4-byte binary sysfs
+- * files; this module registers a static device with the same path and
+- * the values read live from the stock phone (see comment per file).
+- *
+- * The HAL's GetFuseValue() opens the file with fopen("r+") and reads
+- * exactly 4 bytes ("Cannot read data, len = %d, expected = %d").
++ * Expose the two read-only binary NVMEM cells required by the Redwood
++ * display HAL's /sys/devices/platform/soc/soc:qfprom@0 ABI.
+  */
+-#include <linux/init.h>
++#include <linux/device.h>
++#include <linux/fs.h>
+ #include <linux/module.h>
++#include <linux/nvmem-consumer.h>
++#include <linux/of.h>
+ #include <linux/platform_device.h>
+-#include <linux/fs.h>
++#include <linux/slab.h>
+ #include <linux/sysfs.h>
+ 
+-#define QFPROM_DEV_NAME		"soc:qfprom@0"
++#define QFPROM_CELL_BYTES 4
+ 
+-/*
+- * Stock readout (live from the ROM, 2026-10):
+- *   /sys/devices/platform/soc/soc:qfprom@0/feat_conf_m7 = 00 e0 00 27
+- *   /sys/devices/platform/soc/soc:qfprom@0/feat_conf_m9 = 00 20 07 00
+- */
+-static const u8 feat_conf_m7_data[4] = { 0x00, 0xe0, 0x00, 0x27 };
+-static const u8 feat_conf_m9_data[4] = { 0x00, 0x20, 0x07, 0x00 };
++struct redwood_qfprom {
++	u8 m7[QFPROM_CELL_BYTES];
++	u8 m9[QFPROM_CELL_BYTES];
++};
+ 
+ static ssize_t qfprom_bin_read(struct file *filp, struct kobject *kobj,
+ 			       const struct bin_attribute *attr, char *buf,
+ 			       loff_t off, size_t count)
+ {
+-	if (off >= attr->size)
+-		return 0;
+-	if (off + count > attr->size)
+-		count = attr->size - off;
+-	memcpy(buf, (const u8 *)attr->private + off, count);
+-	return count;
++	struct redwood_qfprom *fuses = dev_get_drvdata(kobj_to_dev(kobj));
++	const u8 *data = (const u8 *)fuses + (size_t)attr->private;
++
++	return memory_read_from_buffer(buf, count, &off, data, attr->size);
+ }
+ 
+ static const struct bin_attribute bin_attr_feat_conf_m7 = {
+ 	.attr = { .name = "feat_conf_m7", .mode = 0444 },
+ 	.read = qfprom_bin_read,
+-	.size = sizeof(feat_conf_m7_data),
+-	.private = (void *)feat_conf_m7_data,
++	.size = QFPROM_CELL_BYTES,
++	.private = (void *)offsetof(struct redwood_qfprom, m7),
+ };
+ 
+ static const struct bin_attribute bin_attr_feat_conf_m9 = {
+ 	.attr = { .name = "feat_conf_m9", .mode = 0444 },
+ 	.read = qfprom_bin_read,
+-	.size = sizeof(feat_conf_m9_data),
+-	.private = (void *)feat_conf_m9_data,
++	.size = QFPROM_CELL_BYTES,
++	.private = (void *)offsetof(struct redwood_qfprom, m9),
+ };
+ 
+-static const struct bin_attribute *qfprom_bin_attrs[] = {
++static const struct bin_attribute *redwood_qfprom_bin_attrs[] = {
+ 	&bin_attr_feat_conf_m7,
+ 	&bin_attr_feat_conf_m9,
+ 	NULL,
+ };
+ 
+-static const struct attribute_group qfprom_attr_group = {
+-	.bin_attrs = qfprom_bin_attrs,
++static const struct attribute_group redwood_qfprom_group = {
++	.bin_attrs = redwood_qfprom_bin_attrs,
+ };
+ 
+-static const struct attribute_group *qfprom_attr_groups[] = {
+-	&qfprom_attr_group,
+-	NULL,
+-};
++static int redwood_qfprom_read_cell(struct device *dev, const char *name,
++				   u8 *value)
++{
++	struct nvmem_cell *cell;
++	size_t len;
++	u8 *data;
++
++	cell = devm_nvmem_cell_get(dev, name);
++	if (IS_ERR(cell))
++		return dev_err_probe(dev, PTR_ERR(cell), "failed to get %s\n", name);
++
++	data = nvmem_cell_read(cell, &len);
++	if (IS_ERR(data))
++		return dev_err_probe(dev, PTR_ERR(data), "failed to read %s\n", name);
++	if (len != QFPROM_CELL_BYTES) {
++		kfree(data);
++		return dev_err_probe(dev, -EINVAL, "invalid length for %s: %zu\n",
++				     name, len);
++	}
+ 
+-static struct platform_device *qfprom_pdev;
++	memcpy(value, data, len);
++	kfree(data);
++	return 0;
++}
+ 
+-static int __init redwood_qfprom_init(void)
++static int redwood_qfprom_probe(struct platform_device *pdev)
+ {
+-	struct device *soc_dev;
++	struct device *dev = &pdev->dev;
++	struct redwood_qfprom *fuses;
++	int ret;
+ 
+-	qfprom_pdev = platform_device_alloc(QFPROM_DEV_NAME, PLATFORM_DEVID_NONE);
+-	if (!qfprom_pdev)
++	fuses = devm_kzalloc(dev, sizeof(*fuses), GFP_KERNEL);
++	if (!fuses)
+ 		return -ENOMEM;
+ 
+-	/* Override the default name.%d so the sysfs dir is exactly soc:qfprom@0 */
+-	dev_set_name(&qfprom_pdev->dev, "%s", QFPROM_DEV_NAME);
+-	qfprom_pdev->dev.groups = qfprom_attr_groups;
+-
+-	/* Parent under the platform "soc" device -> /sys/devices/platform/soc/ */
+-	soc_dev = bus_find_device_by_name(&platform_bus_type, NULL, "soc");
+-	if (soc_dev) {
+-		qfprom_pdev->dev.parent = soc_dev;
+-		put_device(soc_dev);
+-	}
+-
+-	if (platform_device_add(qfprom_pdev)) {
+-		platform_device_put(qfprom_pdev);
+-		return -ENODEV;
+-	}
++	ret = redwood_qfprom_read_cell(dev, "feat_conf_m7", fuses->m7);
++	if (ret)
++		return ret;
++	ret = redwood_qfprom_read_cell(dev, "feat_conf_m9", fuses->m9);
++	if (ret)
++		return ret;
+ 
+-	pr_info("redwood qfprom: %s registered (feat_conf_m7=%*ph, feat_conf_m9=%*ph)\n",
+-		QFPROM_DEV_NAME,
+-		4, feat_conf_m7_data, 4, feat_conf_m9_data);
+-	return 0;
++	platform_set_drvdata(pdev, fuses);
++	return devm_device_add_group(dev, &redwood_qfprom_group);
+ }
+-module_init(redwood_qfprom_init);
+ 
+-static void __exit redwood_qfprom_exit(void)
+-{
+-	platform_device_unregister(qfprom_pdev);
+-}
+-module_exit(redwood_qfprom_exit);
++static const struct of_device_id redwood_qfprom_of_match[] = {
++	{ .compatible = "xiaomi,redwood-qfprom-sys" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, redwood_qfprom_of_match);
++
++static struct platform_driver redwood_qfprom_driver = {
++	.probe = redwood_qfprom_probe,
++	.driver = {
++		.name = "redwood-qfprom",
++		.of_match_table = redwood_qfprom_of_match,
++	},
++};
++module_platform_driver(redwood_qfprom_driver);
+ 
+-MODULE_DESCRIPTION("redwood: static soc:qfprom@0 fuse stand-in for the display HAL");
++MODULE_DESCRIPTION("Redwood display feature fuses from NVMEM");
+ MODULE_LICENSE("GPL");
+diff --git a/drivers/net/wireless/ath/ath11k/ahb.c b/drivers/net/wireless/ath/ath11k/ahb.c
+index be458eed7..f69ba5e48 100644
+--- a/drivers/net/wireless/ath/ath11k/ahb.c
++++ b/drivers/net/wireless/ath/ath11k/ahb.c
+@@ -506,36 +506,44 @@ static void ath11k_ahb_init_qmi_ce_config(struct ath11k_base *ab)
+ 	ab->qmi.service_ins_id = ab->hw_params.qmi_service_ins_id;
+ }
+ 
+-static void ath11k_ahb_free_ext_irq(struct ath11k_base *ab)
++static void ath11k_ahb_free_ext_irq_grp(struct ath11k_base *ab,
++					struct ath11k_ext_irq_grp *irq_grp)
+ {
+-	int i, j;
+-
+-	for (i = 0; i < ATH11K_EXT_IRQ_GRP_NUM_MAX; i++) {
+-		struct ath11k_ext_irq_grp *irq_grp = &ab->ext_irq_grp[i];
++	int j;
+ 
+-		for (j = 0; j < irq_grp->num_irq; j++)
+-			free_irq(ab->irq_num[irq_grp->irqs[j]], irq_grp);
++	for (j = 0; j < irq_grp->num_irq; j++)
++		free_irq(ab->irq_num[irq_grp->irqs[j]], irq_grp);
+ 
+-		netif_napi_del(&irq_grp->napi);
+-		free_netdev(irq_grp->napi_ndev);
+-	}
++	netif_napi_del(&irq_grp->napi);
++	free_netdev(irq_grp->napi_ndev);
+ }
+ 
+-static void ath11k_ahb_free_irq(struct ath11k_base *ab)
++static void ath11k_ahb_free_ext_irq(struct ath11k_base *ab)
+ {
+-	int irq_idx;
+ 	int i;
+ 
+-	if (ab->hw_params.hybrid_bus_type)
+-		return ath11k_pcic_free_irq(ab);
++	for (i = 0; i < ATH11K_EXT_IRQ_GRP_NUM_MAX; i++)
++		ath11k_ahb_free_ext_irq_grp(ab, &ab->ext_irq_grp[i]);
++}
+ 
+-	for (i = 0; i < ab->hw_params.ce_count; i++) {
++static void ath11k_ahb_free_ce_irqs(struct ath11k_base *ab, int max_idx)
++{
++	int irq_idx, i;
++
++	for (i = 0; i < max_idx; i++) {
+ 		if (ath11k_ce_get_attr_flags(ab, i) & CE_ATTR_DIS_INTR)
+ 			continue;
+ 		irq_idx = ATH11K_IRQ_CE0_OFFSET + i;
+ 		free_irq(ab->irq_num[irq_idx], &ab->ce.ce_pipe[i]);
+ 	}
++}
++
++static void ath11k_ahb_free_irq(struct ath11k_base *ab)
++{
++	if (ab->hw_params.hybrid_bus_type)
++		return ath11k_pcic_free_irq(ab);
+ 
++	ath11k_ahb_free_ce_irqs(ab, ab->hw_params.ce_count);
+ 	ath11k_ahb_free_ext_irq(ab);
+ }
+ 
+@@ -599,20 +607,25 @@ static irqreturn_t ath11k_ahb_ext_interrupt_handler(int irq, void *arg)
+ static int ath11k_ahb_config_ext_irq(struct ath11k_base *ab)
+ {
+ 	struct ath11k_hw_params *hw = &ab->hw_params;
++	struct ath11k_ext_irq_grp *irq_grp;
+ 	int i, j;
+ 	int irq;
+ 	int ret;
+ 
+ 	for (i = 0; i < ATH11K_EXT_IRQ_GRP_NUM_MAX; i++) {
+-		struct ath11k_ext_irq_grp *irq_grp = &ab->ext_irq_grp[i];
+ 		u32 num_irq = 0;
+ 
++		irq_grp = &ab->ext_irq_grp[i];
++
+ 		irq_grp->ab = ab;
+ 		irq_grp->grp_id = i;
+ 
+ 		irq_grp->napi_ndev = alloc_netdev_dummy(0);
+-		if (!irq_grp->napi_ndev)
+-			return -ENOMEM;
++		if (!irq_grp->napi_ndev) {
++			ret = -ENOMEM;
++			irq_grp->num_irq = 0;
++			goto err_request_irq;
++		}
+ 
+ 		netif_napi_add(irq_grp->napi_ndev, &irq_grp->napi,
+ 			       ath11k_ahb_ext_grp_napi_poll);
+@@ -660,14 +673,11 @@ static int ath11k_ahb_config_ext_irq(struct ath11k_base *ab)
+ 				}
+ 			}
+ 		}
+-		irq_grp->num_irq = num_irq;
+-
+-		for (j = 0; j < irq_grp->num_irq; j++) {
++		for (j = 0; j < num_irq; j++) {
+ 			int irq_idx = irq_grp->irqs[j];
+ 
+ 			irq = platform_get_irq_byname(ab->pdev,
+ 						      irq_name[irq_idx]);
+-			ab->irq_num[irq_idx] = irq;
+ 			irq_set_status_flags(irq, IRQ_NOAUTOEN | IRQ_DISABLE_UNLAZY);
+ 			ret = request_irq(irq, ath11k_ahb_ext_interrupt_handler,
+ 					  IRQF_TRIGGER_RISING,
+@@ -675,11 +685,24 @@ static int ath11k_ahb_config_ext_irq(struct ath11k_base *ab)
+ 			if (ret) {
+ 				ath11k_err(ab, "failed request_irq for %d\n",
+ 					   irq);
++				irq_grp->num_irq = j;
++				ath11k_ahb_free_ext_irq_grp(ab, irq_grp);
++				goto err_request_irq;
+ 			}
++			ab->irq_num[irq_idx] = irq;
+ 		}
++
++		irq_grp->num_irq = num_irq;
+ 	}
+ 
+ 	return 0;
++
++err_request_irq:
++	for (i--; i >= 0; i--) {
++		irq_grp = &ab->ext_irq_grp[i];
++		ath11k_ahb_free_ext_irq_grp(ab, irq_grp);
++	}
++	return ret;
+ }
+ 
+ static int ath11k_ahb_config_irq(struct ath11k_base *ab)
+@@ -704,16 +727,24 @@ static int ath11k_ahb_config_irq(struct ath11k_base *ab)
+ 		ret = request_irq(irq, ath11k_ahb_ce_interrupt_handler,
+ 				  IRQF_TRIGGER_RISING, irq_name[irq_idx],
+ 				  ce_pipe);
+-		if (ret)
++		if (ret) {
++			ath11k_err(ab, "failed request_irq for %d\n", irq);
++			ath11k_ahb_free_ce_irqs(ab, i);
+ 			return ret;
++		}
+ 
+ 		ab->irq_num[irq_idx] = irq;
+ 	}
+ 
+ 	/* Configure external interrupts */
+ 	ret = ath11k_ahb_config_ext_irq(ab);
++	if (ret) {
++		ath11k_err(ab, "failed to configure ext irq: %d\n", ret);
++		ath11k_ahb_free_ce_irqs(ab, ab->hw_params.ce_count);
++		return ret;
++	}
+ 
+-	return ret;
++	return 0;
+ }
+ 
+ static int ath11k_ahb_map_service_to_pipe(struct ath11k_base *ab, u16 service_id,
+@@ -1073,6 +1104,7 @@ static int ath11k_ahb_fw_resources_init(struct ath11k_base *ab)
+ 	ret = ath11k_ahb_setup_msa_resources(ab);
+ 	if (ret) {
+ 		ath11k_err(ab, "failed to setup msa resources\n");
++		of_node_put(node);
+ 		return ret;
+ 	}
+ 
+diff --git a/drivers/net/wireless/ath/ath11k/dp.c b/drivers/net/wireless/ath/ath11k/dp.c
+index e9e238896..3982bfdaa 100644
+--- a/drivers/net/wireless/ath/ath11k/dp.c
++++ b/drivers/net/wireless/ath/ath11k/dp.c
+@@ -316,6 +316,7 @@ int ath11k_dp_srng_setup(struct ath11k_base *ab, struct dp_srng *ring,
+ 	case HAL_RXDMA_DIR_BUF:
+ 		break;
+ 	default:
++		ath11k_dp_srng_cleanup(ab, ring);
+ 		ath11k_warn(ab, "Not a valid ring type in dp :%d\n", type);
+ 		return -EINVAL;
+ 	}
+@@ -327,6 +328,7 @@ int ath11k_dp_srng_setup(struct ath11k_base *ab, struct dp_srng *ring,
+ 
+ 	ret = ath11k_hal_srng_setup(ab, type, ring_num, mac_id, &params);
+ 	if (ret < 0) {
++		ath11k_dp_srng_cleanup(ab, ring);
+ 		ath11k_warn(ab, "failed to setup srng: %d ring_id %d\n",
+ 			    ret, ring_num);
+ 		return ret;
+diff --git a/drivers/net/wireless/ath/ath11k/mac.c b/drivers/net/wireless/ath/ath11k/mac.c
+index bb2c3ec5e..1c977a887 100644
+--- a/drivers/net/wireless/ath/ath11k/mac.c
++++ b/drivers/net/wireless/ath/ath11k/mac.c
+@@ -6383,6 +6383,7 @@ static int ath11k_mac_op_start(struct ieee80211_hw *hw)
+ 	ar->num_started_vdevs = 0;
+ 	ar->num_created_vdevs = 0;
+ 	ar->num_peers = 0;
++	ar->num_stations = 0;
+ 	ar->allocated_vdev_map = 0;
+ 
+ 	/* Configure monitor status ring with default rx_filter to get rx status
+diff --git a/drivers/remoteproc/qcom_common.c b/drivers/remoteproc/qcom_common.c
+index 8c8688f99..dae3489f3 100644
+--- a/drivers/remoteproc/qcom_common.c
++++ b/drivers/remoteproc/qcom_common.c
+@@ -236,8 +236,11 @@ void qcom_add_glink_subdev(struct rproc *rproc, struct qcom_rproc_glink *glink,
+ 		return;
+ 
+ 	glink->ssr_name = kstrdup_const(ssr_name, GFP_KERNEL);
+-	if (!glink->ssr_name)
++	if (!glink->ssr_name) {
++		of_node_put(glink->node);
++		glink->node = NULL;
+ 		return;
++	}
+ 
+ 	glink->dev = dev;
+ 	glink->subdev.start = glink_subdev_start;
+diff --git a/drivers/remoteproc/remoteproc_elf_loader.c b/drivers/remoteproc/remoteproc_elf_loader.c
+index 94177e416..da3cddbe7 100644
+--- a/drivers/remoteproc/remoteproc_elf_loader.c
++++ b/drivers/remoteproc/remoteproc_elf_loader.c
+@@ -46,8 +46,9 @@ int rproc_elf_sanity_check(struct rproc *rproc, const struct firmware *fw)
+ 	struct elf32_hdr *ehdr;
+ 	u32 elf_shdr_get_size;
+ 	u64 phoff, shoff;
++	size_t shend;
+ 	char class;
+-	u16 phnum;
++	u16 phnum, shnum, shstrndx;
+ 
+ 	if (!fw) {
+ 		dev_err(dev, "failed to load %s\n", name);
+@@ -90,9 +91,27 @@ int rproc_elf_sanity_check(struct rproc *rproc, const struct firmware *fw)
+ 	phoff = elf_hdr_get_e_phoff(class, fw->data);
+ 	shoff = elf_hdr_get_e_shoff(class, fw->data);
+ 	phnum =  elf_hdr_get_e_phnum(class, fw->data);
++	shnum = elf_hdr_get_e_shnum(class, fw->data);
++	shstrndx = elf_hdr_get_e_shstrndx(class, fw->data);
+ 	elf_shdr_get_size = elf_size_of_shdr(class);
+ 
+-	if (fw->size < shoff + elf_shdr_get_size) {
++	/* keeps shoff in size_t range for the two bounds below */
++	if (shoff > fw->size) {
++		dev_err(dev, "Section header table is out of bounds\n");
++		return -EINVAL;
++	}
++
++	if (shnum) {
++		shend = size_add(size_mul(elf_shdr_get_size, shnum), shoff);
++		if (shend > fw->size) {
++			dev_err(dev, "Section headers are out of bounds\n");
++			return -EINVAL;
++		}
++	}
++
++	/* find_table() reads the header at shstrndx even with no sections */
++	shend = size_add(size_mul(elf_shdr_get_size, (size_t)shstrndx + 1), shoff);
++	if (shend > fw->size) {
+ 		dev_err(dev, "Image is too small\n");
+ 		return -EINVAL;
+ 	}
+diff --git a/drivers/rpmsg/rpmsg_char.c b/drivers/rpmsg/rpmsg_char.c
+index 96fcdd2d7..ea6997c83 100644
+--- a/drivers/rpmsg/rpmsg_char.c
++++ b/drivers/rpmsg/rpmsg_char.c
+@@ -79,6 +79,11 @@ int rpmsg_chrdev_eptdev_destroy(struct device *dev, void *data)
+ 	struct rpmsg_eptdev *eptdev = dev_to_eptdev(dev);
+ 
+ 	mutex_lock(&eptdev->ept_lock);
++	if (!eptdev->rpdev) {
++		mutex_unlock(&eptdev->ept_lock);
++		return 0;
++	}
++
+ 	eptdev->rpdev = NULL;
+ 	if (eptdev->ept) {
+ 		/* The default endpoint is released by the rpmsg core */
+diff --git a/drivers/ufs/core/ufs_bsg.c b/drivers/ufs/core/ufs_bsg.c
+index f77ae7332..c3040cd74 100644
+--- a/drivers/ufs/core/ufs_bsg.c
++++ b/drivers/ufs/core/ufs_bsg.c
+@@ -150,7 +150,7 @@ static int ufs_bsg_request(struct bsg_job *job)
+ 	int ret;
+ 	bool rpmb = false;
+ 
+-	bsg_reply->reply_payload_rcv_len = 0;
++	memset(job->reply, 0, job->reply_len);
+ 
+ 	ufshcd_rpm_get_sync(hba);
+ 
+@@ -216,14 +216,12 @@ static int ufs_bsg_request(struct bsg_job *job)
+ 	ufshcd_rpm_put_sync(hba);
+ 	kfree(buff);
+ 	bsg_reply->result = ret;
+-	/* complete the job here only if no error */
+-	if (ret == 0) {
++	if (ret == 0)
+ 		job->reply_len = rpmb ? sizeof(struct ufs_rpmb_reply) :
+ 					sizeof(struct ufs_bsg_reply);
+-		bsg_job_done(job, ret, bsg_reply->reply_payload_rcv_len);
+-	}
++	bsg_job_done(job, ret, bsg_reply->reply_payload_rcv_len);
+ 
+-	return ret;
++	return 0;
+ }
+ 
+ /**
+diff --git a/drivers/ufs/core/ufshcd.c b/drivers/ufs/core/ufshcd.c
+index ece5874ab..732ed0d6c 100644
+--- a/drivers/ufs/core/ufshcd.c
++++ b/drivers/ufs/core/ufshcd.c
+@@ -1364,13 +1364,13 @@ int ufshcd_pause_command_processing(struct ufs_hba *hba, u64 timeout_us)
+ 	int ret = 0;
+ 
+ 	mutex_lock(&hba->host->scan_mutex);
+-	blk_mq_quiesce_tagset(&hba->host->tag_set);
+ 	down_write(&hba->clk_scaling_lock);
++	blk_mq_quiesce_tagset(&hba->host->tag_set);
+ 
+ 	if (ufshcd_wait_for_pending_cmds(hba, timeout_us)) {
+ 		ret = -EBUSY;
+-		up_write(&hba->clk_scaling_lock);
+ 		blk_mq_unquiesce_tagset(&hba->host->tag_set);
++		up_write(&hba->clk_scaling_lock);
+ 		mutex_unlock(&hba->host->scan_mutex);
+ 	}
+ 
+@@ -1385,8 +1385,8 @@ int ufshcd_pause_command_processing(struct ufs_hba *hba, u64 timeout_us)
+  */
+ void ufshcd_resume_command_processing(struct ufs_hba *hba)
+ {
+-	up_write(&hba->clk_scaling_lock);
+ 	blk_mq_unquiesce_tagset(&hba->host->tag_set);
++	up_write(&hba->clk_scaling_lock);
+ 	mutex_unlock(&hba->host->scan_mutex);
+ }
+ 
+@@ -1462,16 +1462,16 @@ static int ufshcd_clock_scaling_prepare(struct ufs_hba *hba, u64 timeout_us)
+ 	if (!mutex_trylock(&hba->host->scan_mutex))
+ 		return -EAGAIN;
+ 
+-	blk_mq_quiesce_tagset(&hba->host->tag_set);
+ 	mutex_lock(&hba->wb_mutex);
+ 	down_write(&hba->clk_scaling_lock);
++	blk_mq_quiesce_tagset(&hba->host->tag_set);
+ 
+ 	if (!hba->clk_scaling.is_allowed ||
+ 	    ufshcd_wait_for_pending_cmds(hba, timeout_us)) {
+ 		ret = -EBUSY;
++		blk_mq_unquiesce_tagset(&hba->host->tag_set);
+ 		up_write(&hba->clk_scaling_lock);
+ 		mutex_unlock(&hba->wb_mutex);
+-		blk_mq_unquiesce_tagset(&hba->host->tag_set);
+ 		mutex_unlock(&hba->host->scan_mutex);
+ 		goto out;
+ 	}
+@@ -1485,6 +1485,7 @@ static int ufshcd_clock_scaling_prepare(struct ufs_hba *hba, u64 timeout_us)
+ 
+ static void ufshcd_clock_scaling_unprepare(struct ufs_hba *hba, int err)
+ {
++	blk_mq_unquiesce_tagset(&hba->host->tag_set);
+ 	up_write(&hba->clk_scaling_lock);
+ 
+ 	/* Enable Write Booster if current gear requires it else disable it */
+@@ -1493,7 +1494,6 @@ static void ufshcd_clock_scaling_unprepare(struct ufs_hba *hba, int err)
+ 
+ 	mutex_unlock(&hba->wb_mutex);
+ 
+-	blk_mq_unquiesce_tagset(&hba->host->tag_set);
+ 	mutex_unlock(&hba->host->scan_mutex);
+ 	ufshcd_release(hba);
+ }
+@@ -4344,9 +4344,12 @@ int ufshcd_dme_set_attr(struct ufs_hba *hba, u32 attr_sel,
+ 	do {
+ 		/* for peer attributes we retry upon failure */
+ 		ret = ufshcd_send_uic_cmd(hba, &uic_cmd);
+-		if (ret)
++		if (ret) {
+ 			dev_dbg(hba->dev, "%s: attr-id 0x%x val 0x%x error code %d\n",
+ 				set, UIC_GET_ATTR_ID(attr_sel), mib_val, ret);
++			uic_cmd.argument2 &= ~MASK_UIC_COMMAND_RESULT;
++			uic_cmd.argument3 = mib_val;
++		}
+ 	} while (ret && peer && --retries);
+ 
+ 	if (ret)
+@@ -4411,9 +4414,11 @@ int ufshcd_dme_get_attr(struct ufs_hba *hba, u32 attr_sel,
+ 	do {
+ 		/* for peer attributes we retry upon failure */
+ 		ret = ufshcd_send_uic_cmd(hba, &uic_cmd);
+-		if (ret)
++		if (ret) {
+ 			dev_dbg(hba->dev, "%s: attr-id 0x%x error code %d\n",
+ 				get, UIC_GET_ATTR_ID(attr_sel), ret);
++			uic_cmd.argument2 &= ~MASK_UIC_COMMAND_RESULT;
++		}
+ 	} while (ret && peer && --retries);
+ 
+ 	if (ret)
+diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
+index 579280fd8..ec2a0ed10 100644
+--- a/drivers/ufs/host/ufs-qcom.c
++++ b/drivers/ufs/host/ufs-qcom.c
+@@ -25,6 +25,7 @@
+ #include <ufs/ufshci.h>
+ #include <ufs/ufs_quirks.h>
+ #include <ufs/unipro.h>
++#include <trace/hooks/ufshcd.h>
+ #include "ufshcd-pltfrm.h"
+ #include "ufs-qcom.h"
+ 
+@@ -1507,6 +1508,38 @@ static int ufs_qcom_icc_init(struct ufs_qcom_host *host)
+  * Return: -EPROBE_DEFER if binding fails, returns negative error
+  * on phy power up failure and returns zero on success.
+  */
++/*
++ * redwood 2026-11-25: complete UFS requests in the primary (hard) IRQ handler, as the 5.4 driver did. For SDB
++ * (non-MCQ) hosts 6.18 sends every interrupt to an RT IRQ thread: each completion then pays a thread wakeup and
++ * the block completion softirq runs in that thread. On redwood the thread ran at ~92 % of a CPU during the
++ * post-boot read storm and app launches stayed slow. ACK provides android_vh_ufs_use_threaded_intr for exactly
++ * this opt-out; ufshcd_intr() then calls the same ufshcd_threaded_intr() directly. Switchable at runtime for A/B:
++ * /sys/module/ufs_qcom/parameters/redwood_hardirq_compl.
++ */
++static bool redwood_hardirq_compl = true;
++module_param(redwood_hardirq_compl, bool, 0644);
++MODULE_PARM_DESC(redwood_hardirq_compl, "redwood: complete SDB UFS requests in hardirq (as 5.4)");
++
++static void ufs_qcom_use_threaded_intr(void *data, struct ufs_hba *hba, bool *use_threaded)
++{
++	if (READ_ONCE(redwood_hardirq_compl) && !hba->mcq_enabled)
++		*use_threaded = false;
++}
++
++static void ufs_qcom_register_intr_hook(struct ufs_hba *hba)
++{
++	static bool registered;
++	int err;
++
++	if (registered)
++		return;
++	err = register_trace_android_vh_ufs_use_threaded_intr(ufs_qcom_use_threaded_intr, NULL);
++	if (err)
++		dev_warn(hba->dev, "redwood: hardirq completion hook not registered (%d)\n", err);
++	else
++		registered = true;
++}
++
+ static int ufs_qcom_init(struct ufs_hba *hba)
+ {
+ 	int err;
+@@ -1523,6 +1556,8 @@ static int ufs_qcom_init(struct ufs_hba *hba)
+ 	host->hba = hba;
+ 	ufshcd_set_variant(hba, host);
+ 
++	ufs_qcom_register_intr_hook(hba);
++
+ 	/* Setup the optional reset control of HCI */
+ 	host->core_reset = devm_reset_control_get_optional(hba->dev, "rst");
+ 	if (IS_ERR(host->core_reset)) {
+diff --git a/drivers/usb/dwc3/dwc3-qcom.c b/drivers/usb/dwc3/dwc3-qcom.c
+index 280ed3094..000cbc907 100644
+--- a/drivers/usb/dwc3/dwc3-qcom.c
++++ b/drivers/usb/dwc3/dwc3-qcom.c
+@@ -105,6 +105,18 @@ struct dwc3_qcom {
+ 	struct icc_path		*icc_path_apps;
+ 
+ 	enum usb_role		current_role;
++	/*
++	 * redwood 2026-11-24: held while the role is DEVICE (VBUS from a host), as dwc3-msm does with
++	 * pm_stay_awake() on 5.4. Without it the phone entered system suspend while cabled to a PC; the
++	 * controller suspended with the link still active ("HS-PHY not in L2") and the host saw the device
++	 * disconnect (adb lost, sometimes the port gave up until replug).
++	 */
++	struct wakeup_source	*vbus_ws;
++	spinlock_t		vbus_lock;
++	bool			vbus_ws_held;	/* wakeup source held: a USB host is connected */
++	bool			vbus_rpm_held;	/* runtime-PM reference held: role DEVICE (VBUS present) */
++	bool			vbus_stopping;
++	struct delayed_work	vbus_ws_work;	/* follows dwc->connected while in role DEVICE */
+ };
+ 
+ #define to_dwc3_qcom(d) container_of((d), struct dwc3_qcom, dwc)
+@@ -592,12 +604,97 @@ static int dwc3_qcom_setup_irq(struct dwc3_qcom *qcom, struct platform_device *p
+ 	return 0;
+ }
+ 
++/*
++ * redwood 2026-11-24: USB stays up while cabled to a PC.
++ *  - role DEVICE (VBUS present): hold a runtime-PM reference, so the controller never runtime-suspends
++ *    with the cable attached. During Android's boot-time function switch (adb -> mtp,adb) the gadget is
++ *    briefly disconnected; the 1 s autosuspend then suspended the controller with the host link still up
++ *    ("HS-PHY not in L2") and the link never came back until a replug. dwc3-msm (5.4) likewise only
++ *    enters low power in peripheral mode on a real bus suspend.
++ *  - host actually connected (dwc->connected): hold the wakeup source, so the phone does not enter system
++ *    suspend under a PC (the host saw a disconnect at every suspend). On a wall charger no host connects,
++ *    so system suspend is still allowed while charging (as dwc3-msm after charger detection).
++ */
++static void dwc3_qcom_vbus_rpm(struct dwc3_qcom *qcom)
++{
++	unsigned long flags;
++	bool device;
++
++	spin_lock_irqsave(&qcom->vbus_lock, flags);
++	device = READ_ONCE(qcom->current_role) == USB_ROLE_DEVICE;
++	if (qcom->vbus_stopping || device == qcom->vbus_rpm_held) {
++		spin_unlock_irqrestore(&qcom->vbus_lock, flags);
++		return;
++	}
++	qcom->vbus_rpm_held = device;
++	if (device) {
++		/* Both core callbacks already run with a runtime-PM reference. */
++		pm_runtime_get_noresume(qcom->dev);
++		schedule_delayed_work(&qcom->vbus_ws_work, msecs_to_jiffies(1000));
++	} else {
++		cancel_delayed_work(&qcom->vbus_ws_work);
++		if (qcom->vbus_ws && qcom->vbus_ws_held)
++			__pm_relax(qcom->vbus_ws);
++		qcom->vbus_ws_held = false;
++	}
++	spin_unlock_irqrestore(&qcom->vbus_lock, flags);
++
++	if (!device) {
++		pm_runtime_mark_last_busy(qcom->dev);
++		pm_runtime_put_autosuspend(qcom->dev);
++	}
++}
++
++static void dwc3_qcom_vbus_ws_work(struct work_struct *work)
++{
++	struct dwc3_qcom *qcom = container_of(to_delayed_work(work), struct dwc3_qcom, vbus_ws_work);
++	unsigned long flags;
++	bool host;
++
++	spin_lock_irqsave(&qcom->dwc.lock, flags);
++	host = qcom->dwc.connected;
++	spin_unlock_irqrestore(&qcom->dwc.lock, flags);
++
++	spin_lock_irqsave(&qcom->vbus_lock, flags);
++	if (!qcom->vbus_rpm_held)
++		goto unlock;
++	if (qcom->vbus_ws && host != qcom->vbus_ws_held) {
++		if (host)
++			__pm_stay_awake(qcom->vbus_ws);
++		else
++			__pm_relax(qcom->vbus_ws);
++		qcom->vbus_ws_held = host;
++	}
++	schedule_delayed_work(&qcom->vbus_ws_work, msecs_to_jiffies(2000));
++unlock:
++	spin_unlock_irqrestore(&qcom->vbus_lock, flags);
++}
++
++static void dwc3_qcom_vbus_cleanup(struct dwc3_qcom *qcom)
++{
++	unsigned long flags;
++	bool held;
++
++	spin_lock_irqsave(&qcom->vbus_lock, flags);
++	qcom->vbus_stopping = true;
++	held = qcom->vbus_rpm_held;
++	qcom->vbus_rpm_held = false;
++	spin_unlock_irqrestore(&qcom->vbus_lock, flags);
++
++	cancel_delayed_work_sync(&qcom->vbus_ws_work);
++	if (held)
++		pm_runtime_put_noidle(qcom->dev);
++	wakeup_source_unregister(qcom->vbus_ws);
++}
++
+ static void dwc3_qcom_set_role_notifier(struct dwc3 *dwc, enum usb_role next_role)
+ {
+ 	struct dwc3_qcom *qcom = to_dwc3_qcom(dwc);
+ 
+-	if (qcom->current_role == next_role)
++	if (qcom->current_role == next_role) {
++		dwc3_qcom_vbus_rpm(qcom);
+ 		return;
++	}
+ 
+ 	if (pm_runtime_resume_and_get(qcom->dev)) {
+ 		dev_dbg(qcom->dev, "Failed to resume device\n");
+@@ -618,7 +715,8 @@ static void dwc3_qcom_set_role_notifier(struct dwc3 *dwc, enum usb_role next_rol
+ 	pm_runtime_put_sync(qcom->dev);
+ 
+ 	/* Role changes are serialized by dwc->mutex in drd_work */
+-	qcom->current_role = next_role;
++	WRITE_ONCE(qcom->current_role, next_role);
++	dwc3_qcom_vbus_rpm(qcom);
+ }
+ 
+ static void dwc3_qcom_run_stop_notifier(struct dwc3 *dwc, bool is_on)
+@@ -643,9 +741,10 @@ static void dwc3_qcom_run_stop_notifier(struct dwc3 *dwc, bool is_on)
+ 	 * dwc3-msm defers the pullup until VBUS instead; only force VBUS while
+ 	 * the cable is there, i.e. in the DEVICE role.
+ 	 */
+-	if (qcom->current_role != USB_ROLE_DEVICE)
++	if (READ_ONCE(qcom->current_role) != USB_ROLE_DEVICE)
+ 		return;
+ 
++	dwc3_qcom_vbus_rpm(qcom);
+ 	dwc3_qcom_vbus_override_enable(qcom, true);
+ 	pm_runtime_mark_last_busy(qcom->dev);
+ }
+@@ -745,6 +844,11 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
+ 			qcom->current_role = USB_ROLE_DEVICE;
+ 	}
+ 
++	INIT_DELAYED_WORK(&qcom->vbus_ws_work, dwc3_qcom_vbus_ws_work);
++	spin_lock_init(&qcom->vbus_lock);
++	qcom->vbus_ws = wakeup_source_register(dev, "dwc3-qcom-vbus");
++	if (!qcom->vbus_ws)
++		dev_warn(dev, "redwood: no VBUS wakeup source, USB may drop in system suspend\n");
+ 	qcom->dwc.glue_ops = &dwc3_qcom_glue_ops;
+ 
+ 	qcom->dwc.dev = dev;
+@@ -754,7 +858,7 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
+ 	ret = dwc3_core_probe(&probe_data);
+ 	if (ret)  {
+ 		ret = dev_err_probe(dev, ret, "failed to register DWC3 Core\n");
+-		goto clk_disable;
++		goto vbus_cleanup;
+ 	}
+ 
+ 	ret = dwc3_qcom_interconnect_init(qcom);
+@@ -777,6 +881,8 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
+ 
+ remove_core:
+ 	dwc3_core_remove(&qcom->dwc);
++vbus_cleanup:
++	dwc3_qcom_vbus_cleanup(qcom);
+ clk_disable:
+ 	clk_bulk_disable_unprepare(qcom->num_clocks, qcom->clks);
+ 
+@@ -787,8 +893,11 @@ static void dwc3_qcom_remove(struct platform_device *pdev)
+ {
+ 	struct dwc3 *dwc = platform_get_drvdata(pdev);
+ 	struct dwc3_qcom *qcom = to_dwc3_qcom(dwc);
++	int ret;
+ 
+-	if (pm_runtime_resume_and_get(qcom->dev) < 0)
++	ret = pm_runtime_resume_and_get(qcom->dev);
++	dwc3_qcom_vbus_cleanup(qcom);
++	if (ret < 0)
+ 		return;
+ 
+ 	dwc3_core_remove(&qcom->dwc);
+diff --git a/drivers/usb/typec/tcpm/tcpm.c b/drivers/usb/typec/tcpm/tcpm.c
+index e3bd8442e..7712285a0 100644
+--- a/drivers/usb/typec/tcpm/tcpm.c
++++ b/drivers/usb/typec/tcpm/tcpm.c
+@@ -2173,23 +2173,24 @@ static void svdm_consume_modes(struct tcpm_port *port, const u32 *p, int cnt,
+ 	switch (rx_sop_type) {
+ 	case TCPC_TX_SOP_PRIME:
+ 		pmdata = &port->mode_data_prime;
+-		if (pmdata->altmodes >= ARRAY_SIZE(port->plug_prime_altmode)) {
+-			/* Already logged in svdm_consume_svids() */
+-			return;
+-		}
+ 		break;
+ 	case TCPC_TX_SOP:
+ 		pmdata = &port->mode_data;
+-		if (pmdata->altmodes >= ARRAY_SIZE(port->partner_altmode)) {
+-			/* Already logged in svdm_consume_svids() */
+-			return;
+-		}
+ 		break;
+ 	default:
+ 		return;
+ 	}
+ 
++	if (pmdata->svid_index < 0 || pmdata->svid_index >= pmdata->nsvids) {
++		tcpm_log(port, "Invalid SVID index %d", pmdata->svid_index);
++		return;
++	}
++
+ 	for (i = 1; i < cnt; i++) {
++		if (pmdata->altmodes >= ALTMODE_DISCOVERY_MAX) {
++			/* Already logged in svdm_consume_svids() */
++			return;
++		}
+ 		paltmode = &pmdata->altmode_desc[pmdata->altmodes];
+ 		memset(paltmode, 0, sizeof(*paltmode));
+ 
+diff --git a/drivers/usb/typec/ucsi/ucsi.c b/drivers/usb/typec/ucsi/ucsi.c
+index 135d51f73..dc977e526 100644
+--- a/drivers/usb/typec/ucsi/ucsi.c
++++ b/drivers/usb/typec/ucsi/ucsi.c
+@@ -1593,10 +1593,21 @@ static struct fwnode_handle *ucsi_find_fwnode(struct ucsi_connector *con)
+ {
+ 	struct fwnode_handle *fwnode;
+ 	int i = 1;
++	int ret;
++	u32 port;
+ 
+-	device_for_each_child_node(con->ucsi->dev, fwnode)
+-		if (i++ == con->num)
+-			return fwnode;
++	device_for_each_child_node(con->ucsi->dev, fwnode) {
++		ret = fwnode_property_read_u32(fwnode, "reg", &port);
++		if (ret < 0) {
++			if (i == con->num)
++				return fwnode;
++		} else {
++			if (port == con->num - 1)
++				return fwnode;
++		}
++
++		i++;
++	}
+ 	return NULL;
+ }
+ 
+@@ -1906,6 +1917,14 @@ static int ucsi_init(struct ucsi *ucsi)
+ 			goto err_unregister;
+ 	}
+ 
++	/*
++	 * Set ucsi->connector before enabling notifications. A connector
++	 * change event can be handled as soon as the notifications are
++	 * enabled below, and ucsi_connector_change() indexes into
++	 * ucsi->connector, so it must not be NULL at that point.
++	 */
++	ucsi->connector = connector;
++
+ 	/* Enable all supported notifications */
+ 	ntfy = ucsi_get_supported_notifications(ucsi);
+ 	command = UCSI_SET_NOTIFICATION_ENABLE | ntfy;
+@@ -1913,7 +1932,6 @@ static int ucsi_init(struct ucsi *ucsi)
+ 	if (ret < 0)
+ 		goto err_unregister;
+ 
+-	ucsi->connector = connector;
+ 	ucsi->ntfy = ntfy;
+ 
+ 	mutex_lock(&ucsi->ppm_lock);
+@@ -1927,6 +1945,7 @@ static int ucsi_init(struct ucsi *ucsi)
+ 	return 0;
+ 
+ err_unregister:
++	ucsi->connector = NULL;
+ 	for (con = connector; con->port; con++)
+ 		ucsi_unregister_port(con);
+ 	kfree(connector);
+diff --git a/fs/f2fs/segment.c b/fs/f2fs/segment.c
+index a9bb73fee..04269516c 100644
+--- a/fs/f2fs/segment.c
++++ b/fs/f2fs/segment.c
+@@ -4214,6 +4214,7 @@ int f2fs_inplace_write_data(struct f2fs_io_info *fio)
+ 	else
+ 		err = f2fs_submit_page_bio(fio);
+ 	if (!err) {
++		fio->submitted = 1;
+ 		f2fs_update_device_state(fio->sbi, fio->ino,
+ 						fio->new_blkaddr, 1);
+ 		f2fs_update_iostat(fio->sbi, fio_inode(fio),
+diff --git a/init/Kconfig b/init/Kconfig
+index 92021a195..862f21498 100644
+--- a/init/Kconfig
++++ b/init/Kconfig
+@@ -883,6 +883,23 @@ config UCLAMP_TASK
+ 
+ 	  If in doubt, say N.
+ 
++config SCHED_CASS
++	bool "Capacity Aware Superset Scheduler"
++	depends on SMP
++	help
++	  This enables the Capacity Aware Superset Scheduler (CASS), which
++	  optimizes runqueue selection of CFS and RT tasks. By using CPU capacity
++	  as a basis for comparing the relative utilization between different
++	  CPUs, CASS fairly balances load across CPUs of varying capacities.
++	  This results in improved multi-core performance, especially when CPUs
++	  are overutilized because CASS doesn't clip a CPU's utilization when it
++	  eclipses the CPU's capacity.
++
++	  Ported from the Vajra 5.4 redwood kernel (Sultan Alsawaf), which the
++	  redwood daily ROM ran on 5.4.
++
++	  If unsure, say N here.
++
+ config UCLAMP_BUCKETS_COUNT
+ 	int "Number of supported utilization clamp buckets"
+ 	range 5 20
+diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
+index 23b6ddf6d..98295ece3 100644
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -14149,6 +14149,17 @@ static unsigned int get_rr_interval_fair(struct rq *rq, struct task_struct *task
+ 	return rr_interval;
+ }
+ 
++#ifdef CONFIG_SCHED_CASS
++#include "cass.c"
++
++/* Use CASS. A dummy wrapper ensures the replaced function is still "used". */
++static inline void *select_task_rq_fair_dummy(void)
++{
++	return (void *)select_task_rq_fair;
++}
++#define select_task_rq_fair cass_select_task_rq_fair
++#endif /* CONFIG_SCHED_CASS */
++
+ /*
+  * All the scheduling class methods:
+  */
+diff --git a/kernel/sched/rt.c b/kernel/sched/rt.c
+index 2dc4b2f1c..c3799147e 100644
+--- a/kernel/sched/rt.c
++++ b/kernel/sched/rt.c
+@@ -2772,6 +2772,8 @@ static int task_is_throttled_rt(struct task_struct *p, int cpu)
+ }
+ #endif /* CONFIG_SCHED_CORE */
+ 
++#include "cass_rt.h"
++
+ DEFINE_SCHED_CLASS(rt) = {
+ 
+ 	.queue_mask		= 4,
+diff --git a/mm/compaction.c b/mm/compaction.c
+index ee5bfd627..c0d730392 100644
+--- a/mm/compaction.c
++++ b/mm/compaction.c
+@@ -1911,7 +1911,14 @@ static int sysctl_compact_unevictable_allowed __read_mostly = CONFIG_COMPACT_UNE
+  * aggressively the kernel should compact memory in the
+  * background. It takes values in the range [0, 100].
+  */
+-static unsigned int __read_mostly sysctl_compaction_proactiveness = 20;
++/*
++ * redwood 2026-11-25: proactive compaction off by default (5.4 had none). With the default 20, kcompactd kept
++ * migrating pages after boot and while apps ran (3.7 M pages scanned, 1.1 M isolated in ~5 min); a launching
++ * app's page faults then slept in migration_entry_wait_on_locked (Settings main thread: 280 ms of D state in
++ * one launch, woken by kcompactd0). Demand compaction for high-order allocations is unchanged; the sysctl
++ * vm.compaction_proactiveness can still enable it.
++ */
++static unsigned int __read_mostly sysctl_compaction_proactiveness;
+ static int sysctl_extfrag_threshold = 500;
+ static int __read_mostly sysctl_compact_memory;
+ 
+diff --git a/mm/madvise.c b/mm/madvise.c
+index 3f2ec7a54..c2ce7cd60 100644
+--- a/mm/madvise.c
++++ b/mm/madvise.c
+@@ -340,6 +340,14 @@ static inline bool can_do_file_pageout(struct vm_area_struct *vma)
+ {
+ 	if (!vma->vm_file)
+ 		return false;
++	/*
++	 * redwood: only regular files have pagecache to page out. Device mappings (e.g. a process's
++	 * binder buffer, a mapping of /dev/vndbinder) never do, but the write-permission probe below
++	 * still ran on them and made SELinux audit system_server's app compaction (CachedAppOptimizer
++	 * process_madvise) writing vndbinder_device, which Treble forbids. Decide before the probe.
++	 */
++	if (!S_ISREG(file_inode(vma->vm_file)->i_mode))
++		return false;
+ 	/*
+ 	 * paging out pagecache only for non-anonymous mappings that correspond
+ 	 * to the files the calling process could (if tried) open for writing;
+diff --git a/security/selinux/avc.c b/security/selinux/avc.c
+index 366f828a5..73819ff61 100644
+--- a/security/selinux/avc.c
++++ b/security/selinux/avc.c
+@@ -1001,6 +1001,7 @@ static noinline void avc_compute_av(u32 ssid, u32 tsid, u16 tclass,
+ 	avc_insert(ssid, tsid, tclass, avd, xp_node);
+ }
+ 
++#ifdef CONFIG_SECURITY_SELINUX_DEVELOP
+ /*
+  * redwood test kernel (2026-11-16): the RAM test boots stay globally permissive, but an app may
+  * behave differently there than on the enforcing ROM (Xiaomi camera: a vendor library load that
+@@ -1056,6 +1057,7 @@ static bool rw_type_enforced(u32 ssid)
+ 	kfree(ctx);
+ 	return hit;
+ }
++#endif
+ 
+ static noinline int avc_denied(u32 ssid, u32 tsid, u16 tclass, u32 requested,
+ 			       u8 driver, u8 base_perm, u8 xperm,
+@@ -1068,8 +1070,10 @@ static noinline int avc_denied(u32 ssid, u32 tsid, u16 tclass, u32 requested,
+ 	    !(avd->flags & AVD_FLAGS_PERMISSIVE))
+ 		return -EACCES;
+ 
++#ifdef CONFIG_SECURITY_SELINUX_DEVELOP
+ 	if (!(avd->flags & AVD_FLAGS_PERMISSIVE) && rw_type_enforced(ssid))
+ 		return -EACCES;
++#endif
+ 
+ 	avc_update_node(AVC_CALLBACK_GRANT, requested, driver, base_perm,
+ 			xperm, ssid, tsid, tclass, avd->seqno, NULL, flags);

@@ -1,0 +1,133 @@
+diff --git a/drivers/slimbus/core.c b/drivers/slimbus/core.c
+index 0992ca35c..c85ab0ebd 100644
+--- a/drivers/slimbus/core.c
++++ b/drivers/slimbus/core.c
+@@ -264,6 +264,7 @@ int slim_register_controller(struct slim_controller *ctrl)
+ 	ida_init(&ctrl->laddr_ida);
+ 	idr_init(&ctrl->tid_idr);
+ 	mutex_init(&ctrl->lock);
++	mutex_init(&ctrl->stream_lock);
+ 	mutex_init(&ctrl->sched.m_reconf);
+ 	init_completion(&ctrl->sched.pause_comp);
+ 	spin_lock_init(&ctrl->txn_lock);
+diff --git a/drivers/slimbus/slimbus.h b/drivers/slimbus/slimbus.h
+index 00a7f1125..d1301eaa8 100644
+--- a/drivers/slimbus/slimbus.h
++++ b/drivers/slimbus/slimbus.h
+@@ -354,6 +354,7 @@ struct slim_stream_runtime {
+  * @clkgear: Current clock gear in which this bus is running
+  * @laddr_ida: logical address id allocator
+  * @a_framer: Active framer which is clocking the bus managed by this controller
++ * @stream_lock: Serializes controller stream callbacks
+  * @lock: Mutex protecting controller data structures
+  * @devices: Slim device list
+  * @tid_idr: tid id allocator
+@@ -407,6 +408,7 @@ struct slim_controller {
+ 	struct ida		laddr_ida;
+ 	struct slim_framer	*a_framer;
+ 	struct mutex		lock;
++	struct mutex		stream_lock;
+ 	struct list_head	devices;
+ 	struct idr		tid_idr;
+ 	spinlock_t		txn_lock;
+diff --git a/drivers/slimbus/stream.c b/drivers/slimbus/stream.c
+index 863ab3075..ead968b6a 100644
+--- a/drivers/slimbus/stream.c
++++ b/drivers/slimbus/stream.c
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0
+ // Copyright (c) 2018, Linaro Limited
++// Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ 
+ #include <linux/kernel.h>
+ #include <linux/errno.h>
+@@ -364,7 +365,9 @@ int slim_stream_enable(struct slim_stream_runtime *stream)
+ 	int ret, i;
+ 
+ 	if (ctrl->enable_stream) {
++		mutex_lock(&ctrl->stream_lock);
+ 		ret = ctrl->enable_stream(stream);
++		mutex_unlock(&ctrl->stream_lock);
+ 		if (ret)
+ 			return ret;
+ 
+@@ -419,8 +422,13 @@ int slim_stream_disable(struct slim_stream_runtime *stream)
+ 	if (!stream->ports || !stream->num_ports)
+ 		return -EINVAL;
+ 
+-	if (ctrl->disable_stream)
+-		ctrl->disable_stream(stream);
++	if (ctrl->disable_stream) {
++		mutex_lock(&ctrl->stream_lock);
++		ret = ctrl->disable_stream(stream);
++		mutex_unlock(&ctrl->stream_lock);
++		if (ret)
++			return ret;
++	}
+ 
+ 	ret = slim_do_transfer(ctrl, &txn);
+ 	if (ret)
+@@ -464,6 +472,50 @@ int slim_stream_unprepare(struct slim_stream_runtime *stream)
+ }
+ EXPORT_SYMBOL_GPL(slim_stream_unprepare);
+ 
++/**
++ * slim_stream_unprepare_disconnect_port() - Un-prepare and disconnect
++ * selected SLIMbus Stream ports
++ *
++ * @stream: instance of slim stream runtime to unprepare
++ * @disconnect_ports: disconnect the ports of the stream
++ * @is_session_completed: free the ports allocated to the stream
++ *
++ * This API will disconnect all the ports and un allocate all the ports and
++ * channels associated with SLIMbus stream.
++ *
++ * Return: zero on success and error code on failure. From ASoC DPCM framework,
++ * this state is linked to trigger() stop operation.
++ */
++int slim_stream_unprepare_disconnect_port(struct slim_stream_runtime *stream,
++		bool disconnect_ports, bool is_session_completed)
++{
++	int i;
++
++	if (!stream) {
++		pr_err("%s: Stream is NULL, Check from client side\n", __func__);
++		return -EINVAL;
++	}
++
++	if (!stream->ports || !stream->num_ports) {
++		pr_err("%s: Stream port is NULL %d\n", __func__, stream->num_ports);
++		return -EINVAL;
++	}
++
++	if (disconnect_ports) {
++		for (i = 0; i < stream->num_ports; i++)
++			slim_disconnect_port(stream, &stream->ports[i]);
++	}
++
++	if (is_session_completed) {
++		kfree(stream->ports);
++		stream->ports = NULL;
++		stream->num_ports = 0;
++	}
++
++	return 0;
++}
++EXPORT_SYMBOL_GPL(slim_stream_unprepare_disconnect_port);
++
+ /**
+  * slim_stream_free() - Free a SLIMbus Stream
+  *
+diff --git a/include/linux/slimbus.h b/include/linux/slimbus.h
+index a4608d9a9..cd82c4e3a 100644
+--- a/include/linux/slimbus.h
++++ b/include/linux/slimbus.h
+@@ -207,6 +207,8 @@ int slim_stream_prepare(struct slim_stream_runtime *stream,
+ int slim_stream_enable(struct slim_stream_runtime *stream);
+ int slim_stream_disable(struct slim_stream_runtime *stream);
+ int slim_stream_unprepare(struct slim_stream_runtime *stream);
++int slim_stream_unprepare_disconnect_port(struct slim_stream_runtime *stream,
++		bool disconnect_ports, bool is_session_completed);
+ int slim_stream_free(struct slim_stream_runtime *stream);
+ 
+ #endif /* _LINUX_SLIMBUS_H */

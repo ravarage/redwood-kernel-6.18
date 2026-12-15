@@ -1,0 +1,97 @@
+From 06b1f927f95562cc617e180274b53b31605d3c6f Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Wed, 28 Oct 2026 20:31:21 +0300
+Subject: [PATCH 021/180] redwood m3d: UFS (no supplies, no ICE) and volume up
+ gpio-key
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 4f045c38af13e16e54f51dd6edc6f2a77a6e81bc)
+---
+ .../boot/dts/qcom/sm7325-xiaomi-redwood.dts   | 45 +++++++++++++++----
+ arch/arm64/configs/redwood_m3b.fragment       |  3 ++
+ 2 files changed, 40 insertions(+), 8 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 828e4b1b85ddb..41b6f2e3ad584 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -81,6 +81,19 @@ framebuffer0: framebuffer@e1000000 {
+ 		};
+ 	};
+ 
++	gpio-keys {
++		compatible = "gpio-keys";
++		pinctrl-0 = <&vol_up_n>;
++		pinctrl-names = "default";
++
++		key-volume-up {
++			label = "Volume Up";
++			gpios = <&pm7325_gpios 6 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_VOLUMEUP>;
++			debounce-interval = <15>;
++		};
++	};
++
+ 	reserved-memory {
+ 		#address-cells = <2>;
+ 		#size-cells = <2>;
+@@ -229,6 +242,30 @@ vreg_l10c_0p88: ldo10 {
+ 	};
+ };
+ 
++/*
++ * m3d: UFS without regulator control. No vcc/vccq/vdda supplies on purpose: Linux
++ * never changes a UFS voltage, the rails stay as ABL left them (it booted from UFS).
++ * No ICE either (no inline crypto, no SCM key calls).
++ */
++&ufs_mem_hc {
++	/delete-property/ qcom,ice;
++	status = "okay";
++};
++
++&ufs_mem_phy {
++	status = "okay";
++};
++
++&pm7325_gpios {
++	vol_up_n: vol-up-n-state {
++		pins = "gpio6";
++		function = "normal";
++		power-source = <1>;
++		bias-pull-up;
++		input-enable;
++	};
++};
++
+ &uart5 {
+ 	status = "okay";
+ };
+@@ -585,14 +622,6 @@ sram@c3f0000 {
+ 	};
+ };
+ 
+-&ufs_mem_hc {
+-	status = "disabled";
+-};
+-
+-&ufs_mem_phy {
+-	status = "disabled";
+-};
+-
+ &venus {
+ 	status = "disabled";
+ };
+diff --git a/arch/arm64/configs/redwood_m3b.fragment b/arch/arm64/configs/redwood_m3b.fragment
+index 124e02c9b4606..c6e7530f1fbc7 100644
+--- a/arch/arm64/configs/redwood_m3b.fragment
++++ b/arch/arm64/configs/redwood_m3b.fragment
+@@ -17,3 +17,6 @@ CONFIG_INPUT_PM8941_PWRKEY=y
+ # m3c: L3 interconnect (cpufreq-hw needs its icc paths) and the PON parent driver (keys)
+ CONFIG_INTERCONNECT_QCOM_OSM_L3=y
+ CONFIG_POWER_RESET_QCOM_PON=y
++
++# m3d: UFS host (no supplies, no ICE in the DT); volume up is gpio-keys (KEYBOARD_GPIO=y in GKI)
++CONFIG_SCSI_UFS_QCOM=y
+-- 
+2.56.1
+

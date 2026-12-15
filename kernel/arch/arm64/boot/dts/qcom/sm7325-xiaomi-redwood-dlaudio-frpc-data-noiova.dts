@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* IPA fallback without firmware IOVA reservations: compare against the normal
+ * data board if the mainline reserved-memory parser fails during IPA probe.
+ */
+#include "sm7325-xiaomi-redwood-dlaudio-frpc-data.dts"
+
+&ipa_smmu_ap { /delete-property/ memory-region; };
+&ipa_smmu_uc { /delete-property/ memory-region; };
+/delete-node/ &ipa_smmu_ap_partition;
+/delete-node/ &ipa_smmu_uc_partition;

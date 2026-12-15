@@ -1,0 +1,371 @@
+From 775e5a2f970f453e47786b22a4a165d780e42b2f Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sun, 13 Dec 2026 19:35:52 +0300
+Subject: [PATCH 172/180] redwood: wifi: ath11k: scheduled scan (PNO) in the
+ firmware
+
+Android finds saved networks with the screen off through a scheduled
+scan. ath11k could only run one as net-detect during suspend, so every
+request failed with EOPNOTSUPP.
+
+Use the same firmware command for the sched_scan ops. As in qcacld, a
+match only holds the system awake and the results are reported when the
+firmware ends that scan. The new mac80211 flag keeps the scan across
+WoWLAN suspend, where a match is a wake reason.
+
+Also give the start delay in ms and free the buffer when the command
+cannot be sent.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/net/wireless/ath/ath11k/core.h |  4 ++
+ drivers/net/wireless/ath/ath11k/mac.c  |  7 +++
+ drivers/net/wireless/ath/ath11k/wmi.c  | 65 ++++++++++++++++++++++-
+ drivers/net/wireless/ath/ath11k/wmi.h  |  4 ++
+ drivers/net/wireless/ath/ath11k/wow.c  | 72 +++++++++++++++++++++++++-
+ drivers/net/wireless/ath/ath11k/wow.h  | 10 ++++
+ include/net/mac80211.h                 |  4 ++
+ net/mac80211/debugfs.c                 |  1 +
+ net/mac80211/pm.c                      |  5 +-
+ 9 files changed, 168 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/net/wireless/ath/ath11k/core.h b/drivers/net/wireless/ath/ath11k/core.h
+index c2526672d1f1b..5019f099b87ac 100644
+--- a/drivers/net/wireless/ath/ath11k/core.h
++++ b/drivers/net/wireless/ath/ath11k/core.h
+@@ -370,6 +370,10 @@ struct ath11k_vif {
+ 	u8 hal_addr_search_flags;
+ 	u8 search_type;
+ 
++	/* scheduled scan (PNO) runs in the firmware / found a network */
++	bool pno_running;
++	bool pno_match;
++
+ 	struct ath11k *ar;
+ 	struct ieee80211_vif *vif;
+ 
+diff --git a/drivers/net/wireless/ath/ath11k/mac.c b/drivers/net/wireless/ath/ath11k/mac.c
+index 2689e5c164828..69a2f0b790afd 100644
+--- a/drivers/net/wireless/ath/ath11k/mac.c
++++ b/drivers/net/wireless/ath/ath11k/mac.c
+@@ -9949,6 +9949,8 @@ static const struct ieee80211_ops ath11k_ops = {
+ 	.suspend			= ath11k_wow_op_suspend,
+ 	.resume				= ath11k_wow_op_resume,
+ 	.set_wakeup			= ath11k_wow_op_set_wakeup,
++	.sched_scan_start		= ath11k_wow_op_sched_scan_start,
++	.sched_scan_stop		= ath11k_wow_op_sched_scan_stop,
+ #endif
+ 
+ #ifdef CONFIG_ATH11K_DEBUGFS
+@@ -10410,6 +10412,11 @@ static int __ath11k_mac_register(struct ath11k *ar)
+ 		ar->hw->wiphy->max_sched_scan_plan_iterations =
+ 			WMI_PNO_MAX_SCHED_SCAN_PLAN_ITRNS;
+ 		ar->hw->wiphy->features |= NL80211_FEATURE_ND_RANDOM_MAC_ADDR;
++#ifdef CONFIG_PM
++		ar->hw->wiphy->max_sched_scan_reqs = 1;
++		ar->hw->wiphy->features |= NL80211_FEATURE_SCHED_SCAN_RANDOM_MAC_ADDR;
++		ieee80211_hw_set(ar->hw, SCHED_SCAN_IN_WOWLAN);
++#endif
+ 	}
+ 
+ 	ret = ath11k_wow_init(ar);
+diff --git a/drivers/net/wireless/ath/ath11k/wmi.c b/drivers/net/wireless/ath/ath11k/wmi.c
+index e1b00dc811e7b..c8b259e09ddde 100644
+--- a/drivers/net/wireless/ath/ath11k/wmi.c
++++ b/drivers/net/wireless/ath/ath11k/wmi.c
+@@ -159,6 +159,8 @@ static const struct wmi_tlv_policy wmi_tlv_policies[] = {
+ 		.min_len = sizeof(struct ath11k_wmi_p2p_noa_info) },
+ 	[WMI_TAG_P2P_NOA_EVENT] = {
+ 		.min_len = sizeof(struct wmi_p2p_noa_event) },
++	[WMI_TAG_NLO_EVENT] = {
++		.min_len = sizeof(struct wmi_nlo_event) },
+ };
+ 
+ #define PRIMAP(_hw_mode_) \
+@@ -8558,6 +8560,52 @@ static int ath11k_wmi_tlv_wow_wakeup_host_parse(struct ath11k_base *ab,
+ 	return 0;
+ }
+ 
++/* The firmware reports a match first and the end of that scan later. User space
++ * reads the results once, at the end, as qcacld does.
++ */
++static void ath11k_wmi_pno_event(struct ath11k_base *ab, u32 vdev_id, bool match)
++{
++	struct ath11k_vif *arvif;
++
++	rcu_read_lock();
++	arvif = ath11k_mac_get_arvif_by_vdev_id(ab, vdev_id);
++	if (!arvif || !READ_ONCE(arvif->pno_running))
++		goto exit;
++
++	if (match) {
++		WRITE_ONCE(arvif->pno_match, true);
++		pm_wakeup_event(ab->dev, ATH11K_PNO_MATCH_WAKE_MS);
++	} else if (READ_ONCE(arvif->pno_match)) {
++		WRITE_ONCE(arvif->pno_match, false);
++		pm_wakeup_event(ab->dev, ATH11K_PNO_COMPLETE_WAKE_MS);
++		ieee80211_sched_scan_results(arvif->ar->hw);
++	}
++
++exit:
++	rcu_read_unlock();
++}
++
++static void ath11k_wmi_nlo_event(struct ath11k_base *ab, struct sk_buff *skb,
++				 bool match)
++{
++	const struct wmi_nlo_event *ev;
++	const void **tb;
++
++	tb = ath11k_wmi_tlv_parse_alloc(ab, skb, GFP_ATOMIC);
++	if (IS_ERR(tb)) {
++		ath11k_warn(ab, "failed to parse nlo event: %ld\n", PTR_ERR(tb));
++		return;
++	}
++
++	ev = tb[WMI_TAG_NLO_EVENT];
++	if (ev)
++		ath11k_wmi_pno_event(ab, ev->vdev_id, match);
++	else
++		ath11k_warn(ab, "failed to fetch nlo event\n");
++
++	kfree(tb);
++}
++
+ static void ath11k_wmi_event_wow_wakeup_host(struct ath11k_base *ab, struct sk_buff *skb)
+ {
+ 	struct wmi_wow_ev_arg ev = { };
+@@ -8573,6 +8621,10 @@ static void ath11k_wmi_event_wow_wakeup_host(struct ath11k_base *ab, struct sk_b
+ 
+ 	ath11k_dbg(ab, ATH11K_DBG_WMI, "event wow wakeup host");
+ 
++	/* this wake reason replaces the match event */
++	if (ev.wake_reason == WOW_REASON_NLOD)
++		ath11k_wmi_pno_event(ab, ev.vdev_id, true);
++
+ 	complete(&ab->wow.wakeup_completed);
+ }
+ 
+@@ -8867,6 +8919,12 @@ static void ath11k_wmi_tlv_op_rx(struct ath11k_base *ab, struct sk_buff *skb)
+ 	case WMI_WOW_WAKEUP_HOST_EVENTID:
+ 		ath11k_wmi_event_wow_wakeup_host(ab, skb);
+ 		break;
++	case WMI_NLO_MATCH_EVENTID:
++		ath11k_wmi_nlo_event(ab, skb, true);
++		break;
++	case WMI_NLO_SCAN_COMPLETE_EVENTID:
++		ath11k_wmi_nlo_event(ab, skb, false);
++		break;
+ 	case WMI_11D_NEW_COUNTRY_EVENTID:
+ 		ath11k_reg_11d_new_cc_event(ab, skb);
+ 		break;
+@@ -9569,6 +9627,7 @@ int ath11k_wmi_wow_config_pno(struct ath11k *ar, u32 vdev_id,
+ 			      struct wmi_pno_scan_req  *pno_scan)
+ {
+ 	struct sk_buff *skb;
++	int ret;
+ 
+ 	if (pno_scan->enable)
+ 		skb = ath11k_wmi_op_gen_config_pno_start(ar, vdev_id, pno_scan);
+@@ -9578,7 +9637,11 @@ int ath11k_wmi_wow_config_pno(struct ath11k *ar, u32 vdev_id,
+ 	if (IS_ERR_OR_NULL(skb))
+ 		return -ENOMEM;
+ 
+-	return ath11k_wmi_cmd_send(ar->wmi, skb, WMI_NETWORK_LIST_OFFLOAD_CONFIG_CMDID);
++	ret = ath11k_wmi_cmd_send(ar->wmi, skb, WMI_NETWORK_LIST_OFFLOAD_CONFIG_CMDID);
++	if (ret)
++		dev_kfree_skb(skb);
++
++	return ret;
+ }
+ 
+ static void ath11k_wmi_fill_ns_offload(struct ath11k *ar,
+diff --git a/drivers/net/wireless/ath/ath11k/wmi.h b/drivers/net/wireless/ath/ath11k/wmi.h
+index 6e9354297e71d..3887c951989ae 100644
+--- a/drivers/net/wireless/ath/ath11k/wmi.h
++++ b/drivers/net/wireless/ath/ath11k/wmi.h
+@@ -6148,6 +6148,10 @@ struct wmi_pno_scan_req {
+ 	u8 mac_addr_mask[ETH_ALEN];
+ };
+ 
++struct wmi_nlo_event {
++	u32 vdev_id;
++} __packed;
++
+ struct wmi_wow_nlo_config_cmd {
+ 	u32 tlv_header;
+ 	u32 flags;
+diff --git a/drivers/net/wireless/ath/ath11k/wow.c b/drivers/net/wireless/ath/ath11k/wow.c
+index 47113a64bde99..bbbd410eba335 100644
+--- a/drivers/net/wireless/ath/ath11k/wow.c
++++ b/drivers/net/wireless/ath/ath11k/wow.c
+@@ -338,7 +338,7 @@ static int ath11k_wmi_pno_check_and_convert(struct ath11k *ar, u32 vdev_id,
+ 		memcpy(pno->mac_addr_mask, nd_config->mac_addr_mask, ETH_ALEN);
+ 	}
+ 
+-	pno->delay_start_time = nd_config->delay;
++	pno->delay_start_time = nd_config->delay * MSEC_PER_SEC;
+ 
+ 	/* Current FW does not support min-max range for dwell time */
+ 	pno->active_max_time = WMI_ACTIVE_MAX_CHANNEL_TIME;
+@@ -413,6 +413,9 @@ static int ath11k_vif_wow_set_wakeups(struct ath11k_vif *arvif,
+ 
+ 			kfree(pno);
+ 		}
++
++		if (arvif->pno_running)
++			__set_bit(WOW_NLO_DETECTED_EVENT, &wow_mask);
+ 		break;
+ 	default:
+ 		break;
+@@ -883,6 +886,73 @@ int ath11k_wow_op_resume(struct ieee80211_hw *hw)
+ 	return ret;
+ }
+ 
++int ath11k_wow_op_sched_scan_start(struct ieee80211_hw *hw,
++				   struct ieee80211_vif *vif,
++				   struct cfg80211_sched_scan_request *req,
++				   struct ieee80211_scan_ies *ies)
++{
++	struct ath11k *ar = hw->priv;
++	struct ath11k_vif *arvif = ath11k_vif_to_arvif(vif);
++	struct wmi_pno_scan_req *pno;
++	int ret;
++
++	if (arvif->vdev_type != WMI_VDEV_TYPE_STA)
++		return -EOPNOTSUPP;
++
++	pno = kzalloc(sizeof(*pno), GFP_KERNEL);
++	if (!pno)
++		return -ENOMEM;
++
++	mutex_lock(&ar->conf_mutex);
++
++	ret = ath11k_wmi_pno_check_and_convert(ar, arvif->vdev_id, req, pno);
++	if (ret)
++		goto exit;
++
++	/* set first: the match event can arrive before the command returns */
++	WRITE_ONCE(arvif->pno_match, false);
++	WRITE_ONCE(arvif->pno_running, true);
++
++	ret = ath11k_wmi_wow_config_pno(ar, arvif->vdev_id, pno);
++	if (ret) {
++		WRITE_ONCE(arvif->pno_running, false);
++		ath11k_warn(ar->ab, "failed to start scheduled scan on vdev %i: %d\n",
++			    arvif->vdev_id, ret);
++	}
++
++exit:
++	mutex_unlock(&ar->conf_mutex);
++	kfree(pno);
++	return ret;
++}
++
++int ath11k_wow_op_sched_scan_stop(struct ieee80211_hw *hw,
++				  struct ieee80211_vif *vif)
++{
++	struct ath11k *ar = hw->priv;
++	struct ath11k_vif *arvif = ath11k_vif_to_arvif(vif);
++	struct wmi_pno_scan_req *pno;
++	int ret;
++
++	pno = kzalloc(sizeof(*pno), GFP_KERNEL);
++	if (!pno)
++		return -ENOMEM;
++
++	mutex_lock(&ar->conf_mutex);
++
++	WRITE_ONCE(arvif->pno_running, false);
++	ret = ath11k_wmi_wow_config_pno(ar, arvif->vdev_id, pno);
++	if (ret == -ESHUTDOWN) /* the scan died with the firmware */
++		ret = 0;
++	if (ret)
++		ath11k_warn(ar->ab, "failed to stop scheduled scan on vdev %i: %d\n",
++			    arvif->vdev_id, ret);
++
++	mutex_unlock(&ar->conf_mutex);
++	kfree(pno);
++	return ret;
++}
++
+ int ath11k_wow_init(struct ath11k *ar)
+ {
+ 	if (!test_bit(WMI_TLV_SERVICE_WOW, ar->wmi->wmi_ab->svc_map))
+diff --git a/drivers/net/wireless/ath/ath11k/wow.h b/drivers/net/wireless/ath/ath11k/wow.h
+index c85811e3f42b2..865212011ad84 100644
+--- a/drivers/net/wireless/ath/ath11k/wow.h
++++ b/drivers/net/wireless/ath/ath11k/wow.h
+@@ -25,9 +25,19 @@ struct rfc1042_hdr {
+ #define ATH11K_WOW_RETRY_WAIT_MS	200
+ #define ATH11K_WOW_PATTERNS		22
+ 
++/* same wakelock times as qcacld */
++#define ATH11K_PNO_MATCH_WAKE_MS	5000
++#define ATH11K_PNO_COMPLETE_WAKE_MS	2000
++
+ #ifdef CONFIG_PM
+ 
+ int ath11k_wow_init(struct ath11k *ar);
++int ath11k_wow_op_sched_scan_start(struct ieee80211_hw *hw,
++				   struct ieee80211_vif *vif,
++				   struct cfg80211_sched_scan_request *req,
++				   struct ieee80211_scan_ies *ies);
++int ath11k_wow_op_sched_scan_stop(struct ieee80211_hw *hw,
++				  struct ieee80211_vif *vif);
+ int ath11k_wow_op_suspend(struct ieee80211_hw *hw,
+ 			  struct cfg80211_wowlan *wowlan);
+ int ath11k_wow_op_resume(struct ieee80211_hw *hw);
+diff --git a/include/net/mac80211.h b/include/net/mac80211.h
+index 8ce65854a65ce..d4ffbfc543520 100644
+--- a/include/net/mac80211.h
++++ b/include/net/mac80211.h
+@@ -3018,6 +3018,9 @@ struct ieee80211_txq {
+  *	HW flag so drivers can opt in according to their own control, e.g. in
+  *	testing.
+  *
++ * @IEEE80211_HW_SCHED_SCAN_IN_WOWLAN: the scheduled scan goes on in the
++ *	firmware during WoWLAN suspend, and a match wakes the host.
++ *
+  * @NUM_IEEE80211_HW_FLAGS: number of hardware flags, used for sizing arrays
+  */
+ enum ieee80211_hw_flags {
+@@ -3078,6 +3081,7 @@ enum ieee80211_hw_flags {
+ 	IEEE80211_HW_DISALLOW_PUNCTURING,
+ 	IEEE80211_HW_HANDLES_QUIET_CSA,
+ 	IEEE80211_HW_STRICT,
++	IEEE80211_HW_SCHED_SCAN_IN_WOWLAN,
+ 
+ 	/* keep last, obviously */
+ 	NUM_IEEE80211_HW_FLAGS
+diff --git a/net/mac80211/debugfs.c b/net/mac80211/debugfs.c
+index 687a66cd49433..849486f2afa79 100644
+--- a/net/mac80211/debugfs.c
++++ b/net/mac80211/debugfs.c
+@@ -486,6 +486,7 @@ static const char *hw_flag_names[] = {
+ 	FLAG(DISALLOW_PUNCTURING),
+ 	FLAG(HANDLES_QUIET_CSA),
+ 	FLAG(STRICT),
++	FLAG(SCHED_SCAN_IN_WOWLAN),
+ #undef FLAG
+ };
+ 
+diff --git a/net/mac80211/pm.c b/net/mac80211/pm.c
+index 5a508d99e84f7..afff4b1bf266f 100644
+--- a/net/mac80211/pm.c
++++ b/net/mac80211/pm.c
+@@ -48,8 +48,9 @@ int __ieee80211_suspend(struct ieee80211_hw *hw, struct cfg80211_wowlan *wowlan)
+ 		}
+ 	}
+ 
+-	/* keep sched_scan only in case of 'any' trigger */
+-	if (!(wowlan && wowlan->any))
++	/* keep sched_scan only in case of 'any' trigger or firmware support */
++	if (!(wowlan && (wowlan->any ||
++			 ieee80211_hw_check(hw, SCHED_SCAN_IN_WOWLAN))))
+ 		ieee80211_sched_scan_cancel(local);
+ 
+ 	ieee80211_stop_queues_by_reason(hw,
+-- 
+2.56.1
+

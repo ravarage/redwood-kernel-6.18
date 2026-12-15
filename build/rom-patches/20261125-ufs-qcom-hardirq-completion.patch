@@ -1,0 +1,60 @@
+diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
+index 579280fd8..ec2a0ed10 100644
+--- a/drivers/ufs/host/ufs-qcom.c
++++ b/drivers/ufs/host/ufs-qcom.c
+@@ -25,6 +25,7 @@
+ #include <ufs/ufshci.h>
+ #include <ufs/ufs_quirks.h>
+ #include <ufs/unipro.h>
++#include <trace/hooks/ufshcd.h>
+ #include "ufshcd-pltfrm.h"
+ #include "ufs-qcom.h"
+ 
+@@ -1507,6 +1508,38 @@ static int ufs_qcom_icc_init(struct ufs_qcom_host *host)
+  * Return: -EPROBE_DEFER if binding fails, returns negative error
+  * on phy power up failure and returns zero on success.
+  */
++/*
++ * redwood 2026-11-25: complete UFS requests in the primary (hard) IRQ handler, as the 5.4 driver did. For SDB
++ * (non-MCQ) hosts 6.18 sends every interrupt to an RT IRQ thread: each completion then pays a thread wakeup and
++ * the block completion softirq runs in that thread. On redwood the thread ran at ~92 % of a CPU during the
++ * post-boot read storm and app launches stayed slow. ACK provides android_vh_ufs_use_threaded_intr for exactly
++ * this opt-out; ufshcd_intr() then calls the same ufshcd_threaded_intr() directly. Switchable at runtime for A/B:
++ * /sys/module/ufs_qcom/parameters/redwood_hardirq_compl.
++ */
++static bool redwood_hardirq_compl = true;
++module_param(redwood_hardirq_compl, bool, 0644);
++MODULE_PARM_DESC(redwood_hardirq_compl, "redwood: complete SDB UFS requests in hardirq (as 5.4)");
++
++static void ufs_qcom_use_threaded_intr(void *data, struct ufs_hba *hba, bool *use_threaded)
++{
++	if (READ_ONCE(redwood_hardirq_compl) && !hba->mcq_enabled)
++		*use_threaded = false;
++}
++
++static void ufs_qcom_register_intr_hook(struct ufs_hba *hba)
++{
++	static bool registered;
++	int err;
++
++	if (registered)
++		return;
++	err = register_trace_android_vh_ufs_use_threaded_intr(ufs_qcom_use_threaded_intr, NULL);
++	if (err)
++		dev_warn(hba->dev, "redwood: hardirq completion hook not registered (%d)\n", err);
++	else
++		registered = true;
++}
++
+ static int ufs_qcom_init(struct ufs_hba *hba)
+ {
+ 	int err;
+@@ -1523,6 +1556,8 @@ static int ufs_qcom_init(struct ufs_hba *hba)
+ 	host->hba = hba;
+ 	ufshcd_set_variant(hba, host);
+ 
++	ufs_qcom_register_intr_hook(hba);
++
+ 	/* Setup the optional reset control of HCI */
+ 	host->core_reset = devm_reset_control_get_optional(hba->dev, "rst");
+ 	if (IS_ERR(host->core_reset)) {

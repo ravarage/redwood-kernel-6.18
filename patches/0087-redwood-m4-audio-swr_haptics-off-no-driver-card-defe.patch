@@ -1,0 +1,29 @@
+From 2104786ba9f4eda3e9fad3566d2d2bb10c603c49 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 6 Nov 2026 21:16:40 +0300
+Subject: [PATCH 087/180] redwood m4-audio: swr_haptics off (no driver -> card
+ deferred, boot42)
+
+(cherry picked from commit 0c7d7f883b516dde47336929718e32d80b289c5f)
+---
+ arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood-dlaudio.dts | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood-dlaudio.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood-dlaudio.dts
+index 23edfa706b979..71795678d2db0 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood-dlaudio.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood-dlaudio.dts
+@@ -92,3 +92,10 @@ &lpass_tx_macro {
+ &lpass_va_macro {
+ 	status = "disabled";
+ };
++
++/* boot42: codec bound but no card: the card's multi-codec links include swr-haptics, whose driver
++ * (swr_haptics_dlkm) we do not build; an enabled node without a driver keeps the card deferred.
++ * Redwood's vibrator is the Awinic haptic_hv (separate, works). */
++&{/soc/qcom,msm-audio-apr/qcom,q6core-audio/bolero-cdc/rx-macro@3200000/rx_swr_master/swr_haptics@f0170220} {
++	status = "disabled";
++};
+-- 
+2.56.1
+

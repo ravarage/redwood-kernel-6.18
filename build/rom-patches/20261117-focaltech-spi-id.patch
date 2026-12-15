@@ -1,0 +1,8 @@
+# src/touch-6.18 is not version controlled; this is the 2026-11-17 change to focaltech_3680/focaltech_core.c
+--- a/focaltech_3680/focaltech_core.c
++++ b/focaltech_3680/focaltech_core.c
+@@ static const struct spi_device_id fts_ts_id[] = {
+ 	{ FTS_DRIVER_NAME, 0 },
++	{ "3680-spi", 0 },	/* matches "focaltech,3680-spi" (6.18 SPI core warns without it) */
+ 	{},
+ };

@@ -1,0 +1,52 @@
+From 094975ab9d388d758e05b35d805ada3805a7637c Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 30 Oct 2026 21:07:39 +0300
+Subject: [PATCH 069/180] redwood m4: qfprom stand-in: const bin_attribute for
+ 6.18
+
+(cherry picked from commit e0777855502bd2fab450a5162c66b09e614187b0)
+---
+ drivers/misc/redwood_qfprom.c | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/misc/redwood_qfprom.c b/drivers/misc/redwood_qfprom.c
+index ed55707e71815..7b52d825917f3 100644
+--- a/drivers/misc/redwood_qfprom.c
++++ b/drivers/misc/redwood_qfprom.c
+@@ -34,7 +34,7 @@ static const u8 feat_conf_m7_data[4] = { 0x00, 0xe0, 0x00, 0x27 };
+ static const u8 feat_conf_m9_data[4] = { 0x00, 0x20, 0x07, 0x00 };
+ 
+ static ssize_t qfprom_bin_read(struct file *filp, struct kobject *kobj,
+-			       struct bin_attribute *attr, char *buf,
++			       const struct bin_attribute *attr, char *buf,
+ 			       loff_t off, size_t count)
+ {
+ 	if (off >= attr->size)
+@@ -45,21 +45,21 @@ static ssize_t qfprom_bin_read(struct file *filp, struct kobject *kobj,
+ 	return count;
+ }
+ 
+-static struct bin_attribute bin_attr_feat_conf_m7 = {
++static const struct bin_attribute bin_attr_feat_conf_m7 = {
+ 	.attr = { .name = "feat_conf_m7", .mode = 0444 },
+ 	.read = qfprom_bin_read,
+ 	.size = sizeof(feat_conf_m7_data),
+ 	.private = (void *)feat_conf_m7_data,
+ };
+ 
+-static struct bin_attribute bin_attr_feat_conf_m9 = {
++static const struct bin_attribute bin_attr_feat_conf_m9 = {
+ 	.attr = { .name = "feat_conf_m9", .mode = 0444 },
+ 	.read = qfprom_bin_read,
+ 	.size = sizeof(feat_conf_m9_data),
+ 	.private = (void *)feat_conf_m9_data,
+ };
+ 
+-static struct bin_attribute *qfprom_bin_attrs[] = {
++static const struct bin_attribute *qfprom_bin_attrs[] = {
+ 	&bin_attr_feat_conf_m7,
+ 	&bin_attr_feat_conf_m9,
+ 	NULL,
+-- 
+2.56.1
+

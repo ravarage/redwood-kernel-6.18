@@ -1,0 +1,24 @@
+From ba455cf5f44935ac5283d237db15ec0af36654de Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 6 Nov 2026 18:57:37 +0300
+Subject: [PATCH 078/180] redwood m4: TIPC built in (QTI netmgr / qcrild need
+ AF_TIPC)
+
+(cherry picked from commit 97a98970feb319430aed3924eb4e2bb814ac78ae)
+---
+ arch/arm64/configs/redwood_m4.fragment | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/arch/arm64/configs/redwood_m4.fragment b/arch/arm64/configs/redwood_m4.fragment
+index 6c7268681f6a4..ec4c9ae87a3ed 100644
+--- a/arch/arm64/configs/redwood_m4.fragment
++++ b/arch/arm64/configs/redwood_m4.fragment
+@@ -43,3 +43,5 @@ CONFIG_REDWOOD_RTAC=y
+ # m4-sim item A: UIO sharedmem for the modem NV storage (rmt_storage reads
+ # /sys/class/uio/uioN and mmaps /dev/uioN; stock drivers/uio/msm_sharedmem)
+ CONFIG_UIO_MSM_SHAREDMEM=y
++# m4 SIM: QTI netmgr (qcrild/netmgrd/dataqti) opens AF_TIPC sockets; =m was never loaded -> netmgr_tipc_init fails -> qcrild aborts (boot30)
++CONFIG_TIPC=y
+-- 
+2.56.1
+

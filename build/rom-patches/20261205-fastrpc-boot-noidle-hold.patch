@@ -1,0 +1,62 @@
+--- a/dsp/adsprpc.c	2026-12-05 16:09:55.379522973 +0300
++++ b/dsp/adsprpc.c	2026-12-05 16:48:20.192439803 +0300
+@@ -50,10 +50,40 @@
+ #include <linux/moduleparam.h>
+ 
+ /* redwood: ms of uptime before ADSP sensor attach is allowed (2026-12-04 gate); 0 disables the gate. */
+-static unsigned int redwood_sensor_gate_ms = 45000;
++#include <linux/pm_qos.h>
++#include <linux/workqueue.h>
++
++static unsigned int redwood_sensor_gate_ms;
+ module_param_named(sensor_gate_ms, redwood_sensor_gate_ms, uint, 0444);
++
++/*
++ * redwood 6.18 (2026-12-05): the early silent PS_HOLD reset at ~24 s hits when SensorService starts the SSC
++ * sensors while all APPS CPUs are in deep idle (cluster/SoC power collapse). Keep the CPUs at WFI (CPU latency
++ * QoS 0) from module load until boot_noidle_ms uptime; replaces the 45 s sensor attach gate, which left the
++ * sensor HAL with an empty list. 0 disables the hold.
++ */
++static unsigned int redwood_boot_noidle_ms = 60000;
++module_param_named(boot_noidle_ms, redwood_boot_noidle_ms, uint, 0444);
++static struct pm_qos_request redwood_boot_qos;
++
++static void redwood_boot_qos_release(struct work_struct *work)
++{
++	cpu_latency_qos_remove_request(&redwood_boot_qos);
++	pr_info("adsprpc: redwood: boot deep-idle hold released at %lld ms\n", ktime_to_ms(ktime_get_boottime()));
++}
++static DECLARE_DELAYED_WORK(redwood_boot_qos_work, redwood_boot_qos_release);
++
++static void redwood_boot_qos_start(void)
++{
++	s64 rem = (s64)redwood_boot_noidle_ms - ktime_to_ms(ktime_get_boottime());
++
++	if (!redwood_boot_noidle_ms || rem <= 0)
++		return;
++	cpu_latency_qos_add_request(&redwood_boot_qos, 0);
++	schedule_delayed_work(&redwood_boot_qos_work, msecs_to_jiffies(rem));
++	pr_info("adsprpc: redwood: deep idle held off for %lld ms (boot_noidle_ms=%u)\n", rem, redwood_boot_noidle_ms);
++}
+ #include <linux/debugfs.h>
+-#include <linux/pm_qos.h>
+ #include <linux/stat.h>
+ #include <linux/preempt.h>
+ #include <linux/of_reserved_mem.h>
+@@ -9257,6 +9287,7 @@
+ 		FASTRPC_SECURE_WAKE_SOURCE_CLIENT_NAME,
+ 		&me->wake_source_secure);
+ 
++	redwood_boot_qos_start();
+ 	return 0;
+ device_create_bail:
+ 	for (i = 0; i < NUM_CHANNELS; i++) {
+@@ -9291,6 +9322,8 @@
+ 	struct fastrpc_apps *me = &gfa;
+ 	int i;
+ 
++	if (cancel_delayed_work_sync(&redwood_boot_qos_work))
++		cpu_latency_qos_remove_request(&redwood_boot_qos);
+ 	fastrpc_file_list_dtor(me);
+ 	fastrpc_deinit();
+ 	wakeup_source_unregister(me->wake_source);

@@ -1,0 +1,44 @@
+From 24527eb3bde3f7a2efa058a4f2fdee401303290e Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 30 Oct 2026 13:06:55 +0300
+Subject: [PATCH 055/180] redwood m3o: SDE reg cells for the 2+2 soc node
+
+(cherry picked from commit 2b207160f55deeadeb9af320835cf7ed8ae4f689)
+---
+ arch/arm64/boot/dts/qcom/sm7325-redwood-sde.dtsi | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-redwood-sde.dtsi b/arch/arm64/boot/dts/qcom/sm7325-redwood-sde.dtsi
+index c2503dee167b3..d927b3dcd545a 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-redwood-sde.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm7325-redwood-sde.dtsi
+@@ -57,7 +57,7 @@ sde_dsi_ctrl: qcom,mdss_dsi_ctrl0@ae94000 {
+ 		label = "dsi-ctrl-0";
+ 		cell-index = <0x00>;
+ 		frame-threshold-time-us = <0x320>;
+-		reg = <0xae94000 0x400 0xaf08000 0x04 0xae36000 0x300>;
++		reg = <0 0xae94000 0 0x400 0 0xaf08000 0 0x04 0 0xae36000 0 0x300>;
+ 		reg-names = "dsi_ctrl", "disp_cc_base", "mdp_intf_base";
+ 		interrupt-parent = <&sde_kms>;
+ 		interrupts = <0x04 0x00>;
+@@ -88,7 +88,7 @@ sde_dsi_phy: qcom,mdss_dsi_phy0@ae94900 {
+ 		label = "dsi-phy-0";
+ 		cell-index = <0x00>;
+ 		#clock-cells = <0x01>;
+-		reg = <0xae94400 0x800 0xae94900 0x27c 0xaf01004 0x08 0xae94200 0x100>;
++		reg = <0 0xae94400 0 0x800 0 0xae94900 0 0x27c 0 0xaf01004 0 0x08 0 0xae94200 0 0x100>;
+ 		reg-names = "dsi_phy", "pll_base", "gdsc_base", "dyn_refresh_base";
+ 		pll-label = "dsi_pll_5nm";
+ 		qcom,platform-strength-ctrl = [55 03 55 03 55 03 55 03 55 00];
+@@ -115,7 +115,7 @@ qcom,phy-supply-entry@0 {
+ 
+ 	sde_kms: qcom,mdss_mdp@ae00000 {
+ 		compatible = "qcom,sde-kms";
+-		reg = <0xae00000 0x84000 0xaeb0000 0x2008 0xaeac000 0x800>;
++		reg = <0 0xae00000 0 0x84000 0 0xaeb0000 0 0x2008 0 0xaeac000 0 0x800>;
+ 		reg-names = "mdp_phys", "vbif_phys", "regdma_phys";
+ 		clock-rate = <0x00 0x00 0x00 0x1e331eab 0x124f800 0x1e331eab 0x124f800>;
+ 		clock-max-rate = <0x00 0x00 0x00 0x243d5800 0x124f800 0x243d5800 0x243d5800>;
+-- 
+2.56.1
+

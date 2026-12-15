@@ -1,0 +1,9 @@
+c440000.spmi:pmic@0:gpio@b000
+c440000.spmi:pmic@1:gpio@8800
+c440000.spmi:pmic@2:gpio@8800
+c440000.spmi:pmic@3:gpio@8800
+f100000.pinctrl
+pinctrl-devices
+pinctrl-handles
+pinctrl-maps
+soc:qcom,msm-audio-apr:qcom,q6core-audio:lpi_pinctrl@33c0000

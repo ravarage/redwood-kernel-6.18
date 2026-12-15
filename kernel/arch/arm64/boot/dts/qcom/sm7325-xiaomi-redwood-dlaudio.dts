@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * redwood m4-audio: the redwood board with the downstream (QTI) audio stack instead of mainline q6/ASoC.
+ * Audio topology = stock (sm7325-redwood-audio-dl.dtsi, generated from the ROM live DT).
+ * Mainline audio nodes are switched off here; the image must load the downstream modules only.
+ */
+#include "sm7325-xiaomi-redwood.dts"
+#include "sm7325-redwood-audio-dl.dtsi"
+
+/* mainline card, codec and SoundWire off (the downstream bolero/swr/wcd938x drive the same hardware) */
+/delete-node/ &sound;
+
+&wcd938x {
+	status = "disabled";
+};
+
+&swr0 {
+	status = "disabled";
+};
+
+&swr1 {
+	status = "disabled";
+};
+
+/* aw88261 (mainline) and aw882xx_smartpa (stock) sit at the same i2c addresses */
+/delete-node/ &speaker_bot;
+/delete-node/ &speaker_top;
+
+/* mainline APR: keep the node (labels are referenced) but no mainline driver binds it; the downstream
+ * apr_tal_rpmsg takes the "apr_audio_svc" glink channel by name. Stock intents (rom-live qcom,apr_tal_rpmsg). */
+&{/soc/remoteproc@3700000/glink-edge/apr} {
+	compatible = "qcom,redwood-mainline-apr-unused";
+	qcom,intents = <0x200 0x14>;
+};
+
+/* 6.12 bindings the stock (5.4) DT does not have (boot35):
+ * - apr_tal_rpmsg reads the glink edge's mbox-names to tell ADSP from MPSS (mainline glink uses index 0)
+ * - audio_notifier's platform driver bridges mainline remoteproc SSR/PDR to the APR clients */
+&remoteproc_adsp_glink {
+	mbox-names = "adsp_smem";
+};
+
+&soc {
+	qcom,msm-adsp-notify {
+		compatible = "qcom,adsp-notify";
+		qcom,rproc-handle = <&remoteproc_adsp>;
+	};
+};
+
+/* boot38: downstream soundwire numbers its masters from swrN aliases (stock rom-live.dts:261-263);
+ * without them rx and tx both ask for bus 0 and tx fails with -ENOSPC */
+/ {
+	aliases {
+		swr0 = "/soc/qcom,msm-audio-apr/qcom,q6core-audio/bolero-cdc/wsa-macro@3240000/wsa_swr_master";
+		swr1 = "/soc/qcom,msm-audio-apr/qcom,q6core-audio/bolero-cdc/rx-macro@3200000/rx_swr_master";
+		swr2 = "/soc/qcom,msm-audio-apr/qcom,q6core-audio/bolero-cdc/tx-macro@3220000/tx_swr_master";
+	};
+};
+
+/* boot38: mainline RPMh BOB has 32 mV steps from 3.0 V (3.288, 3.320 V): an exact 3.296 V request has no
+ * selector (-EINVAL, wcd938x "Cannot init wcd supplies"). Stock's downstream regulator rounded; give a range. */
+&{/soc/qcom,msm-audio-apr/qcom,q6core-audio/bolero-cdc/wcd938x-codec} {
+	qcom,cdc-vdd-mic-bias-voltage = <3296000 3320000>;
+};
+
+&{/soc/qcom,msm-audio-apr/qcom,q6core-audio/bolero-cdc/wcd937x-codec} {
+	qcom,cdc-vdd-mic-bias-voltage = <3296000 3320000>;
+};
+
+/* boot40 (kernel panic, pureason 0x80001): one owner per block. The ADSP is booted by mainline remoteproc
+ * (battmgr shares it): no downstream adsp_loader. LPASS: no mainline audio clock/pinctrl/macro nodes. */
+&{/soc/qcom,msm-adsp-loader} {
+	status = "disabled";
+};
+
+&lpass_audiocc {
+	status = "disabled";
+};
+
+&lpass_tlmm {
+	status = "disabled";
+};
+
+&lpass_rx_macro {
+	status = "disabled";
+};
+
+&lpass_tx_macro {
+	status = "disabled";
+};
+
+&lpass_va_macro {
+	status = "disabled";
+};
+
+/* boot42: codec bound but no card: the card's multi-codec links include swr-haptics, whose driver
+ * (swr_haptics_dlkm) we do not build; an enabled node without a driver keeps the card deferred.
+ * Redwood's vibrator is the Awinic haptic_hv (separate, works). */
+&{/soc/qcom,msm-audio-apr/qcom,q6core-audio/bolero-cdc/rx-macro@3200000/rx_swr_master/swr_haptics@f0170220} {
+	status = "disabled";
+};
+
+/* boot46/47: DAI 226 node + asoc-cpu entry now come from tools/dt/gen_dl_audio.py */
+

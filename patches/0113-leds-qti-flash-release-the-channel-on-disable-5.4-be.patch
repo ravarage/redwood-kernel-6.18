@@ -1,0 +1,50 @@
+From 8213c4e8ab65dca9c710a55e091d99bfc56cd18d Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Mon, 23 Nov 2026 22:32:15 +0300
+Subject: [PATCH 113/180] leds: qti-flash: release the channel on disable (5.4
+ behaviour); log dropped torch writes
+
+The 6.18 driver kept fnode->configured after qti_flash_led_disable(), so a flash node configured
+once by the camera HAL blocked every later torch brightness write through is_channel_configured():
+torch strength slider without effect on the redwood daily. The 5.4 driver cleared it here.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 6bb2bd51e166ebf6d678436cbf2e97416de0db39)
+---
+ drivers/leds/flash/leds-qti-flash.c | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/leds/flash/leds-qti-flash.c b/drivers/leds/flash/leds-qti-flash.c
+index 8cef5f29ba4e0..ff89467595f45 100644
+--- a/drivers/leds/flash/leds-qti-flash.c
++++ b/drivers/leds/flash/leds-qti-flash.c
+@@ -499,6 +499,13 @@ static int qti_flash_led_disable(struct flash_node_data *fnode)
+ 	if (rc < 0)
+ 		goto out;
+ 
++	/*
++	 * redwood (2026-11-23): release the channel, as the 5.4 driver did (vajra-5.4 leds-qti-flash.c:500).
++	 * Without this a flash node that was configured once (camera HAL) and then set to 0 kept the channel,
++	 * and is_channel_configured() dropped every later torch brightness write: the torch strength slider
++	 * had no effect on the 6.18 daily while on/off still worked.
++	 */
++	fnode->configured = false;
+ 	fnode->current_ma = 0;
+ 	fnode->user_current_ma = 0;
+ 
+@@ -668,8 +675,11 @@ static void qti_flash_led_brightness_set(struct led_classdev *led_cdev,
+ 	strobe = (brightness && !(fnode->current_ma));
+ 	led = fnode->led;
+ 
+-	if (is_channel_configured(fnode))
++	if (is_channel_configured(fnode)) {
++		pr_info_ratelimited("%s: brightness %d dropped, channel %d held by the other LED type\n",
++				    led_cdev->name, brightness, fnode->id);
+ 		return;
++	}
+ 
+ 	rc = __qti_flash_led_brightness_set(led_cdev, brightness);
+ 	if (!rc)
+-- 
+2.56.1
+

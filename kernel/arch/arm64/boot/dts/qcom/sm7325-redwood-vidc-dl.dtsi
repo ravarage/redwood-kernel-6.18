@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * redwood 6.18 (2026-11-13, VIDEO_DL=1 in tools/build-redwood-m4.sh):
+ * downstream msm-vidc (src/video-6.18 = Vajra-Neo techpack/video) on the iris2 block.
+ * From Neo arch/arm64/boot/dts/vendor/qcom/yupik-vidc.dtsi and the stock node
+ * (ref/audio/rom-live.dts:13548). Differences: the video GDSCs come from mainline videocc
+ * power domains through xiaomi,redwood-genpd-regulator (as the KGSL GDSCs do), the non-secure
+ * context bank plus the secure non-pixel bank the encoder needs (no secure sessions: those need
+ * the TEE), their IOVA reservations,
+ * and separate firmware protection metadata. Firmware startup remains under test.
+ * Mainline venus (same block) must stay disabled.
+ */
+
+&soc {
+	video_mvsc_vreg: regulator-video-mvsc-gdsc {
+		compatible = "xiaomi,redwood-genpd-regulator";
+		power-domains = <&videocc MVSC_GDSC>;
+		regulator-name = "video_cc_mvsc_gdsc";
+	};
+
+	video_mvs0_vreg: regulator-video-mvs0-gdsc {
+		compatible = "xiaomi,redwood-genpd-regulator";
+		power-domains = <&videocc MVS0_GDSC>;
+		regulator-name = "video_cc_mvs0_gdsc";
+	};
+
+	msm_vidc: qcom,vidc@aa00000 {
+		compatible = "qcom,msm-vidc", "qcom,yupik-vidc";
+		reg = <0x0 0x0aa00000 0x0 0x100000>;
+		interrupts = <GIC_SPI 174 IRQ_TYPE_LEVEL_HIGH>;
+
+		#address-cells = <1>;
+		#size-cells = <1>;
+		dma-ranges;
+
+		iris-ctl-supply = <&video_mvsc_vreg>;
+		vcodec-supply = <&video_mvs0_vreg>;
+
+		/* stock indices 6,3,5,4,9 == mainline videocc IDs */
+		clock-names = "video_cc_mvsc_ctl_axi",
+			"video_cc_mvs0_ctl_axi", "core_clk",
+			"vcodec_clk", "iface_clk";
+		clocks = <&videocc VIDEO_CC_MVSC_CTL_AXI_CLK>,
+			<&videocc VIDEO_CC_MVS0_AXI_CLK>,
+			<&videocc VIDEO_CC_MVSC_CORE_CLK>,
+			<&videocc VIDEO_CC_MVS0_CORE_CLK>,
+			<&videocc VIDEO_CC_VENUS_AHB_CLK>;
+		/* Mask: Bit0: Clock Scaling, Bit1: Mem Retention */
+		qcom,clock-configs = <0x0 0x0 0x1 0x1 0x0>;
+		qcom,allowed-clock-rates = <133330000 240000000
+			335000000 424000000 460000000>;
+
+		qcom,reg-presets = <0xB0088 0x0 0x11>;
+
+		vidc,firmware-name = "vpu20_1v";
+		/* firmware via SCM PAS: image ID 9 in the venus carveout 0x8b200000.
+		 * 2026-11-15 fix: stock's "video@8ad00000" node is pil_camera_mem (camera ICP firmware);
+		 * venus PIL (pas-id 9) uses "cvp@8b200000" = pil_video_mem (ref/audio/rom-live.dts:1284,
+		 * :21149-21150), as do mainline sc7280 video_mem, Neo yupik and the working
+		 * suvojeet 6.18 port (pil_venus_mem). Until boot163 venus ran in the camera carveout.
+		 */
+		pas-id = <9>;
+		memory-region = <&cvp_mem>;
+		/* Firmware protection metadata, even without secure buffer CBs.
+		 * Same layout as Neo yupik and mainline sc7280 Venus resources.
+		 */
+		qcom,cp-nonpixel-range = <0x01000000 0x24800000>;
+
+		interconnect-names = "venus-cnoc", "venus-ddr";
+		interconnects = <&gem_noc MASTER_APPSS_PROC 0 &cnoc2 SLAVE_VENUS_CFG 0>,
+				<&mmss_noc MASTER_VIDEO_P0 0 &mc_virt SLAVE_EBI1 0>;
+		qcom,bus-range-kbps = <1000 1000
+					1000 8000000>;
+
+		/* Exclude the protected and upper IOVA ranges, as in Neo yupik.
+		 * Specifiers use this bus's one address and one size cell.
+		 */
+		video_iova_partition: iommu-region-partition {
+			iommu-addresses = <&non_secure_cb 0x0 0x25800000>,
+				<&non_secure_cb 0xe0000000 0x20000000>;
+		};
+
+		non_secure_cb: non_secure_cb {
+			compatible = "qcom,msm-vidc,context-bank";
+			label = "venus_ns";
+			iommus = <&apps_smmu 0x2180 0x0020>;
+			memory-region = <&video_iova_partition>;
+			qcom,iommu-faults = "non-fatal";
+			qcom,iova-best-fit;
+			qcom,iova-max-align-shift = <8>; /* 1 MB */
+			buffer-types = <0xfff>;
+			virtual-addr-pool = <0x25800000 0xba800000>;
+			dma-coherent-hint-cached;
+		};
+
+		/*
+		 * 2026-11-14: the encoder's persist buffer is content-protected "non-pixel" memory even in a
+		 * normal session (stock msm_smem.c). The codec reads it through this bank (stock node, SID
+		 * 0x2184, VMID_CP_NON_PIXEL = 0xb) and faults on it anywhere else (boot137: NOC error, VCODEC
+		 * access fault at the persist address, phone reset). IOVAs are kept inside the non-pixel
+		 * window that __protect_cp_mem() reports to TZ.
+		 */
+		video_sec_np_partition: iommu-region-partition-sec-np {
+			iommu-addresses = <&secure_non_pixel_cb 0x0 0x01000000>,
+				<&secure_non_pixel_cb 0x25800000 0xda800000>;
+		};
+
+		secure_non_pixel_cb: secure_non_pixel_cb {
+			compatible = "qcom,msm-vidc,context-bank";
+			label = "venus_sec_non_pixel";
+			iommus = <&apps_smmu 0x2184 0x0020>;
+			memory-region = <&video_sec_np_partition>;
+			qcom,iommu-faults = "non-fatal";
+			qcom,iommu-vmid = <0xb>;
+			buffer-types = <0x480>;
+			virtual-addr-pool = <0x1000000 0x24800000>;
+			qcom,secure-context-bank;
+		};
+
+		/*
+		 * boot155+: the other two stock protected banks (rom-live.dts:13591-13612). Without them their
+		 * SIDs (0x2181/0x2185, 0x2183) have no SMR and bypass the SMMU (arm-smmu.disable_bypass=0), so a
+		 * firmware access on them would hit the raw IOVA as a physical address: a silent bus error
+		 * (encoder SFR cause 0xd, no HLOS fault). Stock layout, buffers are only mapped here for
+		 * secure sessions.
+		 */
+		/* boot161: same IOVA window as the non-pixel bank, so a persist buffer moved here by
+		 * msm_vidc.cp_persist_vmid=9 keeps its usual address and only the SID/VMID changes */
+		video_sec_bs_partition: iommu-region-partition-sec-bs {
+			iommu-addresses = <&secure_bitstream_cb 0x0 0x01000000>,
+				<&secure_bitstream_cb 0x25800000 0xda800000>;
+		};
+
+		secure_bitstream_cb: secure_bitstream_cb {
+			compatible = "qcom,msm-vidc,context-bank";
+			label = "venus_sec_bitstream";
+			iommus = <&apps_smmu 0x2181 0x0004>;
+			memory-region = <&video_sec_bs_partition>;
+			qcom,iommu-faults = "non-fatal";
+			qcom,iommu-vmid = <0x9>;
+			buffer-types = <0x241>;
+			virtual-addr-pool = <0x500000 0xdfb00000>;
+			qcom,secure-context-bank;
+		};
+
+		/* boot157 bisect: pixel bank (SID 0x2183) off, bitstream bank only
+		 * secure_pixel_cb: secure_pixel_cb {
+		 * compatible = "qcom,msm-vidc,context-bank";
+		 * label = "venus_sec_pixel";
+		 * iommus = <&apps_smmu 0x2183 0x0000>;
+		 * qcom,iommu-faults = "non-fatal";
+		 * qcom,iommu-vmid = <0xa>;
+		 * buffer-types = <0x106>;
+		 * virtual-addr-pool = <0x500000 0xdfb00000>;
+		 * qcom,secure-context-bank;
+		 * };
+		 */
+	};
+};
+
+/* mainline venus binds the same iris2 block: keep it off (the board dts no longer enables it) */
+&venus {
+	status = "disabled";
+};
+
+/* the board dts disables videocc (m1 "unneeded subsystems"); msm-vidc needs its clocks and GDSCs.
+ * Needs CONFIG_SC_VIDEOCC_7280=y (set by VIDEO_DL=1 in tools/build-redwood-m4.sh). */
+&videocc {
+	status = "okay";
+};

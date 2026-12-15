@@ -1,0 +1,89 @@
+From a85b98867ab527e55a1a3a59c39c1ddca4886f6a Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 30 Oct 2026 16:06:53 +0300
+Subject: [PATCH 059/180] redwood m4: /dev/wlan for the ROM Wi-Fi HAL
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 1229a5dcba303f6a3a651849b23d4379ca355282)
+---
+ arch/arm64/configs/redwood_m4.fragment |  1 +
+ drivers/misc/Kconfig                   |  5 +++++
+ drivers/misc/Makefile                  |  1 +
+ drivers/misc/redwood_wlan.c            | 31 ++++++++++++++++++++++++++
+ 4 files changed, 38 insertions(+)
+ create mode 100644 drivers/misc/redwood_wlan.c
+
+diff --git a/arch/arm64/configs/redwood_m4.fragment b/arch/arm64/configs/redwood_m4.fragment
+index eedb8f39a4821..65fe3b84d692b 100644
+--- a/arch/arm64/configs/redwood_m4.fragment
++++ b/arch/arm64/configs/redwood_m4.fragment
+@@ -18,3 +18,4 @@ CONFIG_TMPFS_POSIX_ACL=y
+ # CONFIG_DEBUG_INFO_BTF is not set
+ CONFIG_DMABUF_HEAPS_SYSTEM=y
+ CONFIG_REDWOOD_ION=y
++CONFIG_REDWOOD_WLAN_CTRL=y
+diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+index c2bb9bb3fce53..beb4c9606a83a 100644
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -676,6 +676,11 @@ config REDWOOD_ION
+ 	help
+ 	  /dev/ion for the Qualcomm gralloc of the redwood ROM.
+ 
++config REDWOOD_WLAN_CTRL
++	bool "redwood: /dev/wlan for the ROM Wi-Fi HAL"
++	help
++	  Accepts the driver on/off writes of the Qualcomm Wi-Fi HAL when ath11k drives the chip.
++
+ source "drivers/misc/c2port/Kconfig"
+ source "drivers/misc/eeprom/Kconfig"
+ source "drivers/misc/cb710/Kconfig"
+diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+index ca52fe93e2149..dabd313ed6ed3 100644
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -79,3 +79,4 @@ obj-$(CONFIG_MISC_RP1)		+= rp1/
+ obj-$(CONFIG_PKVM_SMC_FILTER)	+= pkvm-smc/
+ obj-$(CONFIG_PKVM_IOMMU_TEMPLATE)  += pkvm-iommu-temp/
+ obj-$(CONFIG_REDWOOD_ION)	+= redwood_ion.o
++obj-$(CONFIG_REDWOOD_WLAN_CTRL)	+= redwood_wlan.o
+diff --git a/drivers/misc/redwood_wlan.c b/drivers/misc/redwood_wlan.c
+new file mode 100644
+index 0000000000000..851fa864464ed
+--- /dev/null
++++ b/drivers/misc/redwood_wlan.c
+@@ -0,0 +1,31 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * redwood m4: /dev/wlan for the ROM's Wi-Fi HAL (WIFI_DRIVER_STATE_CTRL_PARAM). qcacld turns the
++ * chip on and off when "ON"/"OFF" is written here; ath11k has no such switch, the interface is up
++ * as soon as the WPSS runs, so the write only has to succeed.
++ */
++#include <linux/fs.h>
++#include <linux/miscdevice.h>
++#include <linux/module.h>
++
++static ssize_t rw_wlan_write(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
++{
++	return count;
++}
++
++static const struct file_operations rw_wlan_fops = {
++	.owner = THIS_MODULE,
++	.write = rw_wlan_write,
++	.llseek = noop_llseek,
++};
++
++static struct miscdevice rw_wlan_dev = {
++	.minor = MISC_DYNAMIC_MINOR,
++	.name = "wlan",
++	.fops = &rw_wlan_fops,
++	.mode = 0666,
++};
++module_misc_device(rw_wlan_dev);
++
++MODULE_DESCRIPTION("redwood: Wi-Fi HAL driver state control for ath11k");
++MODULE_LICENSE("GPL");
+-- 
+2.56.1
+

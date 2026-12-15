@@ -1,0 +1,45 @@
+diff --git a/initramfs/rwandroid.c b/initramfs/rwandroid.c
+index 7a0bd52..7f43d3b 100644
+--- a/initramfs/rwandroid.c
++++ b/initramfs/rwandroid.c
+@@ -485,6 +485,40 @@ __attribute__((used)) void cstart(long *sp)
+ 	wfile("/android/debug_ramdisk/empty.rc", "");
+ 	domount("/android/debug_ramdisk/fstab.redwood", "/android/vendor/etc/fstab.default", 0, MS_BIND, 0);
+ 	domount("/android/debug_ramdisk/empty.rc", "/android/vendor/etc/init/hw/init.qcom.usb.rc", 0, MS_BIND, 0);
++	/*
++	 * 2026-11-17 (MTP): init.qcom.usb.rc is blanked above so our gadget keeps adb, but AOSP
++	 * UsbDeviceManager opens /dev/usb-ffs/{mtp,ptp}/ep0 only once, when system_server
++	 * starts. Create those FunctionFS instances now as the ROM rc does (zygote-start,
++	 * vendor.usb.use_ffs_mtp=1), unlinked from any config, so tools/usb-handover.sh can
++	 * hand USB to Android's gadget HAL later. Soft: never stops the boot.
++	 */
++	{
++		static const char *const fn[] = { "mtp", "ptp" };
++
++		/* boot246: the gadget HAL's CONFIG_PATH; without it setupFunctions has nothing to link into */
++		sys5(__NR_mkdirat, AT_FDCWD, (long)"/config/usb_gadget/g1/configs/b.1", 0770, 0, 0);
++		sys5(__NR_mkdirat, AT_FDCWD, (long)"/config/usb_gadget/g1/configs/b.1/strings/0x409", 0770, 0, 0);
++		sys5(__NR_mkdirat, AT_FDCWD, (long)"/android/dev/usb-ffs", 0775, 0, 0);
++		for (int i = 0; i < 2; i++) {
++			char cfg[64] = "/config/usb_gadget/g1/functions/ffs.";
++			char dir[64] = "/android/dev/usb-ffs/";
++			int a = slen(cfg), b = slen(dir), k;
++
++			for (k = 0; fn[i][k]; k++) {
++				cfg[a + k] = fn[i][k];
++				dir[b + k] = fn[i][k];
++			}
++			cfg[a + k] = 0;
++			dir[b + k] = 0;
++			r = sys5(__NR_mkdirat, AT_FDCWD, (long)cfg, 0770, 0, 0);
++			if (r < 0 && r != -17)
++				klog("usb-ffs function", cfg, r);
++			sys5(__NR_mkdirat, AT_FDCWD, (long)dir, 0770, 0, 0);
++			r = sys5(__NR_mount, (long)fn[i], (long)dir, (long)"functionfs", 0,
++				 (long)"rmode=0770,fmode=0660,uid=1024,gid=1024,no_disconnect=1");
++			klog("usb-ffs mount", dir, r);
++		}
++	}
+ 	domount("/mnt/firmware", "/android/vendor/firmware_mnt", 0, MS_BIND, 0);
+ 	/* 2026-11-16: dsp partition (mounted read-only by /init), as on the ROM: FastRPC shells + CDSP skels */
+ 	r = sys5(__NR_mount, (long)"/mnt/dsp", (long)"/android/vendor/dsp", 0, MS_BIND, 0);

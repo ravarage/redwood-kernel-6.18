@@ -1,0 +1,273 @@
+--- a/drivers/soc/qcom/hwkm.c
++++ b/drivers/soc/qcom/hwkm.c
+@@ -8,6 +8,7 @@
+ #include <linux/types.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/mod_devicetable.h>
+ #include <linux/device.h>
+ #include <linux/clk.h>
+@@ -55,7 +56,6 @@
+ #define BYTE_ORDER_VAL			8
+ #define KEY_WRAPPED_SIZE		68
+ #define RAW_SECRET_SIZE         32
+-#define QCOM_ICE_HWKM_REG_OFFSET	0x8000
+ 
+ #define ICE_LUT_KEYS_CRYPTOCFG_R_16		0x4040
+ #define ICE_LUT_KEYS_CRYPTOCFG_R_17		0x4044
+@@ -108,6 +108,7 @@
+ 
+ static struct ice_mmio_data *mmio_data_ref;
+ static bool qti_hwkm_init_done;
++static DEFINE_MUTEX(hwkm_lock);
+ 
+ static bool qti_hwkm_is_ice_tpkey_set(const struct ice_mmio_data *mmio_data)
+ {
+@@ -1356,18 +1357,6 @@
+ 	return ret;
+ }
+ 
+-static int qcom_hwkm_get_mmio_data(struct ice_mmio_data *data, void __iomem *base)
+-{
+-	if (!base) {
+-		pr_err("%s: ICE value invalid\n", __func__);
+-		return -EINVAL;
+-	}
+-	data->ice_base_mmio = base;
+-	data->ice_hwkm_mmio = base + QCOM_ICE_HWKM_REG_OFFSET;
+-
+-	return 0;
+-}
+-
+ static int qcom_hwkm_evict_slot(unsigned int slot, bool double_key)
+ {
+ 	struct hwkm_cmd cmd_clear;
+@@ -1431,11 +1420,11 @@
+ 	cmd_unwrap.unwrap.kwk = TPKEY_SLOT_ICEMEM_SLAVE;
+ 	if ((key->size) == KEY_WRAPPED_SIZE) {
+ 		cmd_unwrap.unwrap.sz = key->size;
+-		memcpy(cmd_unwrap.unwrap.wkb, key->raw,
++		memcpy(cmd_unwrap.unwrap.wkb, key->bytes,
+ 				cmd_unwrap.unwrap.sz);
+ 	} else {
+ 		cmd_unwrap.unwrap.sz = (key->size) - RAW_SECRET_SIZE;
+-		memcpy(cmd_unwrap.unwrap.wkb, (key->raw) + RAW_SECRET_SIZE,
++		memcpy(cmd_unwrap.unwrap.wkb, (key->bytes) + RAW_SECRET_SIZE,
+ 				cmd_unwrap.unwrap.sz);
+ 	}
+ 
+@@ -1508,48 +1497,91 @@
+ 	return err_program;
+ }
+ 
+-int qcom_hwkm_program_key(void __iomem *base,
++static int qcom_hwkm_prepare_ice_locked(const struct ice_mmio_data *mmio_data)
++{
++	int err;
++
++	err = qti_hwkm_clocks(true);
++	if (err)
++		return err;
++
++	if (!qti_hwkm_init_done || qti_hwkm_init_required(mmio_data) ||
++	    !qti_hwkm_is_ice_tpkey_set(mmio_data)) {
++		qti_hwkm_init_done = false;
++		err = qti_hwkm_init(mmio_data);
++		if (!err)
++			qti_hwkm_init_done = true;
++	}
++
++	qti_hwkm_clocks(false);
++	return err;
++}
++
++int qcom_hwkm_prepare_ice(void __iomem *ice_base, void __iomem *ice_slave)
++{
++	struct ice_mmio_data mmio_data = {
++		.ice_base_mmio = ice_base,
++		.ice_hwkm_mmio = ice_slave,
++	};
++
++	guard(mutex)(&hwkm_lock);
++	if (!mmio_data_ref)
++		return -ENODEV;
++	if (!ice_base || !ice_slave)
++		return -EINVAL;
++
++	return qcom_hwkm_prepare_ice_locked(&mmio_data);
++}
++EXPORT_SYMBOL_GPL(qcom_hwkm_prepare_ice);
++
++int qcom_hwkm_program_key(void __iomem *ice_base, void __iomem *ice_slave,
+ 			   const struct blk_crypto_key *key, unsigned int slot,
+ 			   unsigned int data_unit_mask, int capid)
+ {
+ 	int err = 0;
+-	struct ice_mmio_data mmio_data;
++	struct ice_mmio_data mmio_data = {
++		.ice_base_mmio = ice_base,
++		.ice_hwkm_mmio = ice_slave,
++	};
+ 
+-	err = qcom_hwkm_get_mmio_data(&mmio_data, base);
+-	if (err)
+-		return err;
++	guard(mutex)(&hwkm_lock);
++	if (!mmio_data_ref)
++		return -ENODEV;
+ 
+-	if ((key->size) <= RAW_SECRET_SIZE) {
++	if (!ice_base || !ice_slave)
++		return -EINVAL;
++
++	if (key->crypto_cfg.key_type != BLK_CRYPTO_KEY_TYPE_HW_WRAPPED ||
++	    (key->size != KEY_WRAPPED_SIZE &&
++	     key->size != KEY_WRAPPED_SIZE + RAW_SECRET_SIZE)) {
+ 		pr_err("%s: Incorrect key size %d\n", __func__, key->size);
+ 		return -EINVAL;
+ 	}
+ 
+-	err = qti_hwkm_clocks(true);
+-	if (err) {
+-		pr_err("%s: Error enabling clocks %d\n", __func__, err);
++	err = qcom_hwkm_prepare_ice_locked(&mmio_data);
++	if (err)
+ 		return err;
+-	}
+-
+-	if (qti_hwkm_init_required(&mmio_data) || !qti_hwkm_is_ice_tpkey_set(&mmio_data)) {
+-		err = qti_hwkm_init(&mmio_data);
+-		if (err) {
+-			pr_err("%s: Error with HWKM init %d\n", __func__, err);
+-			qti_hwkm_clocks(false);
+-			return -EINVAL;
+-		}
+-		qti_hwkm_init_done = true;
+-	}
+-
+-	qti_hwkm_clocks(false);
+ 
+ 	return qcom_hwkm_program_key_v1(&mmio_data, key, slot, data_unit_mask, capid);
+ }
+ EXPORT_SYMBOL_GPL(qcom_hwkm_program_key);
+ 
++void qcom_hwkm_notify_ice_reset(void)
++{
++	guard(mutex)(&hwkm_lock);
++	qti_hwkm_init_done = false;
++}
++EXPORT_SYMBOL_GPL(qcom_hwkm_notify_ice_reset);
++
++
+ int qcom_hwkm_invalidate_key(unsigned int slot)
+ {
+ 	int err = 0;
+ 
++	guard(mutex)(&hwkm_lock);
++	if (!mmio_data_ref)
++		return -ENODEV;
++
+ 	if (!qti_hwkm_init_done)
+ 		return 0;
+ 
+@@ -1601,17 +1633,26 @@
+ 		.km_child_key_policy_en = true,
+ 	};
+ 
+-	if (wrapped_key_size <= RAW_SECRET_SIZE) {
++	guard(mutex)(&hwkm_lock);
++	if (!mmio_data_ref)
++		return -ENODEV;
++
++	if (secret_size != RAW_SECRET_SIZE ||
++	    (wrapped_key_size != KEY_WRAPPED_SIZE &&
++	     wrapped_key_size != KEY_WRAPPED_SIZE + RAW_SECRET_SIZE)) {
+ 		pr_err("%s: Invalid wrapped_key_size: %u\n",
+ 				__func__, wrapped_key_size);
+ 		return -EINVAL;
+ 	}
+ 
+-	if (wrapped_key_size != KEY_WRAPPED_SIZE) {
++	if (wrapped_key_size == KEY_WRAPPED_SIZE + RAW_SECRET_SIZE) {
+ 		memcpy(secret, wrapped_key, secret_size);
+ 		return 0;
+ 	}
+ 
++	if (!qti_hwkm_init_done)
++		return -EAGAIN;
++
+ 	err_program = qti_hwkm_clocks(true);
+ 	if (err_program) {
+ 		pr_err("%s: Error enabling clocks %d\n", __func__,
+@@ -1668,6 +1709,7 @@
+ 		pr_err("%s: Error deriving secret %d, slot %d\n", __func__,
+ 					err_program, RAW_SECRET_KEYSLOT);
+ 		err_program = -EINVAL;
++		goto clear_slots;
+ 	}
+ 
+ 	/* Read the KDF key for raw secret */
+@@ -1678,8 +1720,15 @@
+ 	if (err_program) {
+ 		pr_err("%s: Error with key read %d\n", __func__, err_program);
+ 		err_program = -EINVAL;
++		goto clear_slots;
++	}
++	if (rsp_read.rdwr.sz != secret_size) {
++		err_program = -EIO;
++		goto clear_slots;
+ 	}
+-	memcpy(secret, rsp_read.rdwr.key, rsp_read.rdwr.sz);
++	memcpy(secret, rsp_read.rdwr.key, secret_size);
++
++clear_slots:
+ 
+ 	err_clear = qcom_hwkm_evict_slot(GP_KEYSLOT, false);
+ 	if (err_clear)
+@@ -1687,6 +1736,7 @@
+ 	err_clear = qcom_hwkm_evict_slot(RAW_SECRET_KEYSLOT, false);
+ 	if (err_clear)
+ 		pr_err("%s: raw secret slot clear %d\n", __func__, err_clear);
++	memzero_explicit(&rsp_read, sizeof(rsp_read));
+ 
+ 	qti_hwkm_clocks(false);
+ 
+@@ -1699,6 +1749,10 @@
+ 	struct ice_mmio_data *hwkm_dev;
+ 	int ret = 0;
+ 
++	guard(mutex)(&hwkm_lock);
++	if (mmio_data_ref)
++		return -EBUSY;
++
+ 	pr_debug("%s %d: HWKM probe start\n", __func__, __LINE__);
+ 	if (!pdev) {
+ 		pr_err("%s: Invalid platform_device passed\n", __func__);
+@@ -1752,7 +1806,10 @@
+ 
+ static void qti_hwkm_remove(struct platform_device *pdev)
+ {
++	guard(mutex)(&hwkm_lock);
+ 	kfree(mmio_data_ref);
++	mmio_data_ref = NULL;
++	qti_hwkm_init_done = false;
+ }
+ 
+ static const struct of_device_id qti_hwkm_match[] = {
+--- a/drivers/soc/qcom/hwkm_v1.h
++++ b/drivers/soc/qcom/hwkm_v1.h
+@@ -289,10 +289,12 @@
+ 	};
+ };
+ 
+-int qcom_hwkm_program_key(void __iomem *base,
++int qcom_hwkm_program_key(void __iomem *ice_base, void __iomem *ice_slave,
+ 			   const struct blk_crypto_key *key,
+ 			   unsigned int slot,
+ 			   unsigned int data_unit_mask, int capid);
++int qcom_hwkm_prepare_ice(void __iomem *ice_base, void __iomem *ice_slave);
++void qcom_hwkm_notify_ice_reset(void);
+ int qcom_hwkm_invalidate_key(unsigned int slot);
+ int qcom_hwkm_derive_raw_secret_platform(
+ 				const u8 *wrapped_key,

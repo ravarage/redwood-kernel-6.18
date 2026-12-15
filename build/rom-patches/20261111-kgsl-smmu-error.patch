@@ -1,0 +1,40 @@
+diff --git a/kgsl_iommu.c b/kgsl_iommu.c
+index 7805d72..9ef7b7d 100644
+--- a/kgsl_iommu.c
++++ b/kgsl_iommu.c
+@@ -2617,25 +2617,30 @@ static int kgsl_iommu_setup_context(struct kgsl_mmu *mmu,
+ 		 */
+ 		pm_runtime_enable(&context->pdev->dev);
+ 		ret = pm_runtime_resume_and_get(&context->pdev->dev);
+-		if (ret)
++		if (ret < 0) {
+ 			dev_err(&device->pdev->dev, "redwood: %s: SMMU hold failed: %d\n",
+ 				context->name, ret);
+-		else
+-			dev_info(&device->pdev->dev, "redwood: %s: SMMU held runtime-active (cb %d)\n",
+-				 context->name, context->cb_num);
++			pm_runtime_disable(&context->pdev->dev);
++			goto err_detach;
++		}
++		dev_info(&device->pdev->dev, "redwood: %s: SMMU held runtime-active (cb %d)\n",
++			 context->name, context->cb_num);
+ 		return 0;
+ 	}
+ 
+ 	dev_err(&device->pdev->dev, "Couldn't get the context bank for %s: %d\n",
+ 		context->name, context->cb_num);
++	ret = context->cb_num;
+ 
++err_detach:
+ 	iommu_detach_device(context->domain, &context->pdev->dev);
+ 	iommu_domain_free(context->domain);
+ 
+ 	/* FIXME: put back the device here? */
+ 	context->domain = NULL;
++	context->cb_num = -1;
+ 
+-	return context->cb_num;
++	return ret;
+ }
+ 
+ static int iommu_probe_user_context(struct kgsl_device *device,

@@ -1,0 +1,272 @@
+From 21cb4e4aedb59a1bb168709a9d76d74eba2a8582 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 5 Dec 2026 23:39:32 +0300
+Subject: [PATCH] slim-ngd: keep controller and slaves registered across ADSP
+ SSR/PDR (#38)
+
+#37 panicked: an audio PD crash (SCO port open) sent PDR DOWN; the NGD
+unregistered the SLIMbus controller, which removed the btfm codec and the
+whole ASoC card while streams were open. The PDR worker hung in
+snd_card_disconnect_sync, the servreg ack timed out (full ADSP SSR), and the
+late teardown freed a page it did not own and reset BAM pipes on an
+unclocked BAM (SError).
+
+- SSR/PDR down: mark slaves absent, drop QMI, keep controller registered;
+  register only once, re-enumerate slaves on the way up.
+- BAM: remote_lost flag; terminate/free skip register access until the
+  next channel allocation. Keep msgq/FIFO memory on that path.
+- Free msgq buffers on normal exit_dma (leaked every runtime suspend).
+- TX path fails cleanly when the queue is gone; DOWN takes tx_lock.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ combo/bam_dma.c       | 38 +++++++++++++++++--
+ combo/qcom-ngd-ctrl.c | 86 +++++++++++++++++++++++++++++++++++++++++--
+ 2 files changed, 117 insertions(+), 7 deletions(-)
+
+diff --git a/combo/bam_dma.c b/combo/bam_dma.c
+index e062216..f39af85 100644
+--- a/combo/bam_dma.c
++++ b/combo/bam_dma.c
+@@ -390,6 +390,8 @@ struct bam_device {
+ 	bool controlled_remotely;
+ 	bool powered_remotely;
+ 	u32 active_channels;
++	/* remote side (LPASS) went down: registers may be unclocked */
++	bool remote_lost;
+ 
+ 	const struct reg_offset_data *layout;
+ 
+@@ -552,8 +554,12 @@ static int bam_alloc_chan(struct dma_chan *chan)
+ 		return -ENOMEM;
+ 	}
+ 
+-	if (bdev->active_channels++ == 0 && bdev->powered_remotely)
+-		bam_reset(bdev);
++	if (bdev->active_channels++ == 0) {
++		/* first user again: the remote side is back up */
++		WRITE_ONCE(bdev->remote_lost, false);
++		if (bdev->powered_remotely)
++			bam_reset(bdev);
++	}
+ 
+ 	return 0;
+ }
+@@ -584,6 +590,17 @@ static void bam_free_chan(struct dma_chan *chan)
+ 		goto err;
+ 	}
+ 
++	if (READ_ONCE(bdev->remote_lost)) {
++		/*
++		 * No register access. Keep the descriptor FIFO: the pipe was
++		 * not reset, so the hardware may still reference it.
++		 */
++		bchan->initialized = 0;
++		bchan->fifo_virt = NULL;
++		bdev->active_channels--;
++		goto err;
++	}
++
+ 	spin_lock_irqsave(&bchan->vc.lock, flags);
+ 	bam_reset_channel(bchan);
+ 	spin_unlock_irqrestore(&bchan->vc.lock, flags);
+@@ -747,7 +764,10 @@ static int bam_dma_terminate_all(struct dma_chan *chan)
+ 	if (!list_empty(&bchan->desc_list)) {
+ 		async_desc = list_first_entry(&bchan->desc_list,
+ 					      struct bam_async_desc, desc_node);
+-		bam_chan_init_hw(bchan, async_desc->dir);
++		if (READ_ONCE(bchan->bdev->remote_lost))
++			bchan->initialized = 0;	/* reinit on next use */
++		else
++			bam_chan_init_hw(bchan, async_desc->dir);
+ 	}
+ 
+ 	list_for_each_entry_safe(async_desc, tmp,
+@@ -764,6 +784,18 @@ static int bam_dma_terminate_all(struct dma_chan *chan)
+ 	return 0;
+ }
+ 
++/*
++ * Called by the SLIMbus NGD driver when the remote (ADSP) side went down:
++ * from now until a channel is allocated again, do not touch BAM registers.
++ */
++void qcom_bam_mark_remote_lost(struct dma_chan *chan);
++void qcom_bam_mark_remote_lost(struct dma_chan *chan)
++{
++	if (!chan)
++		return;
++	WRITE_ONCE(to_bam_chan(chan)->bdev->remote_lost, true);
++}
++
+ /**
+  * bam_pause - Pause DMA channel
+  * @chan: dma channel
+diff --git a/combo/qcom-ngd-ctrl.c b/combo/qcom-ngd-ctrl.c
+index c39306d..5b2d3c1 100644
+--- a/combo/qcom-ngd-ctrl.c
++++ b/combo/qcom-ngd-ctrl.c
+@@ -168,6 +168,7 @@ struct qcom_slim_ngd_ctrl {
+ 	void *notifier;
+ 	struct pdr_handle *pdr;
+ 	enum qcom_slim_ngd_state state;
++	bool slim_registered;
+ 	dma_addr_t rx_phys_base;
+ 	dma_addr_t tx_phys_base;
+ 	void *rx_base;
+@@ -532,6 +533,12 @@ static u32 *qcom_slim_ngd_tx_msg_get(struct qcom_slim_ngd_ctrl *ctrl, int len,
+ 
+ 	spin_lock_irqsave(&ctrl->tx_buf_lock, flags);
+ 
++	/* message queue torn down (ADSP SSR/PDR or runtime suspend) */
++	if (!ctrl->tx_base || !ctrl->dma_tx_channel) {
++		spin_unlock_irqrestore(&ctrl->tx_buf_lock, flags);
++		return NULL;
++	}
++
+ 	if ((ctrl->tx_tail + 1) % QCOM_SLIM_NGD_DESC_NUM == ctrl->tx_head) {
+ 		spin_unlock_irqrestore(&ctrl->tx_buf_lock, flags);
+ 		return NULL;
+@@ -571,6 +578,13 @@ static int qcom_slim_ngd_tx_msg_post(struct qcom_slim_ngd_ctrl *ctrl,
+ 	int index, offset;
+ 
+ 	spin_lock_irqsave(&ctrl->tx_buf_lock, flags);
++	if (!ctrl->tx_base || !ctrl->dma_tx_channel ||
++	    buf < ctrl->tx_base ||
++	    buf >= ctrl->tx_base + QCOM_SLIM_NGD_DESC_NUM * SLIM_MSGQ_BUF_LEN) {
++		/* queue was torn down after the buffer was taken */
++		spin_unlock_irqrestore(&ctrl->tx_buf_lock, flags);
++		return -ENETRESET;
++	}
+ 	offset = buf - ctrl->tx_base;
+ 	index = offset/SLIM_MSGQ_BUF_LEN;
+ 
+@@ -1129,8 +1143,27 @@ static int qcom_slim_ngd_get_laddr(struct slim_controller *ctrl,
+ 	return ret;
+ }
+ 
+-static int qcom_slim_ngd_exit_dma(struct qcom_slim_ngd_ctrl *ctrl)
++void qcom_bam_mark_remote_lost(struct dma_chan *chan);
++
++/*
++ * remote_lost: the ADSP side (audio PD or the whole LPASS) went down. The
++ * SLIMbus BAM may no longer be clocked, so the BAM driver must not touch its
++ * registers, and the NGD may still own the message queue memory, so keep it
++ * (a small leak per SSR instead of DMA into freed pages).
++ */
++static int __qcom_slim_ngd_exit_dma(struct qcom_slim_ngd_ctrl *ctrl,
++				    bool remote_lost)
+ {
++	struct device *dev = ctrl->dev;
++	void *rx_base, *tx_base;
++	dma_addr_t rx_phys, tx_phys;
++	unsigned long flags;
++
++	if (remote_lost) {
++		qcom_bam_mark_remote_lost(ctrl->dma_rx_channel);
++		qcom_bam_mark_remote_lost(ctrl->dma_tx_channel);
++	}
++
+ 	if (ctrl->dma_rx_channel) {
+ 		dmaengine_terminate_sync(ctrl->dma_rx_channel);
+ 		dma_release_channel(ctrl->dma_rx_channel);
+@@ -1141,11 +1174,33 @@ static int qcom_slim_ngd_exit_dma(struct qcom_slim_ngd_ctrl *ctrl)
+ 		dma_release_channel(ctrl->dma_tx_channel);
+ 	}
+ 
++	spin_lock_irqsave(&ctrl->tx_buf_lock, flags);
+ 	ctrl->dma_tx_channel = ctrl->dma_rx_channel = NULL;
++	rx_base = ctrl->rx_base;
++	tx_base = ctrl->tx_base;
++	rx_phys = ctrl->rx_phys_base;
++	tx_phys = ctrl->tx_phys_base;
++	ctrl->rx_base = NULL;
++	ctrl->tx_base = NULL;
++	spin_unlock_irqrestore(&ctrl->tx_buf_lock, flags);
++
++	if (!remote_lost) {
++		if (rx_base)
++			dma_free_coherent(dev, QCOM_SLIM_NGD_DESC_NUM * SLIM_MSGQ_BUF_LEN,
++					  rx_base, rx_phys);
++		if (tx_base)
++			dma_free_coherent(dev, (QCOM_SLIM_NGD_DESC_NUM + 1) * SLIM_MSGQ_BUF_LEN,
++					  tx_base, tx_phys);
++	}
+ 
+ 	return 0;
+ }
+ 
++static int qcom_slim_ngd_exit_dma(struct qcom_slim_ngd_ctrl *ctrl)
++{
++	return __qcom_slim_ngd_exit_dma(ctrl, false);
++}
++
+ static void qcom_slim_ngd_setup(struct qcom_slim_ngd_ctrl *ctrl)
+ {
+ 	u32 cfg = readl_relaxed(ctrl->ngd->base);
+@@ -1346,16 +1401,25 @@ static int qcom_slim_ngd_enable(struct qcom_slim_ngd_ctrl *ctrl, bool enable)
+ 		pm_runtime_mark_last_busy(ctrl->ctrl.dev);
+ 		pm_runtime_put(ctrl->ctrl.dev);
+ 
++		if (ctrl->slim_registered) {
++			dev_info(ctrl->dev, "SLIM controller up after SSR\n");
++			return 0;
++		}
++
+ 		ret = slim_register_controller(&ctrl->ctrl);
+ 		if (ret) {
+ 			dev_err(ctrl->dev, "error adding slim controller\n");
+ 			return ret;
+ 		}
++		ctrl->slim_registered = true;
+ 
+ 		dev_info(ctrl->dev, "SLIM controller Registered\n");
+ 	} else {
+ 		qcom_slim_qmi_exit(ctrl);
+-		slim_unregister_controller(&ctrl->ctrl);
++		if (ctrl->slim_registered) {
++			slim_unregister_controller(&ctrl->ctrl);
++			ctrl->slim_registered = false;
++		}
+ 	}
+ 
+ 	return 0;
+@@ -1443,7 +1507,18 @@ static void qcom_slim_ngd_down(struct qcom_slim_ngd_ctrl *ctrl)
+ 	mutex_lock(&ctrl->ssr_lock);
+ 	device_for_each_child(ctrl->ctrl.dev, NULL,
+ 			      qcom_slim_ngd_update_device_status);
+-	qcom_slim_ngd_enable(ctrl, false);
++	/*
++	 * Keep the controller and its slave devices registered across ADSP
++	 * SSR/PDR (as the downstream driver does). Unregistering removes the
++	 * btfm codec and with it the whole ASoC card while audio streams are
++	 * open: the PDR worker then blocks in snd_card_disconnect_sync, the
++	 * servreg ack times out, and the later teardown freed pages it did
++	 * not own and touched the unclocked BAM (SError panic, #37).
++	 * Slaves are marked absent here and get their logical addresses
++	 * again in qcom_slim_ngd_notify_slaves() after the capability
++	 * exchange on the way up.
++	 */
++	qcom_slim_qmi_exit(ctrl);
+ 	mutex_unlock(&ctrl->ssr_lock);
+ }
+ 
+@@ -1474,12 +1549,15 @@ static int qcom_slim_ngd_ssr_pdr_notify(struct qcom_slim_ngd_ctrl *ctrl,
+ 	case QCOM_SSR_BEFORE_SHUTDOWN:
+ 	case SERVREG_SERVICE_STATE_DOWN:
+ 		cancel_work_sync(&ctrl->ngd_up_work);
++		/* let an in-flight transfer finish or time out first */
++		mutex_lock(&ctrl->tx_lock);
+ 		if (ctrl->state != QCOM_SLIM_NGD_CTRL_DOWN) {
+ 			pm_runtime_get_noresume(ctrl->ctrl.dev);
+ 			ctrl->state = QCOM_SLIM_NGD_CTRL_DOWN;
+ 			qcom_slim_ngd_down(ctrl);
+-			qcom_slim_ngd_exit_dma(ctrl);
++			__qcom_slim_ngd_exit_dma(ctrl, true);
+ 		}
++		mutex_unlock(&ctrl->tx_lock);
+ 		break;
+ 	case QCOM_SSR_AFTER_POWERUP:
+ 	case SERVREG_SERVICE_STATE_UP:
+-- 
+2.56.1
+

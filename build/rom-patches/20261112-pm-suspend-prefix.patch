@@ -1,0 +1,59 @@
+diff --git a/drivers/base/power/main.c b/drivers/base/power/main.c
+index 06bb50d84..b56a8d90e 100644
+--- a/drivers/base/power/main.c
++++ b/drivers/base/power/main.c
+@@ -71,6 +71,16 @@ static pm_message_t pm_transition;
+ static DEFINE_MUTEX(async_wip_mtx);
+ static int async_error;
+ 
++/* RAM-boot diagnostic: abort and unwind before the next device after a
++ * serialized suspend prefix. -1 leaves normal PM behavior unchanged. This
++ * includes dependency/runtime-PM waits, which precede the callback watchdog.
++ */
++static int redwood_suspend_prefix = -1;
++module_param(redwood_suspend_prefix, int, 0600);
++MODULE_PARM_DESC(redwood_suspend_prefix,
++	"Diagnostic suspend device prefix (-1 disabled, requires pm_async=0)");
++static unsigned int redwood_suspend_seen;
++
+ /**
+  * pm_hibernate_is_recovering - if recovering from hibernate due to error.
+  *
+@@ -1945,6 +1955,21 @@ static void device_suspend(struct device *dev, pm_message_t state, bool async)
+ 	TRACE_DEVICE(dev);
+ 	TRACE_SUSPEND(0);
+ 
++	if (unlikely(state.event == PM_EVENT_SUSPEND &&
++		     redwood_suspend_prefix >= 0)) {
++		if (redwood_suspend_seen >= redwood_suspend_prefix) {
++			pr_notice("redwood PM prefix stopped before %s (%s), completed %u devices\n",
++				  dev_name(dev), dev_driver_string(dev),
++				  redwood_suspend_seen);
++			dev->power.direct_complete = false;
++			error = -ECANCELED;
++			goto Complete;
++		}
++		pr_notice("redwood PM prefix %u: %s (%s)\n",
++			  ++redwood_suspend_seen, dev_name(dev),
++			  dev_driver_string(dev));
++	}
++
+ 	dpm_wait_for_subordinate(dev, async);
+ 
+ 	if (READ_ONCE(async_error)) {
+@@ -2285,6 +2310,15 @@ int dpm_prepare(pm_message_t state)
+ {
+ 	int error = 0;
+ 
++	if (unlikely(state.event == PM_EVENT_SUSPEND &&
++		     redwood_suspend_prefix >= 0)) {
++		if (pm_async_enabled) {
++			pr_err("redwood PM prefix requires pm_async=0\n");
++			return -EINVAL;
++		}
++		redwood_suspend_seen = 0;
++	}
++
+ 	trace_suspend_resume(TPS("dpm_prepare"), state.event, true);
+ 
+ 	/*

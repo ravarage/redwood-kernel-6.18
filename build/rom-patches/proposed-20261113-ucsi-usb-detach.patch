@@ -1,0 +1,77 @@
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -75,13 +75,34 @@
+ 
+ 	/* m3l: ADSP on (smp2p-adsp default) */
+ 
+-	/* m3l: battery manager on the ADSP (qcom_battmgr); no USB-C connector/UCSI yet */
++	/* m3l: battery manager on the ADSP (qcom_battmgr); 11-13: USB-C connector for UCSI (attach/detach) */
+ 	pmic-glink {
+ 		compatible = "qcom,qcm6490-pmic-glink", "qcom,pmic-glink";
+ 		/* Xiaomi battery fw: BATT_CONSTANT_CURRENT at id 12 (qti_battery_charger.c) */
+ 		xiaomi,battmgr-constant-current-id;
+ 		#address-cells = <1>;
+ 		#size-cells = <0>;
++
++		/* as sm7325-nothing-spacewar (same SoC, USB 2.0 only); SBU/FSA4480 port later */
++		connector@0 {
++			compatible = "usb-c-connector";
++			reg = <0>;
++			power-role = "dual";
++			data-role = "dual";
++
++			ports {
++				#address-cells = <1>;
++				#size-cells = <0>;
++
++				port@0 {
++					reg = <0>;
++
++					pmic_glink_hs_in: endpoint {
++						remote-endpoint = <&usb_1_dwc3_hs>;
++					};
++				};
++			};
++		};
+ 	};
+ 
+ 	smp2p-mpss {
+@@ -401,7 +422,9 @@
+ &usb_1 {
+ 	/* USB 2.0 only */
+ 	qcom,select-utmi-as-pipe-clk;
+-	dr_mode = "peripheral";
++	/* 11-13: OTG + role switch driven by UCSI (was dr_mode = "peripheral" since m1), as sm7325-nothing-spacewar */
++	dr_mode = "otg";
++	usb-role-switch;
+ 	maximum-speed = "high-speed";
+ 	/* Remove USB3 phy */
+ 	phys = <&usb_1_hsphy>;
+@@ -1520,3 +1543,7 @@
+ 	firmware-name = "yupik_ipa_fws.mdt";
+ 	status = "okay";
+ };
++
++&usb_1_dwc3_hs {
++	remote-endpoint = <&pmic_glink_hs_in>;
++};
+--- a/arch/arm64/configs/redwood_m3l.fragment
++++ b/arch/arm64/configs/redwood_m3l.fragment
+@@ -1,4 +1,5 @@
+ # m3l: battery readout over pmic_glink (ADSP battmgr). No UCSI: it could switch the USB role and drop adb.
+ CONFIG_QCOM_PMIC_GLINK=m
+ CONFIG_BATTERY_QCOM_BATTMGR=m
+-# CONFIG_UCSI_PMIC_GLINK is not set
++# 11-13: UCSI on for USB attach/detach (SoC sleep); verify adb on a plugged boot first.
++CONFIG_UCSI_PMIC_GLINK=m
+--- a/tools/build-redwood-m4.sh
++++ b/tools/build-redwood-m4.sh
+@@ -173,7 +173,7 @@
+                   "snd-soc-wcd938x-sdw.ko", "snd-soc-wcd938x.ko", "snd-soc-sm8250.ko"}
+ for name in ("dispcc-sc7280.ko",
+              "gpi.ko", "spi-geni-qcom.ko", "goodix_berlin_spi.ko",
+-             "pmic_glink.ko", "qcom_battmgr.ko",
++             "pmic_glink.ko", "qcom_battmgr.ko", "ucsi_glink.ko",
+              # m3m: speaker audio
+              "i2c-qcom-geni.ko", "snd-soc-aw88261.ko", "apr.ko", "q6core.ko", "q6afe.ko",
+              "q6afe-clocks.ko", "q6afe-dai.ko", "q6adm.ko", "q6routing.ko", "q6asm.ko",

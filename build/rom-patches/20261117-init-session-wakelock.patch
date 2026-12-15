@@ -1,0 +1,24 @@
+diff --git a/initramfs/init.c b/initramfs/init.c
+index f95baa4..ba90755 100644
+--- a/initramfs/init.c
++++ b/initramfs/init.c
+@@ -1227,6 +1227,19 @@ void _start(void)
+ 	sys_mkdirat(AT_FDCWD, "/sys", 0755);
+ 	sys_mount("sysfs", "/sys", "sysfs", 0, 0);
+ 
++	/*
++	 * 2026-11-17 (boot237): test sessions must not enter system suspend. Since
++	 * dwc3 runtime PM no longer blocks it, Android suspended after the harness
++	 * stopped vendor services; redwood.ktimeout (hrtimer) and the heartbeat
++	 * (sleep) both stood still, so the phone never returned to the ROM until
++	 * the owner held Power. Hold a wakelock for the whole session; a sleep test
++	 * releases it explicitly (echo rw-test-session > /sys/power/wake_unlock).
++	 */
++	if (write_str("/sys/power/wake_lock", "rw-test-session") < 0)
++		klog("redwood-m1: warning: session wakelock failed\n");
++	else
++		klog("redwood-m1: session wakelock held (rw-test-session)\n");
++
+ 	sys_mkdirat(AT_FDCWD, "/config", 0755);
+ 	sys_mount("configfs", "/config", "configfs", 0, 0);
+ 

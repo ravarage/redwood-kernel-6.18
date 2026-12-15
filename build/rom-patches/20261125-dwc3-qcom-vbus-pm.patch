@@ -1,0 +1,187 @@
+diff --git a/drivers/usb/dwc3/dwc3-qcom.c b/drivers/usb/dwc3/dwc3-qcom.c
+index 280ed3094..000cbc907 100644
+--- a/drivers/usb/dwc3/dwc3-qcom.c
++++ b/drivers/usb/dwc3/dwc3-qcom.c
+@@ -105,6 +105,18 @@ struct dwc3_qcom {
+ 	struct icc_path		*icc_path_apps;
+ 
+ 	enum usb_role		current_role;
++	/*
++	 * redwood 2026-11-24: held while the role is DEVICE (VBUS from a host), as dwc3-msm does with
++	 * pm_stay_awake() on 5.4. Without it the phone entered system suspend while cabled to a PC; the
++	 * controller suspended with the link still active ("HS-PHY not in L2") and the host saw the device
++	 * disconnect (adb lost, sometimes the port gave up until replug).
++	 */
++	struct wakeup_source	*vbus_ws;
++	spinlock_t		vbus_lock;
++	bool			vbus_ws_held;	/* wakeup source held: a USB host is connected */
++	bool			vbus_rpm_held;	/* runtime-PM reference held: role DEVICE (VBUS present) */
++	bool			vbus_stopping;
++	struct delayed_work	vbus_ws_work;	/* follows dwc->connected while in role DEVICE */
+ };
+ 
+ #define to_dwc3_qcom(d) container_of((d), struct dwc3_qcom, dwc)
+@@ -592,12 +604,97 @@ static int dwc3_qcom_setup_irq(struct dwc3_qcom *qcom, struct platform_device *p
+ 	return 0;
+ }
+ 
++/*
++ * redwood 2026-11-24: USB stays up while cabled to a PC.
++ *  - role DEVICE (VBUS present): hold a runtime-PM reference, so the controller never runtime-suspends
++ *    with the cable attached. During Android's boot-time function switch (adb -> mtp,adb) the gadget is
++ *    briefly disconnected; the 1 s autosuspend then suspended the controller with the host link still up
++ *    ("HS-PHY not in L2") and the link never came back until a replug. dwc3-msm (5.4) likewise only
++ *    enters low power in peripheral mode on a real bus suspend.
++ *  - host actually connected (dwc->connected): hold the wakeup source, so the phone does not enter system
++ *    suspend under a PC (the host saw a disconnect at every suspend). On a wall charger no host connects,
++ *    so system suspend is still allowed while charging (as dwc3-msm after charger detection).
++ */
++static void dwc3_qcom_vbus_rpm(struct dwc3_qcom *qcom)
++{
++	unsigned long flags;
++	bool device;
++
++	spin_lock_irqsave(&qcom->vbus_lock, flags);
++	device = READ_ONCE(qcom->current_role) == USB_ROLE_DEVICE;
++	if (qcom->vbus_stopping || device == qcom->vbus_rpm_held) {
++		spin_unlock_irqrestore(&qcom->vbus_lock, flags);
++		return;
++	}
++	qcom->vbus_rpm_held = device;
++	if (device) {
++		/* Both core callbacks already run with a runtime-PM reference. */
++		pm_runtime_get_noresume(qcom->dev);
++		schedule_delayed_work(&qcom->vbus_ws_work, msecs_to_jiffies(1000));
++	} else {
++		cancel_delayed_work(&qcom->vbus_ws_work);
++		if (qcom->vbus_ws && qcom->vbus_ws_held)
++			__pm_relax(qcom->vbus_ws);
++		qcom->vbus_ws_held = false;
++	}
++	spin_unlock_irqrestore(&qcom->vbus_lock, flags);
++
++	if (!device) {
++		pm_runtime_mark_last_busy(qcom->dev);
++		pm_runtime_put_autosuspend(qcom->dev);
++	}
++}
++
++static void dwc3_qcom_vbus_ws_work(struct work_struct *work)
++{
++	struct dwc3_qcom *qcom = container_of(to_delayed_work(work), struct dwc3_qcom, vbus_ws_work);
++	unsigned long flags;
++	bool host;
++
++	spin_lock_irqsave(&qcom->dwc.lock, flags);
++	host = qcom->dwc.connected;
++	spin_unlock_irqrestore(&qcom->dwc.lock, flags);
++
++	spin_lock_irqsave(&qcom->vbus_lock, flags);
++	if (!qcom->vbus_rpm_held)
++		goto unlock;
++	if (qcom->vbus_ws && host != qcom->vbus_ws_held) {
++		if (host)
++			__pm_stay_awake(qcom->vbus_ws);
++		else
++			__pm_relax(qcom->vbus_ws);
++		qcom->vbus_ws_held = host;
++	}
++	schedule_delayed_work(&qcom->vbus_ws_work, msecs_to_jiffies(2000));
++unlock:
++	spin_unlock_irqrestore(&qcom->vbus_lock, flags);
++}
++
++static void dwc3_qcom_vbus_cleanup(struct dwc3_qcom *qcom)
++{
++	unsigned long flags;
++	bool held;
++
++	spin_lock_irqsave(&qcom->vbus_lock, flags);
++	qcom->vbus_stopping = true;
++	held = qcom->vbus_rpm_held;
++	qcom->vbus_rpm_held = false;
++	spin_unlock_irqrestore(&qcom->vbus_lock, flags);
++
++	cancel_delayed_work_sync(&qcom->vbus_ws_work);
++	if (held)
++		pm_runtime_put_noidle(qcom->dev);
++	wakeup_source_unregister(qcom->vbus_ws);
++}
++
+ static void dwc3_qcom_set_role_notifier(struct dwc3 *dwc, enum usb_role next_role)
+ {
+ 	struct dwc3_qcom *qcom = to_dwc3_qcom(dwc);
+ 
+-	if (qcom->current_role == next_role)
++	if (qcom->current_role == next_role) {
++		dwc3_qcom_vbus_rpm(qcom);
+ 		return;
++	}
+ 
+ 	if (pm_runtime_resume_and_get(qcom->dev)) {
+ 		dev_dbg(qcom->dev, "Failed to resume device\n");
+@@ -618,7 +715,8 @@ static void dwc3_qcom_set_role_notifier(struct dwc3 *dwc, enum usb_role next_rol
+ 	pm_runtime_put_sync(qcom->dev);
+ 
+ 	/* Role changes are serialized by dwc->mutex in drd_work */
+-	qcom->current_role = next_role;
++	WRITE_ONCE(qcom->current_role, next_role);
++	dwc3_qcom_vbus_rpm(qcom);
+ }
+ 
+ static void dwc3_qcom_run_stop_notifier(struct dwc3 *dwc, bool is_on)
+@@ -643,9 +741,10 @@ static void dwc3_qcom_run_stop_notifier(struct dwc3 *dwc, bool is_on)
+ 	 * dwc3-msm defers the pullup until VBUS instead; only force VBUS while
+ 	 * the cable is there, i.e. in the DEVICE role.
+ 	 */
+-	if (qcom->current_role != USB_ROLE_DEVICE)
++	if (READ_ONCE(qcom->current_role) != USB_ROLE_DEVICE)
+ 		return;
+ 
++	dwc3_qcom_vbus_rpm(qcom);
+ 	dwc3_qcom_vbus_override_enable(qcom, true);
+ 	pm_runtime_mark_last_busy(qcom->dev);
+ }
+@@ -745,6 +844,11 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
+ 			qcom->current_role = USB_ROLE_DEVICE;
+ 	}
+ 
++	INIT_DELAYED_WORK(&qcom->vbus_ws_work, dwc3_qcom_vbus_ws_work);
++	spin_lock_init(&qcom->vbus_lock);
++	qcom->vbus_ws = wakeup_source_register(dev, "dwc3-qcom-vbus");
++	if (!qcom->vbus_ws)
++		dev_warn(dev, "redwood: no VBUS wakeup source, USB may drop in system suspend\n");
+ 	qcom->dwc.glue_ops = &dwc3_qcom_glue_ops;
+ 
+ 	qcom->dwc.dev = dev;
+@@ -754,7 +858,7 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
+ 	ret = dwc3_core_probe(&probe_data);
+ 	if (ret)  {
+ 		ret = dev_err_probe(dev, ret, "failed to register DWC3 Core\n");
+-		goto clk_disable;
++		goto vbus_cleanup;
+ 	}
+ 
+ 	ret = dwc3_qcom_interconnect_init(qcom);
+@@ -777,6 +881,8 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
+ 
+ remove_core:
+ 	dwc3_core_remove(&qcom->dwc);
++vbus_cleanup:
++	dwc3_qcom_vbus_cleanup(qcom);
+ clk_disable:
+ 	clk_bulk_disable_unprepare(qcom->num_clocks, qcom->clks);
+ 
+@@ -787,8 +893,11 @@ static void dwc3_qcom_remove(struct platform_device *pdev)
+ {
+ 	struct dwc3 *dwc = platform_get_drvdata(pdev);
+ 	struct dwc3_qcom *qcom = to_dwc3_qcom(dwc);
++	int ret;
+ 
+-	if (pm_runtime_resume_and_get(qcom->dev) < 0)
++	ret = pm_runtime_resume_and_get(qcom->dev);
++	dwc3_qcom_vbus_cleanup(qcom);
++	if (ret < 0)
+ 		return;
+ 
+ 	dwc3_core_remove(&qcom->dwc);

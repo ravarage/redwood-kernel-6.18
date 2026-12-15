@@ -1,0 +1,26 @@
+# Building kernel #110
+
+Requirements: Linux x86-64 host, clang/LLD **23.1.5** (other versions change the config text and the module CRCs),
+`make`, `python3`, bindgen **0.72.1** (only for the Rust config check), AOSP `mkbootimg`/`unpack_bootimg`.
+`tools/toolchain-clang-23.1.5/env.sh` shows how the original build put that clang first in PATH.
+
+1. Kernel tree: use `../kernel/` as is, or check out ACK `android17-6.18` at `$(cat ../patches/BASE)` and
+   `git am ../patches/*.patch`.
+2. Out-of-tree build dir: `mkdir out && cp config-6.18.39-redwood out/.config`.
+3. Build modules you change against that dir, e.g. KGSL from `../modules/gfx-16.0`:
+   `make ARCH=arm64 LLVM=1 -C ../kernel O=$PWD/out M=$PWD/../modules/gfx-16.0 KGSL_REDWOOD=1 modules`
+   (each `tools/build-*-6.18.sh` holds the exact flags used for its tree). The battery module:
+   `make ARCH=arm64 LLVM=1 -C ../kernel O=$PWD/out M=$PWD/battmgr KBUILD_EXTRA_SYMBOLS=$PWD/battmgr/pmic_glink.symvers modules`.
+4. Embedded modules: copy the `.ko` files to `kernel/kernel/module/` under the names in `embedded-ko/` (or use
+   `embedded-ko/` as is), apply `embed-daily.patch`; `build-110.sh` does this, builds the Image with
+   `make ARCH=arm64 LLVM=1 LOCALVERSION="" KBUILD_BUILD_VERSION=110 Image`, checks that every blob is inside, and
+   restores the tree. Paths in the script are the original machine's; adjust them.
+5. Check: `include/config/kernel.release` must be `6.18.39-4k-g0ad52ee4b5df`.
+6. Boot image: `tools/switch-zip/make.sh <signed-dir> Image <template boot-6.18 image> <out> 1797095764 <tag>` (uses the
+   current DerpFest boot image as the template: header v2 cmdline, ramdisk, DTB). For a RAM-only test boot,
+   `pack.py Image boot.img --dtb=<dtb>` and `fastboot boot boot.img`.
+7. Before any boot: unpack the new image and compare header, ramdisk, DTB and recovery DTBO with the known-good
+   image of the same kind; only the kernel may differ.
+
+Flashing helper: `tools/flash-boot-a.sh <img> <sha256 now in boot_a>` (set `ADB_SERIAL`): writes boot_a only,
+reboots, reads the partition back and compares.

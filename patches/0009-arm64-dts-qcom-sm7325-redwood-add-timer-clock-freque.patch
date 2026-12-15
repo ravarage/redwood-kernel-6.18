@@ -1,0 +1,96 @@
+From 40e0548675401be11a8b5126f8f78b995e8eda27 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sun, 18 Oct 2026 20:16:46 +0300
+Subject: [PATCH 009/180] arm64: dts: qcom: sm7325-redwood: add timer
+ clock-frequency, enable watchdog, disable cpuidle/aoss, and update cmdline
+
+(cherry picked from commit bac5f9aba5e6fa7044b43430e1cd9a7e8fba0c12)
+---
+ .../boot/dts/qcom/sm7325-xiaomi-redwood.dts   | 53 ++++++++++++++++++-
+ 1 file changed, 52 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index fad7f93826738..d90929f23111c 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -61,13 +61,17 @@ reboot-mode {
+ 		status = "disabled";
+ 	};
+ 
++	timer {
++		clock-frequency = <0x124f800>;
++	};
++
+ 	chosen {
+ 		#address-cells = <2>;
+ 		#size-cells = <2>;
+ 		ranges;
+ 
+ 		stdout-path = "serial0:115200n8";
+-		bootargs = "panic=10 loglevel=8 ignore_loglevel reboot=warm clk_ignore_unused pd_ignore_unused";
++		bootargs = "panic=10 loglevel=8 ignore_loglevel reboot=warm clk_ignore_unused pd_ignore_unused printk.devkmsg=on arm-smmu.disable_bypass=0 cpuidle.off=1";
+ 
+ 		framebuffer0: framebuffer@e1000000 {
+ 			compatible = "simple-framebuffer";
+@@ -246,11 +250,58 @@ &usb_1_hsphy {
+ 	status = "okay";
+ };
+ 
++&watchdog {
++	status = "okay";
++};
++
++/* Disable cpuidle power-down states for safe initial boot */
++&cpu_pd0 {
++	/delete-property/ domain-idle-states;
++};
++
++&cpu_pd1 {
++	/delete-property/ domain-idle-states;
++};
++
++&cpu_pd2 {
++	/delete-property/ domain-idle-states;
++};
++
++&cpu_pd3 {
++	/delete-property/ domain-idle-states;
++};
++
++&cpu_pd4 {
++	/delete-property/ domain-idle-states;
++};
++
++&cpu_pd5 {
++	/delete-property/ domain-idle-states;
++};
++
++&cpu_pd6 {
++	/delete-property/ domain-idle-states;
++};
++
++&cpu_pd7 {
++	/delete-property/ domain-idle-states;
++};
++
++&cluster_pd {
++	/delete-property/ domain-idle-states;
++};
++
++/delete-node/ &domain_idle_states;
++
+ /* Keep unneeded subsystems disabled for milestone-1 */
+ &adreno_smmu {
+ 	status = "disabled";
+ };
+ 
++&aoss_qmp {
++	status = "disabled";
++};
++
+ &aoss_reset {
+ 	status = "disabled";
+ };
+-- 
+2.56.1
+

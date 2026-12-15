@@ -1,0 +1,35 @@
+--- dsp/adsprpc.c.orig	2026-12-05 15:34:35.567325182 +0300
++++ dsp/adsprpc.c	2026-12-05 15:34:35.593714350 +0300
+@@ -47,6 +47,11 @@
+ #include <soc/qcom/secure_buffer.h>
+ #include <linux/delay.h>
+ #include <linux/timekeeping.h>
++#include <linux/moduleparam.h>
++
++/* redwood: ms of uptime before ADSP sensor attach is allowed (2026-12-04 gate); 0 disables the gate. */
++static unsigned int redwood_sensor_gate_ms = 45000;
++module_param_named(sensor_gate_ms, redwood_sensor_gate_ms, uint, 0444);
+ #include <linux/debugfs.h>
+ #include <linux/pm_qos.h>
+ #include <linux/stat.h>
+@@ -4639,16 +4644,16 @@
+ 		}
+ 	}
+ 
+-	/* Keep ADSP sensor listeners out of Redwood's early boot window. */
+-	if (cid == ADSP_DOMAIN_ID && init->flags == FASTRPC_INIT_ATTACH_SENSORS) {
+-		s64 remaining_ms = 45000 - ktime_to_ms(ktime_get_boottime());
++	/* Keep ADSP sensor listeners out of Redwood's early boot window (frpc_adsprpc.sensor_gate_ms, 0 = off). */
++	if (cid == ADSP_DOMAIN_ID && init->flags == FASTRPC_INIT_ATTACH_SENSORS && redwood_sensor_gate_ms) {
++		s64 remaining_ms = (s64)redwood_sensor_gate_ms - ktime_to_ms(ktime_get_boottime());
+ 
+ 		if (remaining_ms > 0) {
+ 			pr_info_ratelimited("redwood: deferring ADSP sensor attach until 45 s uptime\n");
+ 			do {
+ 				if (msleep_interruptible((unsigned int)remaining_ms))
+ 					return -ERESTARTSYS;
+-				remaining_ms = 45000 - ktime_to_ms(ktime_get_boottime());
++				remaining_ms = (s64)redwood_sensor_gate_ms - ktime_to_ms(ktime_get_boottime());
+ 			} while (remaining_ms > 0);
+ 		}
+ 	}

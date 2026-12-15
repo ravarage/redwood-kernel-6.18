@@ -1,0 +1,211 @@
+From 8a13e343c76bada616a9218c4c08ed46b2d799f6 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Mon, 19 Oct 2026 22:13:01 +0300
+Subject: [PATCH 015/180] init: add redwood.kmode=reboot and redwood.ktimeout
+ to redwood-kstage
+
+Capture the 6.18 boot log on redwood now that ABL hands over our DTB.
+Nothing so far triggered a pstore dump (no panic, no clean reboot), so
+the log of a black-screen / stuck boot was lost.
+
+- redwood.kmode=reboot: at the selected kstage point, pr_emerg then
+  kmsg_dump(KMSG_DUMP_SHUTDOWN) (reason 4, recorded by ramoops
+  max-reason = 4) and emergency_restart(). reboot=warm on the cmdline
+  keeps DDR so the 5.4 kernel can read the record afterwards. Safe from
+  point 2 onwards (after mm_core_init); point 1 falls back to power-off
+  as before. emergency_restart skips reboot notifiers that could hang
+  on a half-dead boot and is safe in atomic context.
+- redwood.ktimeout=<seconds>: early_initcall arms a CLOCK_MONOTONIC
+  hrtimer that does the same dump + restart after N seconds even if
+  boot never reaches a kstage point (log of a stuck boot). Best-effort:
+  a hard hang before the timer is set will not fire.
+
+Branch: redwood/m1i (from redwood/m1h + hang-mode cherry-pick)
+(cherry picked from commit d79ea9fe2c415e4bef82c2170e1d5a0a5480195a)
+---
+ include/linux/redwood_kstage.h |   8 ++-
+ init/redwood_kstage.c          | 114 +++++++++++++++++++++++++++++++--
+ 2 files changed, 114 insertions(+), 8 deletions(-)
+
+diff --git a/include/linux/redwood_kstage.h b/include/linux/redwood_kstage.h
+index 4b190fe0c9ff7..9a6e653a13b5a 100644
+--- a/include/linux/redwood_kstage.h
++++ b/include/linux/redwood_kstage.h
+@@ -3,11 +3,13 @@
+ #define _LINUX_REDWOOD_KSTAGE_H
+ 
+ /*
+- * redwood-kstage: numbered power-off points for early-boot bisection.
++ * redwood-kstage: numbered boot points for early-boot bisection.
+  *
+  * With redwood.kstage=N on the kernel command line, redwood_kstage(N)
+- * prints a message and powers the machine off. Without the parameter
+- * every call returns immediately (feature off).
++ * acts at that point (power-off, hang, or dump+reboot depending on
++ * redwood.kmode). Without the parameter every call returns immediately
++ * (feature off). redwood.ktimeout=<seconds> dumps the log and restarts
++ * after N seconds even if boot never reaches a kstage point.
+  */
+ void redwood_kstage(int n);
+ 
+diff --git a/init/redwood_kstage.c b/init/redwood_kstage.c
+index 8356bb2abc8e9..4d5bfaec188a5 100644
+--- a/init/redwood_kstage.c
++++ b/init/redwood_kstage.c
+@@ -1,16 +1,30 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ /*
+- * redwood-kstage: numbered power-off points for early-boot bisection.
++ * redwood-kstage: numbered boot points for early-boot bisection.
+  *
+  * With redwood.kstage=N on the kernel command line, redwood_kstage(N)
+- * prints a message and powers the machine off (phone stays off = that
+- * point was reached). With redwood.kmode=hang it disables IRQs and
+- * spins forever instead (phone freezes = that point was reached).
+- * Without the parameter every call is a no-op.
++ * acts at that numbered boot point. The action is selected with
++ * redwood.kmode=:
++ *   (unset)  power the machine off (phone stays off = point reached)
++ *   hang     disable IRQs and spin forever (phone freezes = reached)
++ *   reboot   dump the kernel log to pstore and restart cleanly
++ *            (warm reset keeps RAM so the 5.4 kernel can read the
++ *            ramoops record; only safe from point 2 onwards, point 1
++ *            falls back to power-off)
++ *
++ * redwood.ktimeout=<seconds> independently dumps the log and restarts
++ * after N seconds even if boot never reaches a kstage point (use this
++ * to capture the log of a boot that hangs late). Arming is best-effort:
++ * a hard hang before the timer is set will still not fire.
++ *
++ * Without either parameter every call is a no-op.
+  */
+ #include <linux/arm-smccc.h>
++#include <linux/delay.h>
++#include <linux/hrtimer.h>
+ #include <linux/init.h>
+ #include <linux/irqflags.h>
++#include <linux/kmsg_dump.h>
+ #include <linux/kernel.h>
+ #include <linux/pm.h>
+ #include <linux/printk.h>
+@@ -20,6 +34,8 @@
+ 
+ static int redwood_kstage_point;
+ static bool redwood_kstage_hang;
++static bool redwood_kstage_reboot;
++static unsigned int redwood_ktimeout_secs;
+ 
+ static int __init early_redwood_kstage(char *arg)
+ {
+@@ -38,13 +54,91 @@ static int __init early_redwood_kmode(char *arg)
+ {
+ 	if (arg && !strcmp(arg, "hang"))
+ 		redwood_kstage_hang = true;
++	else if (arg && !strcmp(arg, "reboot"))
++		redwood_kstage_reboot = true;
+ 	return 0;
+ }
+ early_param("redwood.kmode", early_redwood_kmode);
+ 
++static int __init early_redwood_ktimeout(char *arg)
++{
++	unsigned int val;
++
++	if (!arg)
++		return -EINVAL;
++	if (kstrtouint(arg, 0, &val))
++		return -EINVAL;
++	redwood_ktimeout_secs = val;
++	return 0;
++}
++early_param("redwood.ktimeout", early_redwood_ktimeout);
++
++/*
++ * Dump the kernel log to pstore (ramoops records reason <= max-reason 4;
++ * KMSG_DUMP_SHUTDOWN is 4) and restart. reboot=warm on the cmdline keeps
++ * DDR contents so the running 5.4 kernel can read the record afterwards.
++ * Safe from mm_core_init() onwards (point 2). Must not allocate.
++ */
++static void __noreturn redwood_kdump_restart(const char *why)
++{
++	pr_emerg("redwood-kstage: %s, dumping klog to pstore and restarting\n",
++		 why);
++
++	/*
++	 * Explicit SHUTDOWN dump first so ramoops gets reason 4 even if the
++	 * emergency path below races or only records EMERG (3). Both are
++	 * <= 4 so either is kept.
++	 */
++	kmsg_dump(KMSG_DUMP_SHUTDOWN);
++
++	/*
++	 * emergency_restart(): kmsg_dump(EMERG), machine_emergency_restart().
++	 * Safe in interrupt context, does not allocate, skips reboot notifiers
++	 * (those could hang on a half-dead boot).
++	 */
++	emergency_restart();
++
++	/* Restart failed: hang rather than fall back into the boot. */
++	for (;;)
++		cpu_relax();
++}
++
++/* Time-based trigger: dump + restart after redwood.ktimeout seconds. */
++static enum hrtimer_restart redwood_ktimeout_fn(struct hrtimer *t)
++{
++	char why[48];
++
++	snprintf(why, sizeof(why), "timeout %u s reached", redwood_ktimeout_secs);
++	redwood_kdump_restart(why);
++	return HRTIMER_NORESTART;
++}
++
++static struct hrtimer redwood_ktimeout_timer;
++
++static int __init redwood_ktimeout_arm(void)
++{
++	if (!redwood_ktimeout_secs)
++		return 0;
++
++	hrtimer_init(&redwood_ktimeout_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
++	redwood_ktimeout_timer.function = redwood_ktimeout_fn;
++	hrtimer_start(&redwood_ktimeout_timer,
++		      ktime_set(redwood_ktimeout_secs, 0), HRTIMER_MODE_REL);
++	pr_emerg("redwood-kstage: ktimeout armed, restart in %u s\n",
++		 redwood_ktimeout_secs);
++	return 0;
++}
++/*
++ * early_initcall runs from kernel_init_freeable() -> do_pre_smp_initcalls(),
++ * after time_init() so the hrtimer works, and before the bulk of the
++ * initcalls, so a stuck probe still gets the dump.
++ */
++early_initcall(redwood_ktimeout_arm);
++
+ void redwood_kstage(int n)
+ {
+ 	struct arm_smccc_res res;
++	char why[48];
+ 
+ 	/* Feature off, or this is not the selected point. */
+ 	if (redwood_kstage_point != n)
+@@ -57,6 +151,16 @@ void redwood_kstage(int n)
+ 			cpu_relax();
+ 	}
+ 
++	/*
++	 * Reboot mode: clean restart with a pstore dump. Only safe after
++	 * mm_core_init(); point 1 sits right after setup_arch() where the
++	 * dump path may allocate, so it falls back to power-off below.
++	 */
++	if (redwood_kstage_reboot && n >= 2) {
++		snprintf(why, sizeof(why), "kstage point %d reached", n);
++		redwood_kdump_restart(why);
++	}
++
+ 	pr_emerg("redwood-kstage: point %d reached, powering off\n", n);
+ 
+ 	/*
+-- 
+2.56.1
+

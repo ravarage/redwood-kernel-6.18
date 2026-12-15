@@ -1,0 +1,1181 @@
+From fa603184c57a93b9d379b4339706761c51d84ff3 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 21 Nov 2026 21:34:05 +0300
+Subject: [PATCH 109/180] redwood: snapshot of the working-tree changes in the
+ perf15 / charge-status builds (2026-11-21)
+
+ath11k WCN6750 low power + factory MAC param + firmware path, battmgr Xiaomi GLINK status,
+scsi_bsg / f2fs / super guards, dwc3-qcom, selinuxfs force-permissive param, pcm 'U' ioctl
+compat + soc-pcm, DT and fragment changes. Recorded so the next image build is reproducible.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit b221a6aff9a86986d0cb5a4bc5215559563431bc)
+---
+ .../dts/qcom/sm7325-redwood-fingerprint.dtsi  |  40 +++++++
+ .../boot/dts/qcom/sm7325-redwood-hwkm-v1.dtsi |  17 +++
+ .../boot/dts/qcom/sm7325-xiaomi-redwood.dts   |  11 ++
+ arch/arm64/configs/redwood_m1.fragment        |   1 +
+ drivers/net/wireless/ath/ath11k/ahb.c         |  76 +++++++++++++
+ drivers/net/wireless/ath/ath11k/core.c        |  79 ++++++++++++--
+ drivers/net/wireless/ath/ath11k/core.h        |  17 +++
+ drivers/net/wireless/ath/ath11k/dp.c          |   6 +-
+ drivers/net/wireless/ath/ath11k/htc.c         |  11 ++
+ drivers/net/wireless/ath/ath11k/mac.c         |   6 ++
+ drivers/net/wireless/ath/ath11k/qmi.c         |  31 ++++++
+ drivers/net/wireless/ath/ath11k/qmi.h         |   5 +-
+ drivers/net/wireless/ath/ath11k/reg.c         |   5 +
+ drivers/power/supply/qcom_battmgr.c           | 102 +++++++++++++++++-
+ drivers/scsi/scsi_bsg.c                       |  14 +++
+ drivers/usb/dwc3/dwc3-qcom.c                  |  15 +++
+ fs/f2fs/super.c                               |  54 +++++++++-
+ fs/super.c                                    |  21 +++-
+ include/sound/pcm.h                           |   4 +
+ security/selinux/selinuxfs.c                  |  10 +-
+ sound/core/pcm_compat.c                       |  28 +++++
+ sound/core/pcm_native.c                       |  13 ++-
+ sound/soc/soc-pcm.c                           |  25 ++++-
+ 23 files changed, 572 insertions(+), 19 deletions(-)
+ create mode 100644 arch/arm64/boot/dts/qcom/sm7325-redwood-fingerprint.dtsi
+ create mode 100644 arch/arm64/boot/dts/qcom/sm7325-redwood-hwkm-v1.dtsi
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-redwood-fingerprint.dtsi b/arch/arm64/boot/dts/qcom/sm7325-redwood-fingerprint.dtsi
+new file mode 100644
+index 0000000000000..f37fc9b048f30
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sm7325-redwood-fingerprint.dtsi
+@@ -0,0 +1,40 @@
++// SPDX-License-Identifier: BSD-3-Clause
++/*
++ * redwood 6.18 (2026-11-21): side-mounted Goodix fingerprint sensor (captures run in the TEE; the kernel only
++ * handles power, reset and the interrupt: src/fingerprint-6.18 goodix_fp.ko + xiaomi_fp.ko).
++ * Supply: pm8350c LDO3, the only consumer on the daily 5.4 DT, fixed 3.3 V HPM there
++ * (logs/live-5.4/abl-fdt.dts:2727 pm8350c_l3 min=max=init 3300000 mode 4; fingerprint l3c_vdd-supply :21120).
++ * 3.304 V, not 3.300: pmic5_pldo is 1.504 V + 8 mV steps; 3.300 V is off-grid, the regulator core rejects it and the
++ * whole pm8350c RPMh device fails to probe (boot 2026-11-21 17:50: no UDC, "WAITING FOR USB"). 5.4 rounded it.
++ * Not called L3C: that label is the ABL overlay sink (sm7325-redwood-overlay-sink.dtsi).
++ * TLMM 34 (irq) and 43 (reset): only the disabled QUP8/QUP10 pin states also list them.
++ * Under &soc (named /soc in the accepted DTB) so the devices are soc:fingerprint_goodix and soc:xiaomi_fingerprint:
++ * libgf_hal.so opens /sys/bus/platform/devices/soc:xiaomi_fingerprint/ and the vendor genfs labels soc:fingerprint_goodix.
++ */
++
++&apps_rsc {
++	regulators-1 {
++		vreg_l3c_3p3: ldo3 {
++			regulator-name = "vreg_l3c_3p3";
++			regulator-min-microvolt = <3304000>;
++			regulator-max-microvolt = <3304000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++		};
++	};
++};
++
++&soc {
++	fingerprint_goodix {
++		compatible = "goodix,fingerprint";
++		irq-gpios = <&tlmm 34 GPIO_ACTIVE_HIGH>;
++		reset-gpios = <&tlmm 43 GPIO_ACTIVE_HIGH>;
++		l3c_vdd-supply = <&vreg_l3c_3p3>;
++		status = "okay";
++	};
++
++	xiaomi_fingerprint {
++		compatible = "xiaomi-fingerprint";
++		fingerprint,name = "xiaomi-fingerprint";
++		status = "okay";
++	};
++};
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-redwood-hwkm-v1.dtsi b/arch/arm64/boot/dts/qcom/sm7325-redwood-hwkm-v1.dtsi
+new file mode 100644
+index 0000000000000..ee8493775a3a8
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sm7325-redwood-hwkm-v1.dtsi
+@@ -0,0 +1,17 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * 2026-11-20: the HWKM v1 ICE setup of sm7325-xiaomi-redwood-hwkm-v1.dts as an include, so the full (DL) profile can
++ * have it too (first writable /data boot needs display + TEE + HWKM in one image). Same nodes, same values.
++ */
++#include "sm7325-redwood-hwkm-probe.dtsi"
++
++&ice {
++	compatible = "xiaomi,redwood-ice-hwkm-v1", "qcom,inline-crypto-engine";
++	reg = <0 0x01d88000 0 0x8000>, <0 0x01d90000 0 0x9000>;
++	reg-names = "ice", "hwkm_slave";
++	status = "okay";
++};
++
++&ufs_mem_hc {
++	qcom,ice = <&ice>;
++};
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 2630319306603..2dbb8a695872e 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -295,6 +295,13 @@ vreg_s7b_0p952: smps7 {
+ 			regulator-max-microvolt = <1120000>;
+ 		};
+ 
++		/* Redwood 2026-11-20: WCN6750 vdd-1.3-rfa (stock pm7325_s8, icnss2 votes 1.256-1.5 V) */
++		vreg_s8b_1p256: smps8 {
++			regulator-name = "vreg_s8b_1p256";
++			regulator-min-microvolt = <1256000>;
++			regulator-max-microvolt = <1500000>;
++		};
++
+ 		vdd_a_usbhs_3p1:
+ 		vreg_l2b_3p072: ldo2 {
+ 			regulator-name = "vreg_l2b_3p072";
+@@ -426,6 +433,10 @@ vol_up_n: vol-up-n-state {
+ 
+ /* m3h: WCN6750 Wi-Fi (ath11k_ahb) on top of WPSS; board data from the initramfs. */
+ &wifi {
++	/* Redwood 2026-11-20: stock icnss2 host-voted rails (ref/stock-dtb/dtb0.dts:1324-1329), used if ath11k.wlan_rails=1 */
++	vdd-cx-mx-supply = <&vreg_s7b_0p952>;
++	vdd-1.8-xo-supply = <&vreg_s1b_1p856>;
++	vdd-1.3-rfa-supply = <&vreg_s8b_1p256>;
+ 	status = "okay";
+ };
+ 
+diff --git a/arch/arm64/configs/redwood_m1.fragment b/arch/arm64/configs/redwood_m1.fragment
+index e5aabd67f2692..c3e4937f750a0 100644
+--- a/arch/arm64/configs/redwood_m1.fragment
++++ b/arch/arm64/configs/redwood_m1.fragment
+@@ -69,6 +69,7 @@ CONFIG_USB_CONFIGFS_ACM=y
+ CONFIG_USB_CONFIGFS_NCM=y
+ CONFIG_USB_F_ACM=y
+ CONFIG_USB_U_SERIAL=y
++CONFIG_U_SERIAL_CONSOLE=y
+ CONFIG_USB_F_NCM=y
+ CONFIG_USB_U_ETHER=y
+ 
+diff --git a/drivers/net/wireless/ath/ath11k/ahb.c b/drivers/net/wireless/ath/ath11k/ahb.c
+index 8dfe9b40c1262..be458eed79025 100644
+--- a/drivers/net/wireless/ath/ath11k/ahb.c
++++ b/drivers/net/wireless/ath/ath11k/ahb.c
+@@ -9,6 +9,7 @@
+ #include <linux/property.h>
+ #include <linux/of_device.h>
+ #include <linux/of.h>
++#include <linux/regulator/consumer.h>
+ #include <linux/of_reserved_mem.h>
+ #include <linux/dma-mapping.h>
+ #include <linux/iommu.h>
+@@ -401,11 +402,84 @@ static void ath11k_ahb_stop(struct ath11k_base *ab)
+ 	ath11k_ce_cleanup_pipes(ab);
+ }
+ 
++/*
++ * Redwood (2026-11-20, Wi-Fi low-power freeze): the stock icnss2 host votes three WCN6750 rails before it maps and
++ * touches the WLAN register space (ref/stock-dtb/dtb0.dts:1324-1329, src/vajra-5.4/drivers/soc/qcom/icnss2/power.c):
++ * vdd-cx-mx = pm7325 S7 0.824-1.12 V, vdd-1.8-xo = S1 1.872-2.04 V, vdd-1.3-rfa = S8 1.256-1.5 V. Upstream ath11k
++ * votes none; boot 17:53 froze inside firmware_ready (first CE/MMIO access) after a WPSS cold boot.
++ * ath11k.wlan_rails=1 votes them before every WPSS boot and drops them after every WPSS shutdown (0 = upstream).
++ */
++static bool ath11k_wlan_rails;
++module_param_named(wlan_rails, ath11k_wlan_rails, bool, 0644);
++MODULE_PARM_DESC(wlan_rails, "WCN6750: host-vote the stock WLAN rails (cx-mx, 1.8-xo, 1.3-rfa) around WPSS boot");
++
++static const struct { const char *name; int min_uv, max_uv; } rw_rails[] = {
++	{ "vdd-cx-mx", 824000, 1120000 },
++	{ "vdd-1.8-xo", 1872000, 2040000 },
++	{ "vdd-1.3-rfa", 1256000, 1500000 },
++};
++static struct regulator *rw_reg[ARRAY_SIZE(rw_rails)];
++static bool rw_rails_on;
++
++static void ath11k_ahb_rails_off(struct ath11k_base *ab)
++{
++	int i;
++
++	if (!rw_rails_on)
++		return;
++	for (i = ARRAY_SIZE(rw_rails) - 1; i >= 0; i--) {
++		if (IS_ERR_OR_NULL(rw_reg[i]))
++			continue;
++		regulator_disable(rw_reg[i]);
++		regulator_set_voltage(rw_reg[i], 0, rw_rails[i].max_uv);
++	}
++	rw_rails_on = false;
++	ath11k_warn(ab, "redwood: WLAN rails released\n");
++}
++
++static void ath11k_ahb_rails_on(struct ath11k_base *ab)
++{
++	int i, ret, n = 0;
++
++	if (rw_rails_on || !ath11k_wlan_rails || ab->hw_rev != ATH11K_HW_WCN6750_HW10)
++		return;
++	for (i = 0; i < ARRAY_SIZE(rw_rails); i++) {
++		if (!rw_reg[i]) {
++			rw_reg[i] = devm_regulator_get_optional(ab->dev, rw_rails[i].name);
++			if (IS_ERR(rw_reg[i]))
++				ath11k_warn(ab, "redwood: no %s-supply: %ld\n", rw_rails[i].name, PTR_ERR(rw_reg[i]));
++		}
++		if (IS_ERR(rw_reg[i]))
++			continue;
++		ret = regulator_set_voltage(rw_reg[i], rw_rails[i].min_uv, rw_rails[i].max_uv);
++		if (!ret)
++			ret = regulator_enable(rw_reg[i]);
++		if (ret) {
++			ath11k_warn(ab, "redwood: %s vote failed: %d\n", rw_rails[i].name, ret);
++			regulator_set_voltage(rw_reg[i], 0, rw_rails[i].max_uv);
++			rw_reg[i] = ERR_PTR(ret);	/* skip it (also in rails_off) */
++			continue;
++		}
++		n++;
++	}
++	rw_rails_on = true;
++	ath11k_warn(ab, "redwood: WLAN rails voted (%d of %zu)\n", n, ARRAY_SIZE(rw_rails));
++}
++
++static void ath11k_ahb_lp_rails(struct ath11k_base *ab, bool on)
++{
++	if (on)
++		ath11k_ahb_rails_on(ab);
++	else
++		ath11k_ahb_rails_off(ab);
++}
++
+ static int ath11k_ahb_power_up(struct ath11k_base *ab)
+ {
+ 	struct ath11k_ahb *ab_ahb = ath11k_ahb_priv(ab);
+ 	int ret;
+ 
++	ath11k_ahb_rails_on(ab);
+ 	ret = rproc_boot(ab_ahb->tgt_rproc);
+ 	if (ret)
+ 		ath11k_err(ab, "failed to boot the remote processor Q6\n");
+@@ -418,6 +492,7 @@ static void ath11k_ahb_power_down(struct ath11k_base *ab, bool is_suspend)
+ 	struct ath11k_ahb *ab_ahb = ath11k_ahb_priv(ab);
+ 
+ 	rproc_shutdown(ab_ahb->tgt_rproc);
++	ath11k_ahb_rails_off(ab);
+ }
+ 
+ static void ath11k_ahb_init_qmi_ce_config(struct ath11k_base *ab)
+@@ -1146,6 +1221,7 @@ static int ath11k_ahb_probe(struct platform_device *pdev)
+ 	}
+ 
+ 	ab->hif.ops = hif_ops;
++	ab->lp_rails = ath11k_ahb_lp_rails;
+ 	ab->pdev = pdev;
+ 	ab->hw_rev = hw_rev;
+ 	ab->fw_mode = ATH11K_FIRMWARE_MODE_NORMAL;
+diff --git a/drivers/net/wireless/ath/ath11k/core.c b/drivers/net/wireless/ath/ath11k/core.c
+index 9e701125221b0..b5a2f70eda60c 100644
+--- a/drivers/net/wireless/ath/ath11k/core.c
++++ b/drivers/net/wireless/ath/ath11k/core.c
+@@ -23,6 +23,11 @@
+ unsigned int ath11k_debug_mask;
+ EXPORT_SYMBOL(ath11k_debug_mask);
+ module_param_named(debug_mask, ath11k_debug_mask, uint, 0644);
++
++/* redwood 6.18: factory MAC "xx:xx:xx:xx:xx:xx", used only when DT and firmware give none (mac.c) */
++char *ath11k_redwood_mac;
++module_param_named(redwood_mac, ath11k_redwood_mac, charp, 0644);
++MODULE_PARM_DESC(redwood_mac, "Wi-Fi MAC when DT and firmware give none (redwood)");
+ MODULE_PARM_DESC(debug_mask, "Debugging mask");
+ 
+ /* Redwood 2026-11-20: WCN6750 low-power mode when all radios are down (port of the idea in
+@@ -35,9 +40,19 @@ bool ath11k_lowpower;
+  * on after MODE OFF hung the SoC (boot 2026-11-20 07:13); with it 6/6 cycles and a plugged s2idle
+  * passed (boot 07:33). Trace with ath11k.debug_mask=0x2 (ATH11K_DBG_BOOT).
+  */
+-#define LP_STEP(ab, s) do { ath11k_dbg(ab, ATH11K_DBG_BOOT, "lp step: %s\n", s); msleep(30); } while (0)
++#define LP_STEP(ab, s) do { ath11k_dbg(ab, ATH11K_DBG_BOOT, "lp step: %s\n", s); ath11k_lpmark(ab, "step: %s", s); msleep(30); } while (0)
+ module_param_named(lowpower, ath11k_lowpower, bool, 0644);
+ MODULE_PARM_DESC(lowpower, "WCN6750: firmware MODE OFF while all radios are down");
++unsigned int ath11k_wlan_en_delay_ms;
++module_param_named(wlan_en_delay_ms, ath11k_wlan_en_delay_ms, uint, 0644);
++MODULE_PARM_DESC(wlan_en_delay_ms, "WCN6750: WLAN_EN delay sent in HOST_CAP (TLV 0x2b, stock 1000; 0 = not sent)");
++unsigned int ath11k_lp_bdf_delay_ms;
++module_param_named(lp_bdf_delay_ms, ath11k_lp_bdf_delay_ms, uint, 0644);
++MODULE_PARM_DESC(lp_bdf_delay_ms, "WCN6750 low power: host sleep before the BDF download of a cold boot (0 = none)");
++unsigned int ath11k_lp_cycle;
++unsigned int ath11k_lowpower_mode = 1;
++module_param_named(lowpower_mode, ath11k_lowpower_mode, uint, 0644);
++MODULE_PARM_DESC(lowpower_mode, "WCN6750 low power: 1 = WPSS off/cold boot, 2 = WPSS stays on (MODE OFF + rails off)");
+ 
+ static unsigned int ath11k_crypto_mode;
+ module_param_named(crypto_mode, ath11k_crypto_mode, uint, 0644);
+@@ -2296,11 +2311,13 @@ int ath11k_core_qmi_firmware_ready(struct ath11k_base *ab)
+ 		goto err_dp_free;
+ 	}
+ 
++	ath11k_lpmark(ab, "core_start done");
+ 	ret = ath11k_core_pdev_create(ab);
+ 	if (ret) {
+ 		ath11k_err(ab, "failed to create pdev core: %d\n", ret);
+ 		goto err_core_stop;
+ 	}
++	ath11k_lpmark(ab, "pdev_create done, irq enable");
+ 	ath11k_hif_irq_enable(ab);
+ 	mutex_unlock(&ab->core_lock);
+ 
+@@ -2386,6 +2403,9 @@ void ath11k_core_lowpower_enter(struct ath11k_base *ab)
+ 	    ath11k_core_any_pdevs_on(ab))
+ 		return;
+ 
++	/* fix D: block every other sender before the teardown starts */
++	WRITE_ONCE(ab->lp_owner, current);
++	WRITE_ONCE(ab->lowpower_off, true);
+ 	mutex_lock(&ab->core_lock);
+ 	LP_STEP(ab, "enter: spectral deinit");
+ 	ath11k_spectral_deinit(ab);
+@@ -2407,8 +2427,19 @@ void ath11k_core_lowpower_enter(struct ath11k_base *ab)
+ 	ath11k_hal_srng_clear(ab);
+ 	ab->lowpower_off = true;
+ 	ab->lowpower_server_gone = false;
++	ab->lowpower_mode_used = ath11k_lowpower_mode == 2 ? 2 : 1;
++	if (ab->lowpower_mode_used == 2) {
++		/* stock idle shutdown: firmware in MODE OFF, WPSS keeps running, host WLAN rails dropped */
++		LP_STEP(ab, "enter: mode 2, rails off, WPSS kept on");
++		if (ab->lp_rails)
++			ab->lp_rails(ab, false);
++		WRITE_ONCE(ab->lp_owner, NULL);
++		ath11k_info(ab, "low power: MODE OFF, WPSS kept on (all radios down, mode 2)\n");
++		return;
++	}
+ 	LP_STEP(ab, "enter: wpss shutdown");
+ 	ath11k_hif_power_down(ab, false);
++	WRITE_ONCE(ab->lp_owner, NULL);
+ 	ath11k_info(ab, "low power: WPSS off (all radios down)\n");
+ }
+ 
+@@ -2421,14 +2452,24 @@ int ath11k_core_lowpower_exit(struct ath11k_base *ab)
+ 	if (!ab->lowpower_off)
+ 		return 0;
+ 
+-	/* let the QMI SERVER_EXIT of the shutdown be handled first */
+-	for (i = 0; i < 100 && !ab->lowpower_server_gone; i++)
++	/* let the QMI SERVER_EXIT of the shutdown be handled first (mode 1 only: in mode 2 WPSS never went down) */
++	for (i = 0; ab->lowpower_mode_used != 2 && i < 100 && !ab->lowpower_server_gone; i++)
+ 		msleep(20);
+ 
++	WRITE_ONCE(ab->lp_owner, current);
+ 	ab->lowpower_restarting = true;
++	ath11k_lp_cycle++;
++	ath11k_lpmark(ab, "exit start (server_gone %d, en_delay %u, bdf_delay %u)", ab->lowpower_server_gone,
++		      ath11k_wlan_en_delay_ms, ath11k_lp_bdf_delay_ms);
+ 	if (!ab->lowpower_server_gone) {
+-		/* someone else still holds a WPSS power reference: firmware kept running in MODE OFF */
+-		ath11k_warn(ab, "low power: WPSS still up, mission restart in place\n");
++		/* mode 2, or someone else still holds a WPSS power reference: firmware kept running in MODE OFF */
++		if (ab->lowpower_mode_used == 2) {
++			if (ab->lp_rails)
++				ab->lp_rails(ab, true);
++			LP_STEP(ab, "exit: mode 2, rails on, mission mode in place");
++		} else {
++			ath11k_warn(ab, "low power: WPSS still up, mission restart in place\n");
++		}
+ 		goto fw_ready;
+ 	}
+ 	reinit_completion(&ab->lowpower_ready);
+@@ -2438,7 +2479,9 @@ int ath11k_core_lowpower_exit(struct ath11k_base *ab)
+ 		ath11k_err(ab, "low power: WPSS boot failed: %d\n", ret);
+ 		goto out;
+ 	}
++	ath11k_lpmark(ab, "wpss boot returned");
+ 	left = wait_for_completion_timeout(&ab->lowpower_ready, 20 * HZ);
++	ath11k_lpmark(ab, "fw_init_done wait left %lu", left);
+ 	if (!left) {
+ 		ath11k_err(ab, "low power: no FW_INIT_DONE after WPSS boot\n");
+ 		ret = -ETIMEDOUT;
+@@ -2450,16 +2493,38 @@ int ath11k_core_lowpower_exit(struct ath11k_base *ab)
+ 	clear_bit(ATH11K_FLAG_CRASH_FLUSH, &ab->dev_flags);
+ 	LP_STEP(ab, "exit: firmware ready (mission start + core start)");
+ 	ret = ath11k_core_qmi_firmware_ready(ab);
++	ath11k_lpmark(ab, "firmware_ready rc %d", ret);
+ 	if (!ret)
+ 		clear_bit(ATH11K_FLAG_RECOVERY, &ab->dev_flags);
+ out:
+ 	ab->lowpower_restarting = false;
+-	ab->lowpower_off = false;
+ 	if (ret) {
+-		ath11k_err(ab, "low power: re-init failed: %d\n", ret);
++		/* fix D: the WLAN side is not usable: stay "off" so no other thread touches it; the next
++		 * mac80211 start retries the exit */
++		WRITE_ONCE(ab->lp_owner, NULL);
++		ath11k_err(ab, "low power: re-init failed: %d (sends stay blocked, next start retries)\n", ret);
+ 		return ret;
+ 	}
++	WRITE_ONCE(ab->lowpower_off, false);
++	WRITE_ONCE(ab->lp_owner, NULL);
+ 	ath11k_info(ab, "low power: WPSS back, mission mode\n");
++
++	/* The cold-booted firmware starts at its board default country; the mac
++	 * state goes OFF -> ON here (not RESTARTED), so reconfig_complete does not
++	 * send the user's country again. Do it here.
++	 */
++	if (ab->hw_params.current_cc_support) {
++		struct ath11k *ar = ab->pdevs[0].ar;
++
++		if (ar && ar->alpha2[0] != 0 && ar->alpha2[1] != 0) {
++			ret = ath11k_reg_set_cc(ar);
++			if (ret)
++				ath11k_warn(ab, "low power: failed to set country code: %d\n", ret);
++			else
++				ath11k_info(ab, "low power: country %c%c sent again\n",
++					    ar->alpha2[0], ar->alpha2[1]);
++		}
++	}
+ 	return 0;
+ }
+ 
+diff --git a/drivers/net/wireless/ath/ath11k/core.h b/drivers/net/wireless/ath/ath11k/core.h
+index 614b089151d07..c2526672d1f1b 100644
+--- a/drivers/net/wireless/ath/ath11k/core.h
++++ b/drivers/net/wireless/ath/ath11k/core.h
+@@ -58,6 +58,7 @@
+ #define ATH11K_SMBIOS_BDF_EXT_MAGIC "BDF_"
+ 
+ extern unsigned int ath11k_frame_mode;
++extern char *ath11k_redwood_mac;
+ extern bool ath11k_ftm_mode;
+ 
+ #define ATH11K_SCAN_TIMEOUT_HZ (20 * HZ)
+@@ -1014,6 +1015,12 @@ struct ath11k_base {
+ 	bool lowpower_off;
+ 	bool lowpower_restarting;
+ 	bool lowpower_server_gone;
++	/* Redwood 2026-11-20 21:25: lowpower_mode 2 keeps WPSS running (MODE OFF + WLAN rails off only, like stock idle
++	 * shutdown and the Qualcomm 2023 series); set by ath11k_ahb, NULL elsewhere */
++	unsigned int lowpower_mode_used;
++	/* fix D (21:38): while the WLAN side is down or coming up, only this task may send to the firmware */
++	struct task_struct *lp_owner;
++	void (*lp_rails)(struct ath11k_base *ab, bool on);
+ 	struct completion lowpower_ready;
+ 	struct completion recovery_start;
+ 	/* continuous recovery fail count */
+@@ -1256,6 +1263,16 @@ extern const struct ce_pipe_config ath11k_target_ce_config_wlan_qcn9074[];
+ extern const struct service_to_pipe ath11k_target_service_to_ce_map_wlan_qcn9074[];
+ int ath11k_core_qmi_firmware_ready(struct ath11k_base *ab);
+ extern bool ath11k_lowpower;
++/* Redwood 2026-11-20 Wi-Fi LP freeze hunt: stock WLAN_EN delay (HOST_CAP TLV 0x2b), host delay before BDF, and
++ * boundary markers at warn level (reach the console = the 5.4 "pmsg" pstore file after a reset). */
++extern unsigned int ath11k_wlan_en_delay_ms;
++extern unsigned int ath11k_lp_bdf_delay_ms;
++extern unsigned int ath11k_lp_cycle;
++extern unsigned int ath11k_lowpower_mode;
++#define ath11k_lpmark(ab, fmt, ...) do {						\
++	if ((ab)->lowpower_restarting)							\
++		ath11k_warn(ab, "LPMARK c%u " fmt "\n", ath11k_lp_cycle, ##__VA_ARGS__);	\
++} while (0)
+ bool ath11k_core_any_pdevs_on(struct ath11k_base *ab);
+ void ath11k_core_lowpower_enter(struct ath11k_base *ab);
+ int ath11k_core_lowpower_exit(struct ath11k_base *ab);
+diff --git a/drivers/net/wireless/ath/ath11k/dp.c b/drivers/net/wireless/ath/ath11k/dp.c
+index 68c7ef190780a..27d17eb4595e3 100644
+--- a/drivers/net/wireless/ath/ath11k/dp.c
++++ b/drivers/net/wireless/ath/ath11k/dp.c
+@@ -1041,7 +1041,7 @@ void ath11k_dp_free(struct ath11k_base *ab)
+ 			     ath11k_dp_tx_pending_cleanup, ab);
+ 		idr_destroy(&dp->tx_ring[i].txbuf_idr);
+ 		spin_unlock_bh(&dp->tx_ring[i].tx_idr_lock);
+-		kfree(dp->tx_ring[i].tx_status);
++		kvfree(dp->tx_ring[i].tx_status);
+ 		dp->tx_ring[i].tx_status = NULL;
+ 	}
+ 
+@@ -1094,7 +1094,9 @@ int ath11k_dp_alloc(struct ath11k_base *ab)
+ 
+ 		dp->tx_ring[i].tx_status_head = 0;
+ 		dp->tx_ring[i].tx_status_tail = DP_TX_COMP_RING_SIZE - 1;
+-		dp->tx_ring[i].tx_status = kmalloc(size, GFP_KERNEL);
++		/* Redwood 2026-11-20: 1 MiB, CPU-only copy ring; kvmalloc so Wi-Fi on does not need an order-8 block
++		 * (boot 21:27 cycle 2: page allocation failure order:8 -> failed to init DP: -12) */
++		dp->tx_ring[i].tx_status = kvmalloc(size, GFP_KERNEL);
+ 		if (!dp->tx_ring[i].tx_status) {
+ 			ret = -ENOMEM;
+ 			goto fail_cmn_srng_cleanup;
+diff --git a/drivers/net/wireless/ath/ath11k/htc.c b/drivers/net/wireless/ath/ath11k/htc.c
+index 4571d01cc33d3..a480a83db5b82 100644
+--- a/drivers/net/wireless/ath/ath11k/htc.c
++++ b/drivers/net/wireless/ath/ath11k/htc.c
+@@ -84,6 +84,17 @@ int ath11k_htc_send(struct ath11k_htc *htc,
+ 	bool credit_flow_enabled = (ab->hw_params.credit_flow &&
+ 				    ep->tx_credit_flow_enabled);
+ 
++	/*
++	 * Redwood fix D (2026-11-20): boot 21:27 died with an SError in this function, called from a Wi-Fi HAL binder
++	 * thread while the WLAN side was in low power (MODE OFF / WPSS off) after a failed re-init. A CE register access
++	 * to an unpowered/uninitialised WLAN block is a bus error (SError or a full SoC hang). While low power is active
++	 * only the task doing the enter/exit sequence may send.
++	 */
++	if (READ_ONCE(ab->lowpower_off) && READ_ONCE(ab->lp_owner) != current) {
++		ath11k_warn(ab, "redwood: htc send refused while low power (eid %d)\n", eid);
++		return -ESHUTDOWN;
++	}
++
+ 	if (eid >= ATH11K_HTC_EP_COUNT) {
+ 		ath11k_warn(ab, "Invalid endpoint id: %d\n", eid);
+ 		return -ENOENT;
+diff --git a/drivers/net/wireless/ath/ath11k/mac.c b/drivers/net/wireless/ath/ath11k/mac.c
+index dce95706a4f67..bb2c3ec5eeab1 100644
+--- a/drivers/net/wireless/ath/ath11k/mac.c
++++ b/drivers/net/wireless/ath/ath11k/mac.c
+@@ -10535,6 +10535,12 @@ int ath11k_mac_register(struct ath11k_base *ab)
+ 		return ret;
+ 
+ 	device_get_mac_address(ab->dev, mac_addr);
++	/* redwood 6.18: no MAC in DT and the WCN6750 firmware reports zeros; take the factory MAC (from the modem NV,
++	 * /data/vendor/mac_addr/wlan.mac) that userspace wrote to ath11k.redwood_mac before binding the device.
++	 */
++	if (is_zero_ether_addr(mac_addr) && ath11k_redwood_mac && ath11k_redwood_mac[0] &&
++	    !mac_pton(ath11k_redwood_mac, mac_addr))
++		eth_zero_addr(mac_addr);
+ 
+ 	for (i = 0; i < ab->num_radios; i++) {
+ 		pdev = &ab->pdevs[i];
+diff --git a/drivers/net/wireless/ath/ath11k/qmi.c b/drivers/net/wireless/ath/ath11k/qmi.c
+index 593388ad4a0cc..275471dc4b69a 100644
+--- a/drivers/net/wireless/ath/ath11k/qmi.c
++++ b/drivers/net/wireless/ath/ath11k/qmi.c
+@@ -275,6 +275,24 @@ static const struct qmi_elem_info qmi_wlanfw_host_cap_req_msg_v01_ei[] = {
+ 		.offset		= offsetof(struct qmi_wlanfw_host_cap_req_msg_v01,
+ 					   mem_cfg_mode),
+ 	},
++	{
++		.data_type	= QMI_OPT_FLAG,
++		.elem_len	= 1,
++		.elem_size	= sizeof(u8),
++		.array_type	= NO_ARRAY,
++		.tlv_type	= 0x2B,
++		.offset		= offsetof(struct qmi_wlanfw_host_cap_req_msg_v01,
++					   wlan_enable_delay_valid),
++	},
++	{
++		.data_type	= QMI_UNSIGNED_4_BYTE,
++		.elem_len	= 1,
++		.elem_size	= sizeof(u32),
++		.array_type	= NO_ARRAY,
++		.tlv_type	= 0x2B,
++		.offset		= offsetof(struct qmi_wlanfw_host_cap_req_msg_v01,
++					   wlan_enable_delay),
++	},
+ 	{
+ 		.data_type	= QMI_EOTI,
+ 		.array_type	= NO_ARRAY,
+@@ -1722,6 +1740,11 @@ int ath11k_qmi_host_cap_send(struct ath11k_base *ab)
+ 	req.num_clients = 1;
+ 	req.mem_cfg_mode = ab->qmi.target_mem_mode;
+ 	req.mem_cfg_mode_valid = 1;
++	if (ab->hw_rev == ATH11K_HW_WCN6750_HW10 && ath11k_wlan_en_delay_ms >= 100) {
++		req.wlan_enable_delay_valid = 1;
++		req.wlan_enable_delay = ath11k_wlan_en_delay_ms;
++	}
++	ath11k_lpmark(ab, "host_cap (wlan_enable_delay %u)", req.wlan_enable_delay_valid ? req.wlan_enable_delay : 0);
+ 	req.bdf_support_valid = 1;
+ 	req.bdf_support = 1;
+ 
+@@ -2965,6 +2988,7 @@ static int ath11k_qmi_event_load_bdf(struct ath11k_qmi *qmi)
+ 	int ret;
+ 
+ 	ret = ath11k_qmi_request_target_cap(ab);
++	ath11k_lpmark(ab, "target_cap rc %d", ret);
+ 	if (ret < 0) {
+ 		ath11k_warn(ab, "failed to request qmi target capabilities: %d\n",
+ 			    ret);
+@@ -2972,15 +2996,20 @@ static int ath11k_qmi_event_load_bdf(struct ath11k_qmi *qmi)
+ 	}
+ 
+ 	ret = ath11k_qmi_request_device_info(ab);
++	ath11k_lpmark(ab, "device_info rc %d bar %pK", ret, ab->mem);
+ 	if (ret < 0) {
+ 		ath11k_warn(ab, "failed to request qmi device info: %d\n", ret);
+ 		return ret;
+ 	}
+ 
++	if (ab->lowpower_restarting && ath11k_lp_bdf_delay_ms)
++		msleep(ath11k_lp_bdf_delay_ms);
+ 	if (ab->hw_params.supports_regdb)
+ 		ath11k_qmi_load_bdf_qmi(ab, true);
++	ath11k_lpmark(ab, "regdb done");
+ 
+ 	ret = ath11k_qmi_load_bdf_qmi(ab, false);
++	ath11k_lpmark(ab, "bdf done rc %d", ret);
+ 	if (ret < 0) {
+ 		ath11k_warn(ab, "failed to load board data file: %d\n", ret);
+ 		return ret;
+@@ -3257,6 +3286,7 @@ static void ath11k_qmi_driver_event_work(struct work_struct *work)
+ 			}
+ 
+ 			ret = ath11k_qmi_wlanfw_m3_info_send(ab);
++			ath11k_lpmark(ab, "m3 info rc %d", ret);
+ 			if (ret < 0) {
+ 				ath11k_warn(ab,
+ 					    "failed to send qmi m3 info req: %d\n", ret);
+@@ -3265,6 +3295,7 @@ static void ath11k_qmi_driver_event_work(struct work_struct *work)
+ 
+ 			break;
+ 		case ATH11K_QMI_EVENT_FW_INIT_DONE:
++			ath11k_lpmark(ab, "FW_INIT_DONE event");
+ 			clear_bit(ATH11K_FLAG_QMI_FAIL, &ab->dev_flags);
+ 			if (ab->lowpower_restarting) {
+ 				complete(&ab->lowpower_ready);
+diff --git a/drivers/net/wireless/ath/ath11k/qmi.h b/drivers/net/wireless/ath/ath11k/qmi.h
+index 7968ab122b65d..f72c6a8bb4ab3 100644
+--- a/drivers/net/wireless/ath/ath11k/qmi.h
++++ b/drivers/net/wireless/ath/ath11k/qmi.h
+@@ -147,7 +147,7 @@ struct ath11k_qmi {
+ 	wait_queue_head_t cold_boot_waitq;
+ };
+ 
+-#define QMI_WLANFW_HOST_CAP_REQ_MSG_V01_MAX_LEN		261
++#define QMI_WLANFW_HOST_CAP_REQ_MSG_V01_MAX_LEN		268	/* +7: Redwood TLV 0x2b */
+ #define QMI_WLANFW_HOST_CAP_REQ_V01			0x0034
+ #define QMI_WLANFW_HOST_CAP_RESP_MSG_V01_MAX_LEN	7
+ #define QMI_WLFW_HOST_CAP_RESP_V01			0x0034
+@@ -187,6 +187,9 @@ struct qmi_wlanfw_host_cap_req_msg_v01 {
+ 	u32 mem_bucket;
+ 	u8 mem_cfg_mode_valid;
+ 	u8 mem_cfg_mode;
++	/* Redwood: vendor WLFW TLV 0x2b, the stock icnss2 sends 1000 ms (init.vendor.wlan.rc wlan_en_delay) */
++	u8 wlan_enable_delay_valid;
++	u32 wlan_enable_delay;
+ };
+ 
+ struct qmi_wlanfw_host_cap_resp_msg_v01 {
+diff --git a/drivers/net/wireless/ath/ath11k/reg.c b/drivers/net/wireless/ath/ath11k/reg.c
+index 49b79648752cf..2433103da0899 100644
+--- a/drivers/net/wireless/ath/ath11k/reg.c
++++ b/drivers/net/wireless/ath/ath11k/reg.c
+@@ -902,6 +902,11 @@ int ath11k_reg_handle_chan_list(struct ath11k_base *ab,
+ 	if (test_bit(ATH11K_FLAG_RECOVERY, &ab->dev_flags) &&
+ 	    ab->default_regd[pdev_idx]) {
+ 		spin_unlock_bh(&ab->base_lock);
++		/* Redwood: the planned WPSS cold boot of the low-power mode keeps the
++		 * default regd; the country code is sent again after the restart.
++		 */
++		if (ab->lowpower_restarting)
++			return 0;
+ 		goto retfail;
+ 	}
+ 	spin_unlock_bh(&ab->base_lock);
+diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_battmgr.c
+index 499fa43fe12dc..0c798adb1a2fc 100644
+--- a/drivers/power/supply/qcom_battmgr.c
++++ b/drivers/power/supply/qcom_battmgr.c
+@@ -5,6 +5,7 @@
+  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+  */
+ #include <linux/auxiliary_bus.h>
++#include <linux/device.h>
+ #include <linux/module.h>
+ #include <linux/mutex.h>
+ #include <linux/nvmem-consumer.h>
+@@ -330,6 +331,10 @@ struct qcom_battmgr {
+ 
+ 	int error;
+ 	struct completion ack;
++	struct completion xm_ack;
++	u32 xm_pending;
++	u32 xm_value;
++	int xm_error;
+ 
+ 	bool service_up;
+ 
+@@ -348,6 +353,73 @@ struct qcom_battmgr {
+ 	struct mutex lock;
+ };
+ 
++#define BATTMGR_XM_PROPERTY_GET	0x50
++#define XM_PD_VERIFIED		59
++#define XM_FASTCHG_MODE		63
++#define XM_APDO_MAX		64
++
++static ssize_t qcom_battmgr_xm_show(struct device *dev,
++				   struct device_attribute *attr, char *buf)
++{
++	struct dev_ext_attribute *xm_attr =
++		container_of(attr, struct dev_ext_attribute, attr);
++	struct qcom_battmgr *battmgr = dev_get_drvdata(dev);
++	u32 property = (unsigned long)xm_attr->var;
++	struct qcom_battmgr_property_request request = {
++		.hdr.owner = cpu_to_le32(PMIC_GLINK_OWNER_BATTMGR),
++		.hdr.type = cpu_to_le32(PMIC_GLINK_REQ_RESP),
++		.hdr.opcode = cpu_to_le32(BATTMGR_XM_PROPERTY_GET),
++		.property = cpu_to_le32(property),
++	};
++	ssize_t ret;
++
++	mutex_lock(&battmgr->lock);
++	if (!READ_ONCE(battmgr->service_up)) {
++		ret = -ENOTCONN;
++		goto unlock;
++	}
++
++	reinit_completion(&battmgr->xm_ack);
++	WRITE_ONCE(battmgr->xm_pending, property);
++	ret = pmic_glink_send(battmgr->client, &request, sizeof(request));
++	if (ret >= 0) {
++		if (!wait_for_completion_timeout(&battmgr->xm_ack, HZ))
++			ret = -ETIMEDOUT;
++		else if (battmgr->xm_error)
++			ret = battmgr->xm_error;
++		else
++			ret = sysfs_emit(buf, "%u\n", battmgr->xm_value);
++	}
++	WRITE_ONCE(battmgr->xm_pending, 0);
++unlock:
++	mutex_unlock(&battmgr->lock);
++	return ret;
++}
++
++static struct dev_ext_attribute xm_pd_verified_attr = {
++	.attr = __ATTR(pd_verifed, 0444, qcom_battmgr_xm_show, NULL),
++	.var = (void *)XM_PD_VERIFIED,
++};
++static struct dev_ext_attribute xm_fastchg_mode_attr = {
++	.attr = __ATTR(fastchg_mode, 0444, qcom_battmgr_xm_show, NULL),
++	.var = (void *)XM_FASTCHG_MODE,
++};
++static struct dev_ext_attribute xm_apdo_max_attr = {
++	.attr = __ATTR(apdo_max, 0444, qcom_battmgr_xm_show, NULL),
++	.var = (void *)XM_APDO_MAX,
++};
++
++static struct attribute *qcom_battmgr_xm_attrs[] = {
++	&xm_pd_verified_attr.attr.attr,
++	&xm_fastchg_mode_attr.attr.attr,
++	&xm_apdo_max_attr.attr.attr,
++	NULL,
++};
++static const struct attribute_group qcom_battmgr_xm_group = {
++	.name = "xiaomi_charging",
++	.attrs = qcom_battmgr_xm_attrs,
++};
++
+ static int qcom_battmgr_request(struct qcom_battmgr *battmgr, void *data, size_t len)
+ {
+ 	unsigned long left;
+@@ -1590,11 +1662,25 @@ static void qcom_battmgr_sm8350_callback(struct qcom_battmgr *battmgr,
+ 
+ static void qcom_battmgr_callback(const void *data, size_t len, void *priv)
+ {
+-	const struct pmic_glink_hdr *hdr = data;
++	const struct qcom_battmgr_message *resp = data;
+ 	struct qcom_battmgr *battmgr = priv;
+-	unsigned int opcode = le32_to_cpu(hdr->opcode);
++	unsigned int opcode;
++	u32 pending;
+ 
+-	if (opcode == BATTMGR_NOTIFICATION)
++	if (len < sizeof(resp->hdr))
++		return;
++
++	opcode = le32_to_cpu(resp->hdr.opcode);
++	if (opcode == BATTMGR_XM_PROPERTY_GET) {
++		pending = READ_ONCE(battmgr->xm_pending);
++		if (!pending || len != sizeof(resp->hdr) + sizeof(resp->intval) ||
++		    le32_to_cpu(resp->intval.property) != pending)
++			return;
++
++		battmgr->xm_value = le32_to_cpu(resp->intval.value);
++		battmgr->xm_error = resp->intval.result ? -EIO : 0;
++		complete(&battmgr->xm_ack);
++	} else if (opcode == BATTMGR_NOTIFICATION)
+ 		qcom_battmgr_notification(battmgr, data, len);
+ 	else if (battmgr->variant == QCOM_BATTMGR_SC8280XP ||
+ 		 battmgr->variant == QCOM_BATTMGR_X1E80100)
+@@ -1613,7 +1699,9 @@ static void qcom_battmgr_enable_worker(struct work_struct *work)
+ 	};
+ 	int ret;
+ 
++	mutex_lock(&battmgr->lock);
+ 	ret = qcom_battmgr_request(battmgr, &req, sizeof(req));
++	mutex_unlock(&battmgr->lock);
+ 	if (ret)
+ 		dev_err(battmgr->dev, "failed to request power notifications\n");
+ }
+@@ -1669,6 +1757,7 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
+ 	INIT_WORK(&battmgr->enable_work, qcom_battmgr_enable_worker);
+ 	mutex_init(&battmgr->lock);
+ 	init_completion(&battmgr->ack);
++	init_completion(&battmgr->xm_ack);
+ 
+ 	match = of_match_device(qcom_battmgr_of_variants, dev->parent);
+ 	if (match)
+@@ -1740,6 +1829,13 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
+ 
+ 	pmic_glink_client_register(battmgr->client);
+ 
++	if (battmgr->xiaomi_bat_ids && battmgr->variant == QCOM_BATTMGR_SM8350) {
++		dev_set_drvdata(dev, battmgr);
++		ret = devm_device_add_group(dev, &qcom_battmgr_xm_group);
++		if (ret)
++			dev_warn(dev, "failed to register Xiaomi charging status: %d\n", ret);
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/drivers/scsi/scsi_bsg.c b/drivers/scsi/scsi_bsg.c
+index fa9cb4f4ae8a5..c21829a89169b 100644
+--- a/drivers/scsi/scsi_bsg.c
++++ b/drivers/scsi/scsi_bsg.c
+@@ -24,6 +24,16 @@ static bool redwood_rpmb_readonly = true;
+ module_param(redwood_rpmb_readonly, bool, 0444);
+ MODULE_PARM_DESC(redwood_rpmb_readonly, "Redwood: SCSI BSG passthrough read-only, RPMB reads only");
+ 
++/*
++ * 2026-11-20 (owner OK 22:58, first full-Android boot on the real /data): a TEE app writes RPMB at the end of
++ * boot. redwood_rpmb_allow_write=1 (cmdline only, 0444) additionally lets AUTHENTICATED DATA WRITE frames (0x0003)
++ * through; key programming (0x0001), write-protect config (0x0006) and everything else stay refused, and the rest
++ * of the guard (opcode allowlist, kernel copy) is unchanged. Every allowed write is logged.
++ */
++static bool redwood_rpmb_allow_write;
++module_param(redwood_rpmb_allow_write, bool, 0444);
++MODULE_PARM_DESC(redwood_rpmb_allow_write, "Redwood: with the RPMB guard on, also allow authenticated data writes (0x0003)");
++
+ static bool redwood_bsg_cmd_ok(const u8 *cdb)
+ {
+ 	switch (cdb[0]) {
+@@ -45,6 +55,10 @@ static int redwood_rpmb_frames_ok(const u8 *buf, unsigned int len)
+ 	for (off = 0; off < len; off += 512) {
+ 		u16 type = get_unaligned_be16(buf + off + 510);
+ 
++		if (type == 0x0003 && redwood_rpmb_allow_write) {
++			pr_info_ratelimited("redwood rpmb guard: ALLOWED authenticated data write (0x0003, %u bytes)\n", len);
++			continue;
++		}
+ 		if (type != 0x0002 && type != 0x0004 && type != 0x0005) {
+ 			pr_warn_ratelimited("redwood rpmb guard: refused RPMB request type 0x%04x (%u bytes)\n",
+ 					    type, len);
+diff --git a/drivers/usb/dwc3/dwc3-qcom.c b/drivers/usb/dwc3/dwc3-qcom.c
+index a23c3ebf03377..280ed3094ad11 100644
+--- a/drivers/usb/dwc3/dwc3-qcom.c
++++ b/drivers/usb/dwc3/dwc3-qcom.c
+@@ -857,6 +857,16 @@ static int dwc3_qcom_pm_suspend(struct device *dev)
+ 	return 0;
+ }
+ 
++/*
++ * redwood 2026-11-20 (item 5, boot 22:00): after a PLUGGED s2idle the UDC stayed "not attached" although the Type-C
++ * partner was still there; only a replug (role DEVICE -> NONE -> DEVICE: "vbus override on" + re-init) brought
++ * adb back. The QSCRATCH VBUS-valid override does not survive the power collapse: set it again on resume while the
++ * cable is in (role DEVICE).
++ */
++static bool redwood_resume_vbus = true;
++module_param(redwood_resume_vbus, bool, 0644);
++MODULE_PARM_DESC(redwood_resume_vbus, "Re-assert VBUS valid after system resume in the device role (default Y)");
++
+ static int dwc3_qcom_pm_resume(struct device *dev)
+ {
+ 	struct dwc3 *dwc = dev_get_drvdata(dev);
+@@ -868,6 +878,11 @@ static int dwc3_qcom_pm_resume(struct device *dev)
+ 	if (ret)
+ 		return ret;
+ 
++	if (redwood_resume_vbus && qcom->current_role == USB_ROLE_DEVICE) {
++		dwc3_qcom_vbus_override_enable(qcom, true);
++		dev_info(dev, "redwood: system resume in device role, vbus override re-asserted\n");
++	}
++
+ 	qcom->pm_suspended = false;
+ 
+ 	ret = dwc3_pm_resume(&qcom->dwc);
+diff --git a/fs/f2fs/super.c b/fs/f2fs/super.c
+index 02b4f0debb694..eb3158d62cff8 100644
+--- a/fs/f2fs/super.c
++++ b/fs/f2fs/super.c
+@@ -2863,6 +2863,38 @@ static int f2fs_enable_checkpoint(struct f2fs_sb_info *sbi)
+ 	return ret;
+ }
+ 
++/*
++ * Redwood (2026-11-20): the daily kernel of this phone is 5.4 and shares /data with this 6.18 kernel. A writable
++ * 6.18 mount must leave nothing that 5.4 cannot read. Fail closed: if the raw superblock has a feature bit 5.4 does
++ * not know (DEVICE_ALIAS, PACKED_SSA, ...) or COMPRESSION (the daily 5.4 config has no F2FS compression), or a
++ * geometry 5.4 rejects, the mount is forced read-only and a remount to rw is refused. Turn off with
++ * f2fs.redwood_54compat=0 on the command line only (0444).
++ */
++static bool redwood_54compat = true;
++module_param(redwood_54compat, bool, 0444);
++MODULE_PARM_DESC(redwood_54compat, "Redwood: allow rw only for F2FS images the daily 5.4 kernel can read (default Y)");
++
++#define REDWOOD_54_RW_FEATURES (F2FS_FEATURE_ENCRYPT | F2FS_FEATURE_BLKZONED | F2FS_FEATURE_ATOMIC_WRITE |	\
++	F2FS_FEATURE_EXTRA_ATTR | F2FS_FEATURE_PRJQUOTA | F2FS_FEATURE_INODE_CHKSUM |			\
++	F2FS_FEATURE_FLEXIBLE_INLINE_XATTR | F2FS_FEATURE_QUOTA_INO | F2FS_FEATURE_INODE_CRTIME |	\
++	F2FS_FEATURE_LOST_FOUND | F2FS_FEATURE_VERITY | F2FS_FEATURE_SB_CHKSUM | F2FS_FEATURE_CASEFOLD |	\
++	F2FS_FEATURE_RO)
++
++static const char *redwood_54_unsafe(struct f2fs_sb_info *sbi)
++{
++	struct f2fs_super_block *raw = F2FS_RAW_SUPER(sbi);
++	u32 feat = le32_to_cpu(raw->feature);
++
++	if (!redwood_54compat)
++		return NULL;
++	if (feat & ~REDWOOD_54_RW_FEATURES)
++		return "superblock feature the daily 5.4 kernel cannot use";
++	if (le32_to_cpu(raw->log_blocksize) != F2FS_BLKSIZE_BITS ||
++	    le32_to_cpu(raw->log_sectors_per_block) + le32_to_cpu(raw->log_sectorsize) != F2FS_BLKSIZE_BITS)
++		return "block geometry other than 4 KiB";
++	return NULL;
++}
++
+ static int __f2fs_remount(struct fs_context *fc, struct super_block *sb)
+ {
+ 	struct f2fs_sb_info *sbi = F2FS_SB(sb);
+@@ -2951,6 +2983,12 @@ static int __f2fs_remount(struct fs_context *fc, struct super_block *sb)
+ 		goto restore_opts;
+ 	}
+ 
++	if (f2fs_readonly(sb) && !(flags & SB_RDONLY) && redwood_54_unsafe(sbi)) {
++		f2fs_warn(sbi, "redwood 5.4-compat: %s: refusing remount rw", redwood_54_unsafe(sbi));
++		err = -EROFS;
++		goto restore_opts;
++	}
++
+ #ifdef CONFIG_QUOTA
+ 	if (!f2fs_readonly(sb) && (flags & SB_RDONLY)) {
+ 		err = dquot_suspend(sb, -1);
+@@ -3910,7 +3948,8 @@ static const struct fscrypt_operations f2fs_cryptops = {
+ 				  (int)offsetof(struct f2fs_inode_info, vfs_inode),
+ 	.needs_bounce_pages	= 1,
+ 	.has_32bit_inodes	= 1,
+-	.supports_subblock_data_units = 1,
++	/* Redwood: 5.4 rejects a nonzero log2_data_unit_size byte in v2 policies; keep new policies 5.4-readable */
++	.supports_subblock_data_units = 0,
+ 	.legacy_key_prefix	= "f2fs:",
+ 	.get_context		= f2fs_get_context,
+ 	.set_context		= f2fs_set_context,
+@@ -5264,6 +5303,19 @@ static int f2fs_fill_super(struct super_block *sb, struct fs_context *fc)
+ 		err = -EINVAL;
+ 		goto free_sb_buf;
+ 	}
++
++	if (redwood_54compat) {
++		const char *why = redwood_54_unsafe(sbi);
++
++		if (why && !f2fs_readonly(sb)) {
++			f2fs_warn(sbi, "redwood 5.4-compat: %s (features 0x%x): mounting READ-ONLY",
++				  why, le32_to_cpu(raw_super->feature));
++			sb->s_flags |= SB_RDONLY;
++		} else if (!why) {
++			f2fs_info(sbi, "redwood 5.4-compat: features 0x%x OK for rw",
++				  le32_to_cpu(raw_super->feature));
++		}
++	}
+ 	sbi->max_atc_write_bio_size = UINT_MAX;
+ 	sbi->max_atc_write_bio_entry_cnt = UINT_MAX;
+ 
+diff --git a/fs/super.c b/fs/super.c
+index b6291a8d9dc84..61b6cbf4795e0 100644
+--- a/fs/super.c
++++ b/fs/super.c
+@@ -1612,6 +1612,15 @@ const struct blk_holder_ops fs_holder_ops = {
+ };
+ EXPORT_SYMBOL_GPL(fs_holder_ops);
+ 
++/*
++ * Redwood 2026-11-20 (standalone 6.18 boot): rwlockinit makes every partition except userdata + metadata read-only.
++ * Android's fstab mounts persist (sensor registry the ADSP needs) read-write and got -EACCES, the ADSP sensor PD
++ * crashed, the SSR then killed the kernel (swr readl abort). redwood_ro_fallback=1 restores the old behaviour for a
++ * read-only block device: mount it READ-ONLY instead of failing. Nothing can be written either way.
++ */
++static bool redwood_ro_fallback;
++core_param(redwood_ro_fallback, redwood_ro_fallback, bool, 0444);
++
+ int setup_bdev_super(struct super_block *sb, int sb_flags,
+ 		struct fs_context *fc)
+ {
+@@ -1634,7 +1643,17 @@ int setup_bdev_super(struct super_block *sb, int sb_flags,
+ 	 */
+ 	if ((mode & BLK_OPEN_WRITE) && bdev_read_only(bdev)) {
+ 		bdev_fput(bdev_file);
+-		return -EACCES;
++		if (!redwood_ro_fallback)
++			return -EACCES;
++		mode &= ~BLK_OPEN_WRITE;
++		sb->s_flags |= SB_RDONLY;
++		if (fc)
++			fc->sb_flags |= SB_RDONLY;
++		bdev_file = bdev_file_open_by_dev(sb->s_dev, mode, sb, &fs_holder_ops);
++		if (IS_ERR(bdev_file))
++			return PTR_ERR(bdev_file);
++		bdev = file_bdev(bdev_file);
++		pr_warn("redwood: %pg is read-only, mounted read-only (%s)\n", bdev, fc ? fc->source : "");
+ 	}
+ 
+ 	/*
+diff --git a/include/sound/pcm.h b/include/sound/pcm.h
+index 21717f8fba3eb..d95759930ad1b 100644
+--- a/include/sound/pcm.h
++++ b/include/sound/pcm.h
+@@ -1600,4 +1600,8 @@ struct snd_pcm_status32 {
+ #define SNDRV_PCM_IOCTL_STATUS32	_IOR('A', 0x20, struct snd_pcm_status32)
+ #define SNDRV_PCM_IOCTL_STATUS_EXT32	_IOWR('A', 0x24, struct snd_pcm_status32)
+ 
++
++/* redwood 6.18: handler for 32-bit vendor 'U' PCM ioctls (sound/core/pcm_compat.c) */
++int snd_pcm_set_vendor_compat_ioctl(int (*fn)(struct snd_pcm_substream *substream, unsigned int cmd,
++					      void __user *arg));
+ #endif /* __SOUND_PCM_H */
+diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
+index 5dffd1ae51cdc..cb82e30a78a16 100644
+--- a/security/selinux/selinuxfs.c
++++ b/security/selinux/selinuxfs.c
+@@ -13,6 +13,7 @@
+  */
+ 
+ #include <linux/kernel.h>
++#include <linux/moduleparam.h>
+ #include <linux/pagemap.h>
+ #include <linux/page_size_compat.h>
+ #include <linux/slab.h>
+@@ -133,6 +134,10 @@ static ssize_t sel_read_enforce(struct file *filp, char __user *buf,
+ }
+ 
+ #ifdef CONFIG_SECURITY_SELINUX_DEVELOP
++static bool redwood_force_permissive = true;
++module_param(redwood_force_permissive, bool, 0444);
++MODULE_PARM_DESC(redwood_force_permissive, "Redwood test kernels: refuse enforcing (default Y; daily kernel: 0)");
++
+ static ssize_t sel_write_enforce(struct file *file, const char __user *buf,
+ 				 size_t count, loff_t *ppos)
+ 
+@@ -161,8 +166,11 @@ static ssize_t sel_write_enforce(struct file *file, const char __user *buf,
+ 	/*
+ 	 * redwood m4 test kernel: stay permissive. The ROM is a user build, its init ignores
+ 	 * androidboot.selinux and always asks for enforcing.
++	 * 2026-11-20: switchable for the daily kernel: selinux.redwood_force_permissive=0 on the command line (and no
++	 * enforcing=0) lets init switch to enforcing as on the stock kernel. Default stays Y for every test image.
+ 	 */
+-	new_value = false;
++	if (redwood_force_permissive)
++		new_value = false;
+ 
+ 	old_value = enforcing_enabled();
+ 	if (new_value != old_value) {
+diff --git a/sound/core/pcm_compat.c b/sound/core/pcm_compat.c
+index e86f68f1f23c1..a95f71f834975 100644
+--- a/sound/core/pcm_compat.c
++++ b/sound/core/pcm_compat.c
+@@ -548,6 +548,23 @@ enum {
+ #endif /* CONFIG_X86_X32_ABI */
+ };
+ 
++/*
++ * redwood 6.18 (2026-11-21): 32-bit QTI HALs (android.hardware.audio.service is ARM32 on redwood) send vendor 'U'
++ * ioctls (LSM / sound trigger) through compat. 5.4 passed them to substream->ops->compat_ioctl (CONFIG_AUDIO_QGKI);
++ * 6.18 has no such op, so the vendor driver registers a handler here. It returns -ENOIOCTLCMD for substreams that
++ * are not its own.
++ */
++static int (*snd_pcm_vendor_compat_ioctl)(struct snd_pcm_substream *substream, unsigned int cmd,
++					  void __user *arg);
++
++int snd_pcm_set_vendor_compat_ioctl(int (*fn)(struct snd_pcm_substream *substream, unsigned int cmd,
++					      void __user *arg))
++{
++	WRITE_ONCE(snd_pcm_vendor_compat_ioctl, fn);
++	return 0;
++}
++EXPORT_SYMBOL_GPL(snd_pcm_set_vendor_compat_ioctl);
++
+ static long snd_pcm_ioctl_compat(struct file *file, unsigned int cmd, unsigned long arg)
+ {
+ 	struct snd_pcm_file *pcm_file;
+@@ -568,6 +585,17 @@ static long snd_pcm_ioctl_compat(struct file *file, unsigned int cmd, unsigned l
+ 	 */
+ 	pcm_file->no_compat_mmap = 1;
+ 
++	if (_IOC_TYPE(cmd) == 'U') {
++		int (*fn)(struct snd_pcm_substream *, unsigned int, void __user *) =
++			READ_ONCE(snd_pcm_vendor_compat_ioctl);
++		int err = fn ? fn(substream, cmd, argp) : -ENOIOCTLCMD;
++
++		if (err != -ENOIOCTLCMD)
++			return err;
++		/* not a registered vendor substream: same layout as native (no pointers) or unsupported */
++		return snd_pcm_common_ioctl(file, substream, cmd, argp);
++	}
++
+ 	switch (cmd) {
+ 	case SNDRV_PCM_IOCTL_PVERSION:
+ 	case SNDRV_PCM_IOCTL_INFO:
+diff --git a/sound/core/pcm_native.c b/sound/core/pcm_native.c
+index 1b9f3f572f5c5..32e92d595fa17 100644
+--- a/sound/core/pcm_native.c
++++ b/sound/core/pcm_native.c
+@@ -3468,6 +3468,17 @@ static int snd_pcm_common_ioctl(struct file *file,
+ 		return snd_pcm_rewind_ioctl(substream, arg);
+ 	case SNDRV_PCM_IOCTL_FORWARD:
+ 		return snd_pcm_forward_ioctl(substream, arg);
++	default:
++		/*
++		 * redwood 6.18 (2026-11-21): QTI vendor PCM ioctls ('U': LSM / sound trigger, msm-lsm-client) go to the
++		 * driver, as CONFIG_AUDIO_QGKI's snd_user_ioctl() did on 5.4. Without it the sound trigger HAL's
++		 * SNDRV_LSM_SET_SESSION_DATA_V2 got -ENOTTY -> sys.audio.restart.hal -> endless audioserver restarts.
++		 */
++		if (_IOC_TYPE(cmd) == 'U') {
++			if (PCM_RUNTIME_CHECK(substream))
++				return -ENXIO;
++			return snd_pcm_ops_ioctl(substream, cmd, arg);
++		}
+ 	}
+ 	pcm_dbg(substream->pcm, "unknown ioctl = 0x%x\n", cmd);
+ 	return -ENOTTY;
+@@ -3480,7 +3491,7 @@ static long snd_pcm_ioctl(struct file *file, unsigned int cmd,
+ 
+ 	pcm_file = file->private_data;
+ 
+-	if (((cmd >> 8) & 0xff) != 'A')
++	if (((cmd >> 8) & 0xff) != 'A' && ((cmd >> 8) & 0xff) != 'U')	/* redwood: QTI 'U' ioctls */
+ 		return -ENOTTY;
+ 
+ 	return snd_pcm_common_ioctl(file, pcm_file->substream, cmd,
+diff --git a/sound/soc/soc-pcm.c b/sound/soc/soc-pcm.c
+index 99299364c9ba3..529518e5b1c8a 100644
+--- a/sound/soc/soc-pcm.c
++++ b/sound/soc/soc-pcm.c
+@@ -25,6 +25,15 @@
+ #include <sound/soc-dpcm.h>
+ #include <sound/soc-link.h>
+ #include <sound/initval.h>
++#include <linux/moduleparam.h>
++
++/*
++ * redwood 6.18: allow a DPCM FE to open with no BE connected yet (5.4 semantics;
++ * the check moves to prepare). snd_soc_core.redwood_fe_open_no_be=0 restores upstream.
++ */
++static bool redwood_fe_open_no_be = true;
++module_param(redwood_fe_open_no_be, bool, 0644);
++MODULE_PARM_DESC(redwood_fe_open_no_be, "redwood: allow DPCM FE open with no BE (check at prepare)");
+ 
+ #define soc_pcm_ret(rtd, ret) _soc_pcm_ret(rtd, __func__, ret)
+ static inline int _soc_pcm_ret(struct snd_soc_pcm_runtime *rtd,
+@@ -2510,6 +2519,14 @@ static int dpcm_fe_dai_prepare(struct snd_pcm_substream *substream)
+ 
+ 	dpcm_set_fe_update_state(fe, stream, SND_SOC_DPCM_UPDATE_FE);
+ 
++	/* redwood: the open-time BE check is relaxed, so check here as 5.4 did */
++	if (redwood_fe_open_no_be && list_empty(&fe->dpcm[stream].be_clients)) {
++		dev_err_ratelimited(fe->dev, "ASoC: no backend DAIs enabled for %s\n",
++				    fe->dai_link->name);
++		ret = -EINVAL;
++		goto out;
++	}
++
+ 	ret = dpcm_be_dai_prepare(fe, stream);
+ 	if (ret < 0)
+ 		goto out;
+@@ -2765,8 +2782,12 @@ static int dpcm_fe_dai_open(struct snd_pcm_substream *fe_substream)
+ 	/* calculate valid and active FE <-> BE dpcms */
+ 	dpcm_add_paths(fe, stream, &list);
+ 
+-	/* There is no point starting up this FE if there are no BEs. */
+-	if (list_empty(&fe->dpcm[stream].be_clients)) {
++	/*
++	 * There is no point starting up this FE if there are no BEs.
++	 * redwood: the QTI sound trigger HAL opens the LSM FE before it sets the
++	 * mixer route; 5.4 allowed that and refused only at prepare (below).
++	 */
++	if (list_empty(&fe->dpcm[stream].be_clients) && !redwood_fe_open_no_be) {
+ 		/* dev_err_once() for visibility, dev_dbg() for debugging UCM profiles. */
+ 		dev_err_once(fe->dev, "ASoC: no backend DAIs enabled for %s, possibly missing ALSA mixer-based routing or UCM profile\n",
+ 			     fe->dai_link->name);
+-- 
+2.56.1
+

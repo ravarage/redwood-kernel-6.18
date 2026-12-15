@@ -1,0 +1,81 @@
+commit a5fc2a1730f8e0d177e9c10a9ba66c65830f27a1
+Author: ravarage <ravyar_baban@hotmail.com>
+Date:   Sat Dec 12 19:18:37 2026 +0300
+
+    btfm: remove the channel after the AFE port stops, per-stream rate/direction, keep hw enabled while a port is open (#88)
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/slimbus/btfm_slim.c b/slimbus/btfm_slim.c
+index 16f149e..6b28c7c 100644
+--- a/slimbus/btfm_slim.c
++++ b/slimbus/btfm_slim.c
+@@ -125,7 +125,8 @@ int btfm_slim_enable_ch(struct btfmslim *btfmslim, struct btfmslim_ch *ch,
+ 		return ret;
+ 	}
+ 	chan->dai.sconfig.bps = btfmslim->bps;
+-	chan->dai.sconfig.direction = btfmslim->direction;
++	chan->dai.sconfig.direction = rxport ? SNDRV_PCM_STREAM_PLAYBACK :
++					       SNDRV_PCM_STREAM_CAPTURE;
+ 	chan->dai.sconfig.rate = rates;
+ 	chan->dai.sconfig.ch_count = nchan;
+ 	chan->dai.sconfig.chs = kcalloc(nchan, sizeof(unsigned int), GFP_KERNEL);
+@@ -227,8 +228,8 @@ int btfm_slim_disable_ch(struct btfmslim *btfmslim, struct btfmslim_ch *ch,
+ 	btfm_is_port_opening_delayed = false;
+ 
+ 	/* These receive rates require disconnect before channel removal. */
+-	if (rxport && (btfmslim->sample_rate == 44100 ||
+-		      btfmslim->sample_rate == 88200)) {
++	if (rxport && (ch->dai.sconfig.rate == 44100 ||
++		      ch->dai.sconfig.rate == 88200)) {
+ 		ret = slim_stream_unprepare_disconnect_port(stream, true, false);
+ 		disconnected = !ret;
+ 	}
+@@ -521,7 +522,9 @@ int btfm_slim_hw_deinit(struct btfmslim *btfmslim)
+ 		return 0;
+ 	}
+ 	mutex_lock(&btfmslim->io_lock);
+-	btfmslim->enabled = 0;
++	/* RX and TX share one device: do not re-enumerate it under the other stream */
++	if (btfm_num_ports_open == 0)
++		btfmslim->enabled = 0;
+ 	mutex_unlock(&btfmslim->io_lock);
+ 	return ret;
+ }
+diff --git a/slimbus/btfm_slim_codec.c b/slimbus/btfm_slim_codec.c
+index 9d47e14..41541e1 100644
+--- a/slimbus/btfm_slim_codec.c
++++ b/slimbus/btfm_slim_codec.c
+@@ -410,7 +410,6 @@ static int btfm_slim_dai_get_channel_map(struct snd_soc_dai *dai,
+ 
+ static struct snd_soc_dai_ops btfmslim_dai_ops = {
+ 	.startup = btfm_slim_dai_startup,
+-	.shutdown = btfm_slim_dai_shutdown,
+ 	.hw_params = btfm_slim_dai_hw_params,
+ 	.prepare = btfm_slim_dai_prepare,
+ 	.set_channel_map = btfm_slim_dai_set_channel_map,
+@@ -484,7 +483,24 @@ static struct snd_soc_dai_driver btfmslim_dai[] = {
+ 	},
+ };
+ 
++/*
++ * 5.4 closed the CPU DAI (AFE port) before the codec DAI; 6.x shuts DAIs down
++ * in reverse, so the channel was removed under a running AFE port. Component
++ * .close runs after every DAI shutdown.
++ */
++static int btfm_slim_comp_close(struct snd_soc_component *component,
++				struct snd_pcm_substream *substream)
++{
++	struct snd_soc_dai *dai =
++		snd_soc_rtd_to_codec(snd_soc_substream_to_rtd(substream), 0);
++
++	if (dai->component == component)
++		btfm_slim_dai_shutdown(substream, dai);
++	return 0;
++}
++
+ static const struct snd_soc_component_driver btfmslim_codec = {
++	.close	= btfm_slim_comp_close,
+ 	.probe	= btfm_slim_codec_probe,
+ 	.remove	= btfm_slim_codec_remove,
+ 	.read	= btfm_slim_codec_read,

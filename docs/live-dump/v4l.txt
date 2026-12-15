@@ -1,0 +1,52 @@
+v4l-subdev0
+v4l-subdev1
+v4l-subdev10
+v4l-subdev11
+v4l-subdev12
+v4l-subdev13
+v4l-subdev14
+v4l-subdev15
+v4l-subdev16
+v4l-subdev17
+v4l-subdev18
+v4l-subdev19
+v4l-subdev2
+v4l-subdev20
+v4l-subdev21
+v4l-subdev3
+v4l-subdev4
+v4l-subdev5
+v4l-subdev6
+v4l-subdev7
+v4l-subdev8
+v4l-subdev9
+video0
+video1
+video32
+video33
+/sys/class/video4linux/v4l-subdev0 cam-cpas
+/sys/class/video4linux/v4l-subdev1 cam-isp
+/sys/class/video4linux/v4l-subdev10 cam-sensor-driver
+/sys/class/video4linux/v4l-subdev11 cam-sensor-driver
+/sys/class/video4linux/v4l-subdev12 cam-eeprom
+/sys/class/video4linux/v4l-subdev13 cam-eeprom
+/sys/class/video4linux/v4l-subdev14 cam-eeprom
+/sys/class/video4linux/v4l-subdev15 cam-eeprom
+/sys/class/video4linux/v4l-subdev16 cam-flash-dev
+/sys/class/video4linux/v4l-subdev17 cam-flash-dev
+/sys/class/video4linux/v4l-subdev18 cam-flash-dev
+/sys/class/video4linux/v4l-subdev19 cam-icp
+/sys/class/video4linux/v4l-subdev2 cam-csiphy-driver
+/sys/class/video4linux/v4l-subdev20 cam-jpeg
+/sys/class/video4linux/v4l-subdev21 cam-lrme
+/sys/class/video4linux/v4l-subdev3 cam-csiphy-driver
+/sys/class/video4linux/v4l-subdev4 cam-csiphy-driver
+/sys/class/video4linux/v4l-subdev5 cam-csiphy-driver
+/sys/class/video4linux/v4l-subdev6 cam-csiphy-driver
+/sys/class/video4linux/v4l-subdev7 cam-actuator-driver
+/sys/class/video4linux/v4l-subdev8 cam-sensor-driver
+/sys/class/video4linux/v4l-subdev9 cam-sensor-driver
+/sys/class/video4linux/video0 cam-req-mgr
+/sys/class/video4linux/video1 cam_sync
+/sys/class/video4linux/video32 
+/sys/class/video4linux/video33 

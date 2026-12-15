@@ -1,0 +1,57 @@
+From f93f3cf5758d85b970928ac4ecd4e09c9ed77584 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 30 Oct 2026 13:51:27 +0300
+Subject: [PATCH 057/180] redwood m4: binder, netfilter, tmpfs xattr for
+ Android; SELinux stays permissive on this test kernel
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit e089fcc4982101aaa2946c91738d9bfde985e4c7)
+---
+ arch/arm64/configs/redwood_m4.fragment | 18 ++++++++++++++++++
+ security/selinux/selinuxfs.c           |  5 +++++
+ 2 files changed, 23 insertions(+)
+ create mode 100644 arch/arm64/configs/redwood_m4.fragment
+
+diff --git a/arch/arm64/configs/redwood_m4.fragment b/arch/arm64/configs/redwood_m4.fragment
+new file mode 100644
+index 0000000000000..8919b63f2c960
+--- /dev/null
++++ b/arch/arm64/configs/redwood_m4.fragment
+@@ -0,0 +1,18 @@
++# m4: what the ROM's Android userspace needs on top of the bring-up kernel.
++# F2FS stays off on purpose: the test kernel must not be able to mount the real /data.
++CONFIG_FTRACE=y
++CONFIG_ENABLE_DEFAULT_TRACERS=y
++# CONFIG_FUNCTION_TRACER is not set
++# CONFIG_FUNCTION_GRAPH_TRACER is not set
++# CONFIG_DYNAMIC_FTRACE is not set
++# CONFIG_STACK_TRACER is not set
++CONFIG_ANDROID_BINDER_IPC=y
++CONFIG_ANDROID_BINDERFS=y
++CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"
++CONFIG_NETFILTER=y
++CONFIG_EROFS_FS=y
++CONFIG_HID=y
++CONFIG_TMPFS_XATTR=y
++CONFIG_TMPFS_POSIX_ACL=y
++# 7.8 MB of debug metadata; ABL limits the kernel runtime size to 0x2aa5000
++# CONFIG_DEBUG_INFO_BTF is not set
+diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
+index eb95a4030bfde..5dffd1ae51cdc 100644
+--- a/security/selinux/selinuxfs.c
++++ b/security/selinux/selinuxfs.c
+@@ -158,6 +158,11 @@ static ssize_t sel_write_enforce(struct file *file, const char __user *buf,
+ 		goto out;
+ 
+ 	new_value = !!scan_value;
++	/*
++	 * redwood m4 test kernel: stay permissive. The ROM is a user build, its init ignores
++	 * androidboot.selinux and always asks for enforcing.
++	 */
++	new_value = false;
+ 
+ 	old_value = enforcing_enabled();
+ 	if (new_value != old_value) {
+-- 
+2.56.1
+

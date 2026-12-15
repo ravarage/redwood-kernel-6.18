@@ -1,0 +1,20 @@
+diff --git a/drivers/video/redwood_bootlogo.c b/drivers/video/redwood_bootlogo.c
+index 8714fafbe14da..fca8d5000bba8 100644
+--- a/drivers/video/redwood_bootlogo.c
++++ b/drivers/video/redwood_bootlogo.c
+@@ -242,6 +242,15 @@ static int __init redwood_bootlogo_init(void)
+ 	if (!redwood_bootlogo)
+ 		return 0;
+ 
++	/*
++	 * Recovery-as-boot: ABL adds androidboot.force_normal_boot=1 only for a normal boot. In recovery msm_drm never
++	 * loads, so the logo would be drawn over the recovery UI for the whole 90 s timeout.
++	 */
++	if (!strstr(saved_command_line, "androidboot.force_normal_boot=1")) {
++		pr_info("redwood_bootlogo: recovery boot, not drawing\n");
++		return 0;
++	}
++
+ 	np = of_find_compatible_node(NULL, NULL, "simple-framebuffer");
+ 	if (!np)
+ 		return 0;

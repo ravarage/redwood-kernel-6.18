@@ -1,0 +1,48 @@
+From 28cc7020e1c0e40e5c0cf82d3fb647341e80480c Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 12 Dec 2026 11:31:10 +0300
+Subject: [PATCH 158/180] redwood #79: serial: qcom_geni: ack the IRQ while the
+ port is suspended
+
+With Bluetooth on, uart_suspend_port() leaves the RX cancel IRQ asserted and
+the ISR returned IRQ_NONE for a suspended port. The level line stormed until
+the spurious detector disabled it, and Bluetooth was dead until reboot.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/tty/serial/qcom_geni_serial.c | 12 +++++++++---
+ 1 file changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/tty/serial/qcom_geni_serial.c b/drivers/tty/serial/qcom_geni_serial.c
+index a34817a4428c9..4bedfcc184e49 100644
+--- a/drivers/tty/serial/qcom_geni_serial.c
++++ b/drivers/tty/serial/qcom_geni_serial.c
+@@ -1021,6 +1021,10 @@ static void qcom_geni_serial_handle_tx_dma(struct uart_port *uport)
+ 	struct tty_port *tport = &uport->state->port;
+ 	unsigned int fifo_len = kfifo_len(&tport->xmit_fifo);
+ 
++	/* stop_tx already unmapped the buffer */
++	if (!port->tx_dma_addr)
++		return;
++
+ 	/*
+ 	 * Only advance the kfifo if it still contains the bytes that were
+ 	 * transferred. uart_flush_buffer() may have run before this IRQ
+@@ -1058,9 +1062,11 @@ static irqreturn_t qcom_geni_serial_isr(int isr, void *dev)
+ 	struct tty_port *tport = &uport->state->port;
+ 	struct qcom_geni_serial_port *port = to_dev_port(uport);
+ 
+-	if (uport->suspended)
+-		return IRQ_NONE;
+-
++	/*
++	 * No uport->suspended check: the IRQ is only enabled while the clocks
++	 * are on, and leaving the cancel IRQ of uart_suspend_port() unacked
++	 * storms this level line until it is disabled as "nobody cared".
++	 */
+ 	uart_port_lock(uport);
+ 
+ 	m_irq_status = readl(uport->membase + SE_GENI_M_IRQ_STATUS);
+-- 
+2.56.1
+

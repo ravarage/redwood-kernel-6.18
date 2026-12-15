@@ -1,0 +1,294 @@
+commit 4acab306efd856882f6420909118f131e8b5fb6b
+Author: ravarage <ravyar_baban@hotmail.com>
+Date:   Sat Dec 12 19:18:37 2026 +0300
+
+    camera: CCI config only from the kernel (Suvkernel 43844b5527), workq timestamp before queueing (2baf01ddec); node release order as shipped
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/drivers/cam_core/cam_node.c b/drivers/cam_core/cam_node.c
+index af86369..63434c0 100644
+--- a/drivers/cam_core/cam_node.c
++++ b/drivers/cam_core/cam_node.c
+@@ -407,6 +407,7 @@ static int __cam_node_handle_release_dev(struct cam_node *node,
+ {
+ 	int rc = 0;
+ 	struct cam_context *ctx = NULL;
++	bool put_ctx = false;
+ 
+ 	if (!release)
+ 		return -EINVAL;
+@@ -439,16 +440,14 @@ static int __cam_node_handle_release_dev(struct cam_node *node,
+ 		if (rc)
+ 			CAM_ERR(CAM_CORE, "context release failed for node %s",
+ 				node->name);
++		put_ctx = true;
+ 	} else {
+ 		CAM_WARN(CAM_CORE,
+ 			"node %s context id %u state %d invalid to release hdl",
+ 			node->name, ctx->ctx_id, ctx->state);
+-		goto destroy_dev_hdl;
+ 	}
+ 
+-	cam_context_putref(ctx);
+-
+-destroy_dev_hdl:
++	/* Invalidate the handle before returning the context to the free list. */
+ 	rc = cam_destroy_device_hdl(release->dev_handle);
+ 	if (rc)
+ 		CAM_ERR(CAM_CORE, "destroy device hdl failed for node %s",
+@@ -460,6 +459,9 @@ destroy_dev_hdl:
+ 		node->name, ctx->ctx_id,
+ 		atomic_read(&(ctx->refcount.refcount.refs)));
+ 
++	if (put_ctx)
++		cam_context_putref(ctx);
++
+ 	return rc;
+ }
+ 
+diff --git a/drivers/cam_isp/isp_hw_mgr/hw_utils/cam_isp_packet_parser.c b/drivers/cam_isp/isp_hw_mgr/hw_utils/cam_isp_packet_parser.c
+index 91b6c25..4e6031d 100644
+--- a/drivers/cam_isp/isp_hw_mgr/hw_utils/cam_isp_packet_parser.c
++++ b/drivers/cam_isp/isp_hw_mgr/hw_utils/cam_isp_packet_parser.c
+@@ -668,6 +668,14 @@ int cam_isp_add_io_buffers(
+ 					return rc;
+ 				}
+ 
++				if (io_cfg[i].offsets[plane_id] >= size) {
++					CAM_ERR_RATE_LIMIT(CAM_ISP,
++						"invalid offset for plane%d: offset=%u size=%zu",
++						plane_id, io_cfg[i].offsets[plane_id],
++						size);
++					return -EINVAL;
++				}
++
+ 				/* need to update with offset */
+ 				io_addr[plane_id] +=
+ 						io_cfg[i].offsets[plane_id];
+@@ -829,6 +837,14 @@ int cam_isp_add_io_buffers(
+ 					return rc;
+ 				}
+ 
++				if (io_cfg[i].offsets[plane_id] >= size) {
++					CAM_ERR_RATE_LIMIT(CAM_ISP,
++						"invalid offset for plane%d: offset=%u size=%zu",
++						plane_id, io_cfg[i].offsets[plane_id],
++						size);
++					return -EINVAL;
++				}
++
+ 				/* need to update with offset */
+ 				io_addr[plane_id] +=
+ 						io_cfg[i].offsets[plane_id];
+diff --git a/drivers/cam_req_mgr/cam_req_mgr_core.c b/drivers/cam_req_mgr/cam_req_mgr_core.c
+index d7a681c..7807283 100644
+--- a/drivers/cam_req_mgr/cam_req_mgr_core.c
++++ b/drivers/cam_req_mgr/cam_req_mgr_core.c
+@@ -231,7 +231,7 @@ static void __cam_req_mgr_find_dev_name(
+ 					req_id, link->link_hdl, pd,
+ 					dev->dev_info.name, link->open_req_cnt);
+ 			else
+-				CAM_INFO(CAM_CRM,
++				CAM_INFO_RATE_LIMIT(CAM_CRM,
+ 					"Skip Frame: req: %lld not ready on link: 0x%x for pd: %d dev: %s open_req count: %d",
+ 					req_id, link->link_hdl, pd,
+ 					dev->dev_info.name, link->open_req_cnt);
+diff --git a/drivers/cam_req_mgr/cam_req_mgr_workq.c b/drivers/cam_req_mgr/cam_req_mgr_workq.c
+index cfa7df8..2475daf 100644
+--- a/drivers/cam_req_mgr/cam_req_mgr_workq.c
++++ b/drivers/cam_req_mgr/cam_req_mgr_workq.c
+@@ -175,8 +175,8 @@ int cam_req_mgr_workq_enqueue_task(struct crm_workq_task *task,
+ 	CAM_DBG(CAM_CRM, "enq task %pK pending_cnt %d",
+ 		task, atomic_read(&workq->task.pending_cnt));
+ 
+-	queue_work(workq->job, &workq->work);
+ 	workq->workq_scheduled_ts = ktime_get();
++	queue_work(workq->job, &workq->work);
+ 	WORKQ_RELEASE_LOCK(workq, flags);
+ end:
+ 	return rc;
+diff --git a/drivers/cam_sensor_module/cam_cci/cam_cci_core.c b/drivers/cam_sensor_module/cam_cci/cam_cci_core.c
+index d1b65d1..cafd398 100644
+--- a/drivers/cam_sensor_module/cam_cci/cam_cci_core.c
++++ b/drivers/cam_sensor_module/cam_cci/cam_cci_core.c
+@@ -2,12 +2,14 @@
+ /*
+  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+  * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
++ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+  */
+ 
+ #include <linux/module.h>
+ #include "cam_cci_core.h"
+ #include "cam_cci_dev.h"
+ #include "cam_req_mgr_workq.h"
++#include "cam_cci_api.h"
+ #include "cam_common_util.h"
+ 
+ static int32_t cam_cci_convert_type_to_num_bytes(
+@@ -629,7 +631,15 @@ static int32_t cam_cci_set_clk_param(struct cci_device *cci_dev,
+ 	struct cam_hw_soc_info *soc_info =
+ 		&cci_dev->soc_info;
+ 	void __iomem *base = soc_info->reg_map[0].mem_base;
++	struct cam_cci_master_info *cci_master = NULL;
+ 
++	if (master >= MASTER_MAX) {
++		CAM_ERR(CAM_CCI, "CCI%d Invalid I2C master: %d",
++			cci_dev->soc_info.index, master);
++		return -EINVAL;
++	}
++
++	cci_master = &cci_dev->cci_master_info[master];
+ 	if ((i2c_freq_mode >= I2C_MAX_MODES) || (i2c_freq_mode < 0)) {
+ 		CAM_ERR(CAM_CCI, "invalid i2c_freq_mode = %d", i2c_freq_mode);
+ 		return -EINVAL;
+@@ -1904,3 +1914,30 @@ int32_t cam_cci_core_cfg(struct v4l2_subdev *sd,
+ 
+ 	return rc;
+ }
++
++int32_t cam_cci_client_ops(struct v4l2_subdev *sd, unsigned int cmd,
++	struct cam_cci_ctrl *cci_ctrl)
++{
++	int32_t rc = 0;
++
++	if (!sd) {
++		CAM_ERR(CAM_CCI, "Invalid subdev pointer");
++		return -EINVAL;
++	}
++
++	if (!cci_ctrl) {
++		CAM_ERR(CAM_CCI, "Invalid cci_ctrl pointer");
++		return -EINVAL;
++	}
++
++	switch (cmd) {
++	case VIDIOC_MSM_CCI_CFG:
++		rc = cam_cci_core_cfg(sd, cci_ctrl);
++		break;
++	default:
++		CAM_ERR(CAM_CCI, "Invalid cmd: %u", cmd);
++		rc = -EINVAL;
++	}
++
++	return rc;
++}
+diff --git a/drivers/cam_sensor_module/cam_cci/cam_cci_dev.c b/drivers/cam_sensor_module/cam_cci/cam_cci_dev.c
+index ed99fcf..9e8d04a 100644
+--- a/drivers/cam_sensor_module/cam_cci/cam_cci_dev.c
++++ b/drivers/cam_sensor_module/cam_cci/cam_cci_dev.c
+@@ -41,7 +41,7 @@ static long cam_cci_subdev_ioctl(struct v4l2_subdev *sd,
+ 
+ 	switch (cmd) {
+ 	case VIDIOC_MSM_CCI_CFG:
+-		rc = cam_cci_core_cfg(sd, arg);
++		rc = -EOPNOTSUPP;
+ 		break;
+ 	case VIDIOC_CAM_CONTROL:
+ 		break;
+diff --git a/drivers/cam_sensor_module/cam_cci/include/cam_cci_api.h b/drivers/cam_sensor_module/cam_cci/include/cam_cci_api.h
+new file mode 100644
+index 0000000..addc3f8
+--- /dev/null
++++ b/drivers/cam_sensor_module/cam_cci/include/cam_cci_api.h
+@@ -0,0 +1,26 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
++ */
++#ifndef _CAM_CCI_API_H_
++#define _CAM_CCI_API_H_
++
++#include <media/v4l2-subdev.h>
++#include "cam_cci_dev.h"
++
++/**
++ * cam_cci_client_ops()
++ *
++ * @brief:      Direct kernel-internal API for CCI operations.
++ *              Calls cam_cci_core_cfg() directly, bypassing the ioctl
++ *              dispatch path and video_usercopy entirely.
++ *
++ * @sd:         V4L2 sub-device pointer for the CCI subdev
++ * @cmd:        CCI command identifier
++ * @cci_ctrl:   Pointer to a kernel-owned cam_cci_ctrl struct
++ */
++
++int32_t cam_cci_client_ops(struct v4l2_subdev *sd, unsigned int cmd,
++	struct cam_cci_ctrl *cci_ctrl);
++
++#endif /* _CAM_CCI_API_H_ */
+diff --git a/drivers/cam_sensor_module/cam_sensor_io/cam_sensor_cci_i2c.c b/drivers/cam_sensor_module/cam_sensor_io/cam_sensor_cci_i2c.c
+index a5e780a..a6e872d 100644
+--- a/drivers/cam_sensor_module/cam_sensor_io/cam_sensor_cci_i2c.c
++++ b/drivers/cam_sensor_module/cam_sensor_io/cam_sensor_cci_i2c.c
+@@ -1,11 +1,13 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ /*
+  * Copyright (c) 2017-2018, The Linux Foundation. All rights reserved.
++ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+  */
+ 
+ #include "cam_sensor_cmn_header.h"
+ #include "cam_sensor_i2c.h"
+ #include "cam_cci_dev.h"
++#include "cam_cci_api.h"
+ 
+ int32_t cam_cci_i2c_read(struct cam_sensor_cci_client *cci_client,
+ 	uint32_t addr, uint32_t *data,
+@@ -29,8 +31,8 @@ int32_t cam_cci_i2c_read(struct cam_sensor_cci_client *cci_client,
+ 	cci_ctrl.cfg.cci_i2c_read_cfg.data_type = data_type;
+ 	cci_ctrl.cfg.cci_i2c_read_cfg.data = buf;
+ 	cci_ctrl.cfg.cci_i2c_read_cfg.num_byte = data_type;
+-	rc = v4l2_subdev_call(cci_client->cci_subdev,
+-		core, ioctl, VIDIOC_MSM_CCI_CFG, &cci_ctrl);
++	rc = cam_cci_client_ops(cci_client->cci_subdev, VIDIOC_MSM_CCI_CFG,
++		&cci_ctrl);
+ 	if (rc < 0) {
+ 		CAM_ERR(CAM_SENSOR, "rc = %d", rc);
+ 		return rc;
+@@ -81,14 +83,19 @@ int32_t cam_camera_cci_i2c_read_seq(struct cam_sensor_cci_client *cci_client,
+ 	cci_ctrl.cfg.cci_i2c_read_cfg.data = buf;
+ 	cci_ctrl.cfg.cci_i2c_read_cfg.num_byte = num_byte;
+ 	cci_ctrl.status = -EFAULT;
+-	rc = v4l2_subdev_call(cci_client->cci_subdev,
+-		core, ioctl, VIDIOC_MSM_CCI_CFG, &cci_ctrl);
++	rc = cam_cci_client_ops(cci_client->cci_subdev, VIDIOC_MSM_CCI_CFG,
++		&cci_ctrl);
++	if (rc < 0) {
++		CAM_ERR(CAM_SENSOR, "CCI config failed rc = %d", rc);
++		goto end;
++	}
+ 	rc = cci_ctrl.status;
+ 	CAM_DBG(CAM_SENSOR, "addr = 0x%x, rc = %d", addr, rc);
+ 	for (i = 0; i < num_byte; i++) {
+ 		data[i] = buf[i];
+ 		CAM_DBG(CAM_SENSOR, "Byte %d: Data: 0x%x\n", i, data[i]);
+ 	}
++end:
+ 	kfree(buf);
+ 	return rc;
+ }
+@@ -117,8 +124,8 @@ static int32_t cam_cci_i2c_write_table_cmd(
+ 	cci_ctrl.cfg.cci_i2c_write_cfg.data_type = write_setting->data_type;
+ 	cci_ctrl.cfg.cci_i2c_write_cfg.addr_type = write_setting->addr_type;
+ 	cci_ctrl.cfg.cci_i2c_write_cfg.size = write_setting->size;
+-	rc = v4l2_subdev_call(client->cci_client->cci_subdev,
+-		core, ioctl, VIDIOC_MSM_CCI_CFG, &cci_ctrl);
++	rc = cam_cci_client_ops(client->cci_client->cci_subdev, VIDIOC_MSM_CCI_CFG,
++		&cci_ctrl);
+ 	if (rc < 0) {
+ 		CAM_ERR(CAM_SENSOR, "Failed rc = %d", rc);
+ 		return rc;
+@@ -222,8 +229,8 @@ int32_t cam_sensor_cci_i2c_util(struct cam_sensor_cci_client *cci_client,
+ 
+ 	cci_ctrl.cmd = cci_cmd;
+ 	cci_ctrl.cci_info = cci_client;
+-	rc = v4l2_subdev_call(cci_client->cci_subdev,
+-		core, ioctl, VIDIOC_MSM_CCI_CFG, &cci_ctrl);
++	rc = cam_cci_client_ops(cci_client->cci_subdev, VIDIOC_MSM_CCI_CFG,
++		&cci_ctrl);
+ 	if (rc < 0) {
+ 		CAM_ERR(CAM_SENSOR, "Failed rc = %d", rc);
+ 		return rc;

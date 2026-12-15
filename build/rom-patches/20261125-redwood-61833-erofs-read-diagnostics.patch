@@ -1,0 +1,58 @@
+diff --git a/fs/erofs/decompressor.c b/fs/erofs/decompressor.c
+index e4e59a4e0..56cc92292 100644
+--- a/fs/erofs/decompressor.c
++++ b/fs/erofs/decompressor.c
+@@ -189,8 +189,11 @@ int z_erofs_fixup_insize(struct z_erofs_decompress_req *rq, const char *padbuf,
+ 	const char *padend;
+ 
+ 	padend = memchr_inv(padbuf, 0, padbufsize);
+-	if (!padend)
++	if (!padend) {
++		erofs_err(rq->sb, "zero-filled compressed input: alg %u, size %u, offset %u, prefix %u",
++			  rq->alg, rq->inputsize, rq->pageofs_in, padbufsize);
+ 		return -EFSCORRUPTED;
++	}
+ 	rq->inputsize -= padend - padbuf;
+ 	rq->pageofs_in += padend - padbuf;
+ 	return 0;
+diff --git a/fs/erofs/zdata.c b/fs/erofs/zdata.c
+index 7f18a88b8..59ea72206 100644
+--- a/fs/erofs/zdata.c
++++ b/fs/erofs/zdata.c
+@@ -1189,6 +1189,8 @@ static void z_erofs_fill_other_copies(struct z_erofs_backend *be, int err)
+ 					((pgnr << PAGE_SHIFT) - off0);
+ 			len = min_t(unsigned int, end - cur, PAGE_SIZE - scur);
+ 			if (!be->decompressed_pages[pgnr]) {
++				erofs_err(be->sb, "missing decompressed page %u/%u, prior error %d",
++					  pgnr, be->nr_pages, err);
+ 				err = -EFSCORRUPTED;
+ 				cur += len;
+ 				continue;
+@@ -1874,19 +1876,22 @@ static int z_erofs_read_folio(struct file *file, struct folio *folio)
+ {
+ 	struct inode *const inode = folio->mapping->host;
+ 	Z_EROFS_DEFINE_FRONTEND(f, inode, folio_pos(folio));
+-	int err;
++	int err, scan_err, queue_err;
+ 
+ 	trace_erofs_read_folio(folio, false);
+ 	z_erofs_pcluster_readmore(&f, NULL, true);
+-	err = z_erofs_scan_folio(&f, folio, false);
++	scan_err = z_erofs_scan_folio(&f, folio, false);
+ 	z_erofs_pcluster_readmore(&f, NULL, false);
+ 	z_erofs_pcluster_end(&f);
+ 
+ 	/* if some pclusters are ready, need submit them anyway */
+-	err = z_erofs_runqueue(&f, 0) ?: err;
++	queue_err = z_erofs_runqueue(&f, 0);
++	err = queue_err ?: scan_err;
+ 	if (err && err != -EINTR)
+-		erofs_err(inode->i_sb, "read error %d @ %lu of nid %llu",
+-			  err, folio->index, EROFS_I(inode)->nid);
++		erofs_err(inode->i_sb,
++			  "read error %d @ %lu of nid %llu (scan %d, queue %d)",
++			  err, folio->index, EROFS_I(inode)->nid,
++			  scan_err, queue_err);
+ 
+ 	erofs_put_metabuf(&f.map.buf);
+ 	erofs_release_pages(&f.pagepool);

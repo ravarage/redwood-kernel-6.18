@@ -1,0 +1,35 @@
+From 9fef7aad6fb368254a7e7051319a444245b98468 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 7 Nov 2026 16:59:25 +0300
+Subject: [PATCH 094/180] redwood sde: 120 Hz only (120->60 Hz DFPS switch
+ floods DSI FIFO errors = screen glitches, boot63)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 6d043be74673cbcf1a2c6ee2c4fc96b8380fee8c)
+---
+ arch/arm64/boot/dts/qcom/sm7325-redwood-sde.dtsi | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-redwood-sde.dtsi b/arch/arm64/boot/dts/qcom/sm7325-redwood-sde.dtsi
+index f7ceb8b9111b6..eb9709a158c2c 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-redwood-sde.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm7325-redwood-sde.dtsi
+@@ -336,9 +336,12 @@ sde_m20_panel: qcom,mdss_dsi_m20_36_02_0a_dsc_vid {
+ 			qcom,mdss-dsi-panel-hdr-color-primaries = <0x38a4 0x3c8c 0x7d00 0x4268 0x3c8c 0x7530 0x1f40 0xbb8>;
+ 			qcom,mdss-dsi-panel-peak-brightness = <0x401640>;
+ 			qcom,mdss-dsi-panel-blackness-level = <0xc9e>;
+-			qcom,mdss-dsi-pan-enable-dynamic-fps;
+-			qcom,mdss-dsi-pan-fps-update = "dfps_immediate_porch_mode_vfp";
+-			qcom,dsi-supported-dfps-list = <0x78 0x3c>;
++			/*
++			 * 2026-11-07 (boot59-63): the 120 -> 60 Hz dynamic-fps switch (immediate VFP porch update) floods
++			 * DSI FIFO overflow/underflow on 6.18 and the owner sees glitches; boot59 (no switch) had 0 errors.
++			 * Offer 120 Hz only until the DFPS path of the SDE port is fixed. Stock: <0x78 0x3c>.
++			 */
++			qcom,dsi-supported-dfps-list = <0x78>;
+ 			qcom,mdss-dsi-dma-schedule-line = <0x0a>;
+ 			qcom,panel-supply-entries = <&rw_panel_pwr_m20>;
+ 			qcom,mdss-dsi-bl-pmic-control-type = "bl_ctrl_dcs";
+-- 
+2.56.1
+

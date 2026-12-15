@@ -1,0 +1,53 @@
+From 40538b0feaff9376ea2fb6e3f48ab17ae1f6782c Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 7 Nov 2026 14:44:17 +0300
+Subject: [PATCH 093/180] redwood socinfo:
+ platform_version/platform_subtype/platform_subtype_id (ROM values; ADSP
+ sensor registry reads them, boot54)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 7bcc01839d6020b430d22d46d0211c57ef432059)
+---
+ drivers/misc/redwood_socinfo.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/drivers/misc/redwood_socinfo.c b/drivers/misc/redwood_socinfo.c
+index 49aa8fef73969..bbd9ad3d54cd4 100644
+--- a/drivers/misc/redwood_socinfo.c
++++ b/drivers/misc/redwood_socinfo.c
+@@ -28,6 +28,12 @@
+  * with IDP_Yupik_*.acdb for our lahaina-yupikidp-snd-card; stock DT root
+  * compatible is "qcom,yupik-idp","qcom,idp") */
+ #define REDWOOD_HW_PLATFORM	"IDP"
++/* boot54: the ADSP sensor registry reads these three over FastRPC (sscrpcd apps_std stat/fopen) and
++ * failed on 6.18. Values read from the ROM's /sys/devices/soc0 (5.4, 2026-11-07); note the ROM says
++ * hw_platform QRD, we keep IDP above for the audio ACDB path. */
++#define REDWOOD_PLATFORM_VERSION	"65536"
++#define REDWOOD_PLATFORM_SUBTYPE	"QRD"
++#define REDWOOD_PLATFORM_SUBTYPE_ID	"0"
+ 
+ /* sysfs attributes that soc_device_register() does not create itself */
+ #define SOCINFO_ATTR(param, value)					\
+@@ -46,6 +52,9 @@ SOCINFO_ATTR(vendor, REDWOOD_SOC_VENDOR);
+ SOCINFO_ATTR(foundry, REDWOOD_SOC_FOUNDRY);
+ SOCINFO_ATTR(machine_name, REDWOOD_SOC_MACHINE);
+ SOCINFO_ATTR(hw_platform, REDWOOD_HW_PLATFORM);
++SOCINFO_ATTR(platform_version, REDWOOD_PLATFORM_VERSION);
++SOCINFO_ATTR(platform_subtype, REDWOOD_PLATFORM_SUBTYPE);
++SOCINFO_ATTR(platform_subtype_id, REDWOOD_PLATFORM_SUBTYPE_ID);
+ 
+ static struct attribute *redwood_soc_attrs[] = {
+ 	&dev_attr_soc_family.attr,
+@@ -55,6 +64,9 @@ static struct attribute *redwood_soc_attrs[] = {
+ 	&dev_attr_foundry.attr,
+ 	&dev_attr_machine_name.attr,
+ 	&dev_attr_hw_platform.attr,
++	&dev_attr_platform_version.attr,
++	&dev_attr_platform_subtype.attr,
++	&dev_attr_platform_subtype_id.attr,
+ 	NULL,
+ };
+ 
+-- 
+2.56.1
+

@@ -1,0 +1,68 @@
+/dts-v1/;
+/plugin/;
+/* #84: FocalTech (m20_42_0d_0b) variant, values from the 5.4 dtbo. See FINDINGS 2026-12-12. */
+&{/} {
+	xiaomi_touch {
+		compatible = "xiaomi-touch";
+	};
+};
+
+&vreg_l16b_1p232 {
+	/* 5.4: 1.23 V on 36_02_0a, 1.25 V on 42_0d_0b (8 mV steps) */
+	regulator-max-microvolt = <1256000>;
+};
+
+&sde_m20_panel_42 {
+	qcom,panel-supply-entries = <&rw_panel_pwr_m20_0b>;
+};
+
+&{/soc} {
+	rw_panel_pwr_m20_0b: dsi_panel_pwr_supply_m20_0b {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		/* listed backwards: fdtoverlay reverses new nodes and the driver uses DT order */
+		qcom,panel-supply-entry@2 {
+			reg = <2>;
+			qcom,supply-name = "dvdd";
+			qcom,supply-min-voltage = <1256000>;
+			qcom,supply-max-voltage = <1256000>;
+			qcom,supply-enable-load = <60700>;
+			qcom,supply-disable-load = <80>;
+			qcom,supply-post-on-sleep = <10>;
+			qcom,supply-pre-off-sleep = <1>;
+		};
+
+		qcom,panel-supply-entry@1 {
+			reg = <1>;
+			qcom,supply-name = "vdd";
+			qcom,supply-min-voltage = <3000000>;
+			qcom,supply-max-voltage = <3000000>;
+			qcom,supply-enable-load = <10000>;
+			qcom,supply-disable-load = <0>;
+			qcom,supply-post-on-sleep = <10>;
+			qcom,supply-pre-off-sleep = <1>;
+		};
+
+		qcom,panel-supply-entry@0 {
+			reg = <0>;
+			qcom,supply-name = "vddio";
+			qcom,supply-min-voltage = <1800000>;
+			qcom,supply-max-voltage = <1800000>;
+			qcom,supply-enable-load = <60700>;
+			qcom,supply-disable-load = <80>;
+			qcom,supply-post-on-sleep = <10>;
+			qcom,supply-pre-off-sleep = <2>;
+		};
+	};
+};
+
+&spi13 {
+	touchscreen@0 {
+		/* 0x52 = pinctrl@f100000 in dtb-77 (its 'tlmm' symbol is the abl-overlay-sink dummy) */
+		/* 5.4 fts_ts_init: FocalTech when GPIO 96 is high and 68 is low */
+		xiaomi,panel-id-gpios = <0x52 96 0>, <0x52 68 0>;
+		/* msm_drm sends blank/unblank with its drm_panel */
+		qcom,display-panels = <&sde_m20_panel>, <&sde_m20_panel_42>;
+	};
+};

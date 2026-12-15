@@ -1,0 +1,740 @@
+diff --git a/focaltech_3680/focaltech_core.c b/focaltech_3680/focaltech_core.c
+index 2caa88a..433ec14 100644
+--- a/focaltech_3680/focaltech_core.c
++++ b/focaltech_3680/focaltech_core.c
+@@ -1642,22 +1642,21 @@ static int fts_power_source_ctrl(struct fts_ts_data *ts_data, int enable)
+ 			if (!IS_ERR_OR_NULL(ts_data->iovdd)) {
+ 				ret = regulator_enable(ts_data->iovdd);
+ 				if (ret)
+-					FTS_ERROR(
+-						"enable iovdd regulator failed,ret=%d",
+-						ret);
+-				else
+-					FTS_ERROR("successs to enable iovdd\n");
++					return ret;
+ 			} else
+ 				FTS_ERROR("failed to get iovdd regulator\n");
+ 			msleep(3);
+-			gpio_direction_output(ts_data->pdata->avdd_gpio, 1);
++			if (gpio_is_valid(ts_data->pdata->avdd_gpio))
++				gpio_direction_output(ts_data->pdata->avdd_gpio, 1);
+ 			msleep(3);
+ 			ret = regulator_enable(ts_data->avdd);
+-			if (ret)
+-				FTS_ERROR("enable avdd regulator failed,ret=%d",
+-					  ret);
+-			else
+-				FTS_ERROR("successs to enable avdd\n");
++			if (ret) {
++				if (gpio_is_valid(ts_data->pdata->avdd_gpio))
++					gpio_direction_output(ts_data->pdata->avdd_gpio, 0);
++				if (!IS_ERR_OR_NULL(ts_data->iovdd))
++					regulator_disable(ts_data->iovdd);
++				return ret;
++			}
+ 			ts_data->power_disabled = false;
+ 		}
+ 	} else {
+@@ -1665,7 +1664,8 @@ static int fts_power_source_ctrl(struct fts_ts_data *ts_data, int enable)
+ 			FTS_DEBUG("regulator disable !");
+ 			gpio_direction_output(ts_data->pdata->reset_gpio, 0);
+ 			msleep(3);
+-			gpio_direction_output(ts_data->pdata->avdd_gpio, 0);
++			if (gpio_is_valid(ts_data->pdata->avdd_gpio))
++				gpio_direction_output(ts_data->pdata->avdd_gpio, 0);
+ 			msleep(3);
+ 			ret = regulator_disable(ts_data->avdd);
+ 			if (ret)
+@@ -1729,7 +1729,6 @@ static int fts_power_source_init(struct fts_ts_data *ts_data)
+ 					    FTS_VTG_MAX_UV);
+ 		if (ret) {
+ 			FTS_ERROR("avdd regulator set_vtg failed ret=%d", ret);
+-			regulator_put(ts_data->avdd);
+ 			return ret;
+ 		}
+ 	}
+@@ -1744,9 +1743,11 @@ static int fts_power_source_init(struct fts_ts_data *ts_data)
+ 				FTS_ERROR(
+ 					"iovdd regulator set_vtg failed,ret=%d",
+ 					ret);
+-				regulator_put(ts_data->iovdd);
++				return ret;
+ 			}
+ 		}
++	} else {
++		return PTR_ERR(ts_data->iovdd);
+ 	}
+ 
+ #if FTS_PINCTRL_EN
+@@ -1770,7 +1771,8 @@ static int fts_power_source_exit(struct fts_ts_data *ts_data)
+ 	fts_pinctrl_select_release(ts_data);
+ #endif
+ 
+-	fts_power_source_ctrl(ts_data, DISABLE);
++	if (!ts_data->power_disabled)
++		fts_power_source_ctrl(ts_data, DISABLE);
+ 	if (!IS_ERR_OR_NULL(ts_data->avdd)) {
+ 		if (regulator_count_voltages(ts_data->avdd) > 0)
+ 			regulator_set_voltage(ts_data->avdd, 0, FTS_VTG_MAX_UV);
+@@ -1994,48 +1996,32 @@ static int fts_parse_dt(struct device *dev, struct fts_ts_platform_data *pdata)
+ 	return 0;
+ }
+ 
+-static void fts_suspend_work(struct work_struct *work)
++static void fts_panel_work(struct work_struct *work)
+ {
+ 	struct fts_ts_data *ts_data =
+-		container_of(work, struct fts_ts_data, suspend_work);
++		container_of(work, struct fts_ts_data, panel_work);
+ 
+-	fts_ts_suspend(ts_data->dev);
+-}
+-
+-static void fts_resume_work(struct work_struct *work)
+-{
+-	struct fts_ts_data *ts_data =
+-		container_of(work, struct fts_ts_data, resume_work);
+-
+-	fts_ts_resume(ts_data->dev);
++	if (READ_ONCE(ts_data->panel_blank))
++		fts_ts_suspend(ts_data->dev);
++	else
++		fts_ts_resume(ts_data->dev);
+ }
+ 
+ static int fts_get_charging_status(void)
+ {
+-	struct power_supply *usb_psy;
+-	struct power_supply *dc_psy;
++	static const char * const supplies[] = { "wireless", "usb" };
++	struct power_supply *psy;
+ 	union power_supply_propval val;
+-	int ret = 0;
++	int i, ret;
+ 
+-	dc_psy = power_supply_get_by_name("wireless");
+-	if (dc_psy) {
+-		ret = power_supply_get_property(dc_psy,
+-						POWER_SUPPLY_PROP_ONLINE, &val);
+-		if (ret < 0)
+-			FTS_ERROR("Couldn't get DC online status, rc=%d\n",
+-				  ret);
+-		else if (val.intval == 1)
+-			return 1;
+-	}
+-
+-	usb_psy = power_supply_get_by_name("usb");
+-	if (usb_psy) {
+-		ret = power_supply_get_property(usb_psy,
++	for (i = 0; i < ARRAY_SIZE(supplies); i++) {
++		psy = power_supply_get_by_name(supplies[i]);
++		if (!psy)
++			continue;
++		ret = power_supply_get_property(psy,
+ 						POWER_SUPPLY_PROP_ONLINE, &val);
+-		if (ret < 0)
+-			FTS_ERROR("Couldn't get usb online status, rc=%d\n",
+-				  ret);
+-		else if (val.intval == 1)
++		power_supply_put(psy);
++		if (!ret && val.intval == 1)
+ 			return 1;
+ 	}
+ 
+@@ -2163,16 +2149,16 @@ static void fts_panel_notifier_callback(enum panel_event_notifier_tag tag,
+ 		fallthrough;
+ 	case DRM_PANEL_EVENT_BLANK_LP:
+ 		if (notification->notif_data.early_trigger) {
+-			flush_workqueue(fts_data->ts_workqueue);
++			WRITE_ONCE(fts_data->panel_blank, true);
+ 			queue_work(fts_data->ts_workqueue,
+-				   &fts_data->suspend_work);
++				   &fts_data->panel_work);
+ 		}
+ 		break;
+ 	case DRM_PANEL_EVENT_UNBLANK:
+ 		if (!notification->notif_data.early_trigger) {
+-			flush_workqueue(fts_data->ts_workqueue);
++			WRITE_ONCE(fts_data->panel_blank, false);
+ 			queue_work(fts_data->ts_workqueue,
+-				   &fts_data->resume_work);
++				   &fts_data->panel_work);
+ 		}
+ 		break;
+ 	default:
+@@ -2791,17 +2777,18 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
+ 		FTS_ERROR("allocate memory for platform_data fail");
+ 		return -ENOMEM;
+ 	}
++	ts_data->power_disabled = true;
+ 
+ 	if (ts_data->dev->of_node) {
+ 		ret = fts_parse_dt(ts_data->dev, ts_data->pdata);
+ 		if (ret)
+-			FTS_ERROR("device-tree parse fail");
++			goto err_bus_init;
+ 
+ #ifdef CONFIG_DRM_PANEL
+ 		ret = drm_check_dt(ts_data->dev->of_node);
+ 		if (ret) {
+ 			FTS_ERROR("Failed to parse active panel\n");
+-			return (ret == -EPROBE_DEFER) ? ret : -ENODEV;
++			goto err_bus_init;
+ 		}
+ #endif
+ 	} else {
+@@ -2810,13 +2797,18 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
+ 			       pdata_size);
+ 		else {
+ 			FTS_ERROR("platform_data is null");
+-			return -ENODEV;
++			ret = -ENODEV;
++			goto err_bus_init;
+ 		}
+ 	}
+ 
+ 	ts_data->ts_workqueue = create_singlethread_workqueue("fts_wq");
+-	if (!ts_data->ts_workqueue)
+-		FTS_ERROR("create fts workqueue fail");
++	if (!ts_data->ts_workqueue) {
++		ret = -ENOMEM;
++		goto err_bus_init;
++	}
++	INIT_WORK(&ts_data->panel_work, fts_panel_work);
++	INIT_WORK(&ts_data->power_supply_work, fts_power_supply_work);
+ 
+ 	spin_lock_init(&ts_data->irq_lock);
+ 	mutex_init(&ts_data->report_mutex);
+@@ -2832,7 +2824,7 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
+ 	ret = fts_bus_init(ts_data);
+ 	if (ret) {
+ 		FTS_ERROR("bus initialize fail");
+-		goto err_bus_init;
++		goto err_input_init;
+ 	}
+ 
+ 	ret = fts_input_init(ts_data);
+@@ -2868,7 +2860,7 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
+ 	ret = fts_get_ic_information(ts_data);
+ 	if (ret) {
+ 		FTS_ERROR("not focal IC, unregister driver");
+-		goto err_irq_req;
++		goto err_gpios;
+ 	}
+ 
+ 	ret = fts_get_lockdown_information(ts_data);
+@@ -2919,12 +2911,6 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
+ 	if (ret)
+ 		FTS_ERROR("init fw upgrade fail");
+ 
+-	if (ts_data->ts_workqueue) {
+-		INIT_WORK(&ts_data->resume_work, fts_resume_work);
+-		INIT_WORK(&ts_data->suspend_work, fts_suspend_work);
+-		INIT_WORK(&ts_data->power_supply_work, fts_power_supply_work);
+-	}
+-
+ 	if (ts_data->fts_tp_class == NULL) {
+ #ifdef FTS_XIAOMI_TOUCHFEATURE
+ 		ts_data->fts_tp_class = get_xiaomi_touch_class();
+@@ -2937,14 +2923,10 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
+ 					      ts_data, "tp_dev");
+ 			if (IS_ERR(ts_data->fts_touch_dev)) {
+ 				FTS_ERROR("Failed to create device !\n");
+-				goto err_class_create;
+-			}
+-			dev_set_drvdata(ts_data->fts_touch_dev, ts_data);
+-			if (sysfs_create_file(&ts_data->fts_touch_dev->kobj,
++				ts_data->fts_touch_dev = NULL;
++			} else if (sysfs_create_file(&ts_data->fts_touch_dev->kobj,
+ 					      &dev_attr_fts_fod_test.attr)) {
+-				FTS_ERROR(
+-					"Failed to create fod_test sysfs group!\n");
+-				goto err_class_create;
++				FTS_ERROR("Failed to create fod_test attribute");
+ 			}
+ 		}
+ 	}
+@@ -2960,7 +2942,7 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
+ 		FTS_ERROR("get battery psy failed, don't register callback for charger mode");
+ 
+ #ifdef CONFIG_DRM_PANEL
+-	if (active_panel) {
++	{
+ 		ts_data->notifier_cookie = panel_event_notifier_register(
+ 				PANEL_EVENT_NOTIFICATION_PRIMARY,
+ 				PANEL_EVENT_NOTIFIER_CLIENT_PRIMARY_TOUCH,
+@@ -2977,11 +2959,18 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
+ 	fts_init_xiaomi_touchfeature(ts_data);
+ 	FTS_FUNC_EXIT();
+ 	return 0;
+-err_class_create:
+-	class_destroy(ts_data->fts_tp_class);
+-	ts_data->fts_tp_class = NULL;
+-
+ err_irq_req:
++	fts_esdcheck_exit(ts_data);
++#if FTS_TEST_EN
++	fts_test_exit(ts_data);
++#endif
++	fts_gesture_exit(ts_data);
++	fts_ex_mode_exit(ts_data);
++	fts_point_report_check_exit(ts_data);
++	fts_remove_sysfs(ts_data);
++	fts_remove_proc(ts_data);
++	fts_release_apk_debug_channel(ts_data);
++err_gpios:
+ #if FTS_POWER_SOURCE_CUST_EN
+ err_power_init:
+ 	fts_power_source_exit(ts_data);
+@@ -3015,8 +3004,18 @@ static int fts_ts_remove_entry(struct fts_ts_data *ts_data)
+ {
+ 	FTS_FUNC_ENTER();
+ 
+-	cancel_work_sync(&fts_data->resume_work);
+-	cancel_work_sync(&fts_data->suspend_work);
++#ifdef FTS_XIAOMI_TOUCHFEATURE
++	xiaomitouch_unregister_modedata(0, &xiaomi_touch_interfaces);
++#endif
++#ifdef CONFIG_DRM_PANEL
++	panel_event_notifier_unregister(ts_data->notifier_cookie);
++#endif
++	power_supply_unreg_notifier(&ts_data->power_supply_notifier);
++	cancel_work_sync(&ts_data->panel_work);
++	cancel_work_sync(&ts_data->power_supply_work);
++	free_irq(ts_data->irq, ts_data);
++	if (ts_data->fts_touch_dev)
++		device_unregister(ts_data->fts_touch_dev);
+ 	fts_point_report_check_exit(ts_data);
+ 	fts_release_apk_debug_channel(ts_data);
+ 	fts_remove_proc(ts_data);
+@@ -3033,10 +3032,6 @@ static int fts_ts_remove_entry(struct fts_ts_data *ts_data)
+ 
+ 	fts_gesture_exit(ts_data);
+ 
+-	free_irq(ts_data->irq, ts_data);
+-
+-	power_supply_unreg_notifier(&ts_data->power_supply_notifier);
+-
+ 	fts_bus_exit(ts_data);
+ 
+ 	input_unregister_device(ts_data->input_dev);
+@@ -3047,11 +3042,6 @@ static int fts_ts_remove_entry(struct fts_ts_data *ts_data)
+ 	if (ts_data->ts_workqueue)
+ 		destroy_workqueue(ts_data->ts_workqueue);
+ 
+-#ifdef CONFIG_DRM_PANEL
+-	if (ts_data->notifier_cookie)
+-		panel_event_notifier_unregister(ts_data->notifier_cookie);
+-#endif
+-
+ 	if (gpio_is_valid(ts_data->pdata->avdd_gpio))
+ 		gpio_free(ts_data->pdata->avdd_gpio);
+ 
+@@ -3067,6 +3057,7 @@ static int fts_ts_remove_entry(struct fts_ts_data *ts_data)
+ 
+ 	kfree_safe(ts_data->touch_buf);
+ 	kfree_safe(ts_data->pdata);
++	fts_data = NULL;
+ 	kfree_safe(ts_data);
+ 
+ 	FTS_FUNC_EXIT();
+@@ -3223,7 +3214,7 @@ static const struct dev_pm_ops fts_dev_pm_ops = {
+ static int fts_ts_check_panel(struct device *dev)
+ {
+ 	struct gpio_desc *id0, *id1;
+-	int count, ret;
++	int count, level0, level1;
+ 
+ 	count = gpiod_count(dev, "xiaomi,panel-id");
+ 	if (count == -ENOENT)
+@@ -3231,19 +3222,24 @@ static int fts_ts_check_panel(struct device *dev)
+ 	if (count != 2)
+ 		return count < 0 ? count : -ENODEV;
+ 
+-	id0 = gpiod_get_index_optional(dev, "xiaomi,panel-id", 0, GPIOD_IN);
++	id0 = gpiod_get_index(dev, "xiaomi,panel-id", 0, GPIOD_IN);
+ 	if (IS_ERR(id0))
+ 		return PTR_ERR(id0);
+-	id1 = gpiod_get_index_optional(dev, "xiaomi,panel-id", 1, GPIOD_IN);
++	id1 = gpiod_get_index(dev, "xiaomi,panel-id", 1, GPIOD_IN);
+ 	if (IS_ERR(id1)) {
+ 		gpiod_put(id0);
+ 		return PTR_ERR(id1);
+ 	}
+ 
+-	ret = (gpiod_get_value_cansleep(id0) && !gpiod_get_value_cansleep(id1)) ? 0 : -ENODEV;
++	level0 = gpiod_get_value_cansleep(id0);
++	level1 = gpiod_get_value_cansleep(id1);
+ 	gpiod_put(id1);
+ 	gpiod_put(id0);
+-	return ret;
++	if (level0 < 0)
++		return level0;
++	if (level1 < 0)
++		return level1;
++	return (level0 && !level1) ? 0 : -ENODEV;
+ }
+ 
+ static int fts_ts_probe(struct spi_device *spi)
+@@ -3290,6 +3286,8 @@ static int fts_ts_probe(struct spi_device *spi)
+ 	ret = fts_ts_probe_entry(ts_data);
+ 	if (ret) {
+ 		FTS_ERROR("Touch Screen(SPI BUS) driver probe fail");
++		spi_set_drvdata(spi, NULL);
++		fts_data = NULL;
+ 		kfree_safe(ts_data);
+ 		return ret;
+ 	}
+diff --git a/focaltech_3680/focaltech_core.h b/focaltech_3680/focaltech_core.h
+index fed1707..7e7a912 100644
+--- a/focaltech_3680/focaltech_core.h
++++ b/focaltech_3680/focaltech_core.h
+@@ -205,8 +205,8 @@ struct fts_ts_data {
+ 	struct notifier_block power_supply_notifier;
+ 	int charger_status;
+ 	/* power supply options end */
+-	struct work_struct resume_work;
+-	struct work_struct suspend_work;
++	struct work_struct panel_work;
++	bool panel_blank;
+ 	wait_queue_head_t ts_waitqueue;
+ 	struct ftxxxx_proc proc;
+ 	struct ftxxxx_proc proc_ta;
+diff --git a/focaltech_3680/focaltech_flash.c b/focaltech_3680/focaltech_flash.c
+index a4a316f..c1ef1ec 100644
+--- a/focaltech_3680/focaltech_flash.c
++++ b/focaltech_3680/focaltech_flash.c
+@@ -1196,9 +1196,8 @@ int fts_fwupg_init(struct fts_ts_data *ts_data)
+ int fts_fwupg_exit(struct fts_ts_data *ts_data)
+ {
+ 	FTS_FUNC_ENTER();
+-	cancel_work_sync(&ts_data->fwupg_work);
+-
+ 	if (fwupgrade) {
++		cancel_work_sync(&ts_data->fwupg_work);
+ 		if (fwupgrade->fw_from_request) {
+ 			vfree(fwupgrade->fw);
+ 			fwupgrade->fw = NULL;
+diff --git a/panel_event_notifier.c b/panel_event_notifier.c
+index 8821f8b..c78ecb7 100644
+--- a/panel_event_notifier.c
++++ b/panel_event_notifier.c
+@@ -8,6 +8,7 @@
+ #include <linux/mutex.h>
+ #include <linux/module.h>
+ #include <linux/soc/qcom/panel_event_notifier.h>
++#include <linux/srcu.h>
+ 
+ struct panel_event_notifier_entry {
+ 	panel_event_notifier_handler handler;
+@@ -17,6 +18,7 @@ struct panel_event_notifier_entry {
+ };
+ 
+ static DEFINE_MUTEX(panel_event_notifier_entries_lock);
++DEFINE_STATIC_SRCU(panel_event_notifier_srcu);
+ static struct panel_event_notifier_entry
+ 		panel_event_notifier_entries[PANEL_EVENT_NOTIFIER_CLIENT_MAX];
+ 
+@@ -106,6 +108,7 @@ void panel_event_notifier_unregister(void *cookie)
+ 	entry->pvt_data = NULL;
+ 	entry->tag = PANEL_EVENT_NOTIFICATION_NONE;
+ 	mutex_unlock(&panel_event_notifier_entries_lock);
++	synchronize_srcu(&panel_event_notifier_srcu);
+ }
+ EXPORT_SYMBOL(panel_event_notifier_unregister);
+ 
+@@ -127,9 +130,9 @@ void panel_event_notification_trigger(enum panel_event_notifier_tag tag,
+ 		 struct panel_event_notification *notification)
+ {
+ 	struct panel_event_notifier_entry *entry;
+-	panel_event_notifier_handler handler = NULL;
++	panel_event_notifier_handler handler;
+ 	void *pvt_data;
+-	int i;
++	int i, index;
+ 
+ 	if (!panel_event_notifier_tag_valid(tag)) {
+ 		pr_err("Invalid panel notifier tag\n");
+@@ -137,31 +140,17 @@ void panel_event_notification_trigger(enum panel_event_notifier_tag tag,
+ 	}
+ 
+ 	for (i = 0; i < PANEL_EVENT_NOTIFIER_CLIENT_MAX; i++) {
++		index = srcu_read_lock(&panel_event_notifier_srcu);
+ 		mutex_lock(&panel_event_notifier_entries_lock);
+ 		entry = &panel_event_notifier_entries[i];
+-		if (notification->panel != entry->panel) {
+-			pr_debug("invalid panel found notification_panel\n");
+-			mutex_unlock(&panel_event_notifier_entries_lock);
+-			continue;
+-		}
+-
+-		/* skip client entries not subscribed to tag */
+-		if (entry->tag != tag) {
+-			pr_err("tag mismatch entry->tag:%d tag:%d\n", entry->tag, tag);
+-			mutex_unlock(&panel_event_notifier_entries_lock);
+-			continue;
+-		}
+-
+-		handler = entry->handler;
++		handler = entry->tag == tag && notification->panel == entry->panel ?
++			entry->handler : NULL;
+ 		pvt_data = entry->pvt_data;
+ 		mutex_unlock(&panel_event_notifier_entries_lock);
+ 
+-		pr_debug("triggering notification for tag:%d, type:%d\n",
+-				tag, notification->notif_type);
+-
+ 		if (handler)
+ 			handler(tag, notification, pvt_data);
+-
++		srcu_read_unlock(&panel_event_notifier_srcu, index);
+ 	}
+ }
+ EXPORT_SYMBOL(panel_event_notification_trigger);
+diff --git a/xiaomi/xiaomi_touch.c b/xiaomi/xiaomi_touch.c
+index 6622ada..f926c5b 100644
+--- a/xiaomi/xiaomi_touch.c
++++ b/xiaomi/xiaomi_touch.c
+@@ -45,27 +45,38 @@ static unsigned int xiaomi_touch_dev_poll(struct file *file, poll_table *wait)
+ static long xiaomi_touch_dev_ioctl(struct file *file, unsigned int cmd,
+ 				   unsigned long arg)
+ {
+-	int ret = -EINVAL;
++	int ret = 0;
+ 	int buf[MAX_BUF_SIZE] = { 0, };
+ 	struct xiaomi_touch_pdata *pdata = file->private_data;
+-	void __user *argp = (void __user *)arg;
+-	struct xiaomi_touch_interface *touch_data = NULL;
+-	struct xiaomi_touch *dev = pdata->device;
++	int __user *argp = (int __user *)arg;
++	struct xiaomi_touch_interface *touch_data;
++	struct xiaomi_touch *dev;
+ 	int user_cmd = _IOC_NR(cmd);
++	size_t input_count, output_count = 1;
+ 
+-	mutex_lock(&dev->mutex);
+-	ret = copy_from_user(&buf, (int __user *)argp, sizeof(buf));
+-	if (buf[0] < 0 || buf[0] > 1) {
+-		pr_err("%s invalid param\n", __func__);
+-		mutex_unlock(&dev->mutex);
++	if (!pdata || !pdata->device)
++		return -ENODEV;
++	if (user_cmd > SET_LONG_VALUE)
++		return -ENOTTY;
++
++	input_count = user_cmd == SET_CUR_VALUE || user_cmd == SET_LONG_VALUE ? 3 : 2;
++	if (copy_from_user(buf, argp, input_count * sizeof(*buf)))
++		return -EFAULT;
++	if (buf[0] < 0 || buf[0] >= ARRAY_SIZE(pdata->touch_data))
+ 		return -EINVAL;
++	if (user_cmd == SET_LONG_VALUE) {
++		if (buf[2] < 0 || buf[2] > MAX_BUF_SIZE - 4)
++			return -EINVAL;
++		if (copy_from_user(buf + 3, argp + 3, buf[2] * sizeof(*buf)))
++			return -EFAULT;
+ 	}
+ 
++	dev = pdata->device;
++	mutex_lock(&dev->mutex);
+ 	touch_data = pdata->touch_data[buf[0]];
+-	if (!pdata || !touch_data || !dev) {
+-		pr_err("%s invalid memory\n", __func__);
+-		mutex_unlock(&dev->mutex);
+-		return -ENOMEM;
++	if (!touch_data) {
++		ret = -ENODEV;
++		goto unlock;
+ 	}
+ 
+ 	pr_info("%s cmd:%d, touchId:%d, mode:%d, value:%d\n", __func__,
+@@ -88,11 +99,12 @@ static long xiaomi_touch_dev_ioctl(struct file *file, unsigned int cmd,
+ 			buf[0] = touch_data->resetMode(buf[1]);
+ 		break;
+ 	case GET_MODE_VALUE:
+-		if (touch_data->getModeValue)
++		if (touch_data->getModeAll)
+ 			ret = touch_data->getModeAll(buf[1], buf);
++		output_count = 4;
+ 		break;
+ 	case SET_LONG_VALUE:
+-		if (touch_data->setModeLongValue && buf[2] <= MAX_BUF_SIZE)
++		if (touch_data->setModeLongValue)
+ 			ret = touch_data->setModeLongValue(buf[1], buf[2],
+ 							   &buf[3]);
+ 		break;
+@@ -129,11 +141,9 @@ static long xiaomi_touch_dev_ioctl(struct file *file, unsigned int cmd,
+ 			     "touch_thp_cmd");
+ 	}
+ 
+-	if (ret >= 0)
+-		ret = copy_to_user((int __user *)argp, &buf, sizeof(buf));
+-	else
+-		pr_err("%s can't get data from touch driver\n", __func__);
+-
++	if (ret >= 0 && copy_to_user(argp, buf, output_count * sizeof(*buf)))
++		ret = -EFAULT;
++unlock:
+ 	mutex_unlock(&dev->mutex);
+ 
+ 	return ret;
+@@ -144,7 +154,7 @@ static int xiaomi_touch_dev_mmap(struct file *file, struct vm_area_struct *vma)
+ 	struct xiaomi_touch_pdata *pdata = file->private_data;
+ 	unsigned long start = vma->vm_start;
+ 	unsigned long size = vma->vm_end - vma->vm_start;
+-	unsigned long offset = vma->vm_pgoff << PAGE_SHIFT;
++	unsigned long offset;
+ 	unsigned long page;
+ 	unsigned long pos;
+ 
+@@ -153,6 +163,11 @@ static int xiaomi_touch_dev_mmap(struct file *file, struct vm_area_struct *vma)
+ 		return -ENOMEM;
+ 	}
+ 
++	if (vma->vm_pgoff >= RAW_SIZE / PAGE_SIZE)
++		return -EINVAL;
++	offset = vma->vm_pgoff << PAGE_SHIFT;
++	if (size > RAW_SIZE - offset)
++		return -EINVAL;
+ 	pos = (unsigned long)pdata->phy_base + offset;
+ 	page = pos >> PAGE_SHIFT;
+ 
+@@ -268,6 +283,39 @@ int xiaomitouch_register_modedata(int touchId,
+ }
+ EXPORT_SYMBOL_GPL(xiaomitouch_register_modedata);
+ 
++void xiaomitouch_unregister_modedata(int touch_id,
++				    const struct xiaomi_touch_interface *data)
++{
++	struct xiaomi_touch_interface *touch;
++
++	if (!touch_pdata || touch_id < 0 ||
++	    touch_id >= ARRAY_SIZE(touch_pdata->touch_data))
++		return;
++
++	mutex_lock(&xiaomi_touch_dev.mutex);
++	touch = touch_pdata->touch_data[touch_id];
++	if (touch->setModeValue == data->setModeValue)
++		touch->setModeValue = NULL;
++	if (touch->getModeValue == data->getModeValue)
++		touch->getModeValue = NULL;
++	if (touch->getModeAll == data->getModeAll)
++		touch->getModeAll = NULL;
++	if (touch->resetMode == data->resetMode)
++		touch->resetMode = NULL;
++	if (touch->palm_sensor_write == data->palm_sensor_write)
++		touch->palm_sensor_write = NULL;
++	if (touch->panel_vendor_read == data->panel_vendor_read)
++		touch->panel_vendor_read = NULL;
++	if (touch->panel_color_read == data->panel_color_read)
++		touch->panel_color_read = NULL;
++	if (touch->panel_display_read == data->panel_display_read)
++		touch->panel_display_read = NULL;
++	if (touch->touch_vendor_read == data->touch_vendor_read)
++		touch->touch_vendor_read = NULL;
++	mutex_unlock(&xiaomi_touch_dev.mutex);
++}
++EXPORT_SYMBOL_GPL(xiaomitouch_unregister_modedata);
++
+ int update_palm_sensor_value(int value)
+ {
+ 	struct xiaomi_touch *dev = NULL;
+@@ -375,16 +423,12 @@ static ssize_t thp_cmd_status_show(struct device *dev,
+ {
+ 	struct xiaomi_touch_interface *touch_data = NULL;
+ 
+-	mutex_lock(&dev->mutex);
+-
+-	if (!touch_pdata) {
+-		mutex_unlock(&dev->mutex);
++	guard(mutex)(&xiaomi_touch_dev.mutex);
++	if (!touch_pdata)
+ 		return -ENOMEM;
+-	}
+ 	touch_data = touch_pdata->touch_data[0];
+ 	memcpy(buf, touch_data->thp_cmd_buf,
+ 	       touch_data->thp_cmd_size * sizeof(int));
+-	mutex_unlock(&dev->mutex);
+ 	return touch_data->thp_cmd_size * sizeof(int);
+ }
+ 
+@@ -406,8 +450,11 @@ static ssize_t thp_cmd_status_store(struct device *dev,
+ 
+ 	memset(input, 0x00, sizeof(int) * MAX_BUF_SIZE);
+ 
+-	for (p = buf; *p != '\0'; p++) {
++	for (p = buf; p < buf + count && *p != '\0'; p++) {
+ 		if (*p >= '0' && *p <= '9') {
++			if (i >= ARRAY_SIZE(input) ||
++			    input[i] > (UINT_MAX - (*p - '0')) / 10)
++				return -EINVAL;
+ 			input[i] = input[i] * 10 + (*p - '0');
+ 			if (!new_data) {
+ 				new_data = true;
+@@ -425,6 +472,7 @@ static ssize_t thp_cmd_status_store(struct device *dev,
+ 
+ 	pr_info("%s size:%d, cmd:%d, %d, %d, %d\n", __func__, para_cnt,
+ 		input[0], input[1], input[2], input[3]);
++	guard(mutex)(&xiaomi_touch_dev.mutex);
+ 	memcpy(touch_data->thp_cmd_buf, input, sizeof(int) * para_cnt);
+ 	touch_data->thp_cmd_size = para_cnt;
+ 	sysfs_notify(&xiaomi_touch_device->dev->kobj, NULL, "touch_thp_cmd");
+@@ -752,6 +800,7 @@ static ssize_t palm_sensor_store(struct device *dev,
+ 	if (sscanf(buf, "%d", &input) < 0)
+ 		return -EINVAL;
+ 
++	guard(mutex)(&xiaomi_touch_dev.mutex);
+ 	if (pdata->touch_data[0]->palm_sensor_write)
+ 		pdata->touch_data[0]->palm_sensor_write(!!input);
+ 	else
+@@ -797,6 +846,7 @@ static ssize_t panel_vendor_show(struct device *dev,
+ {
+ 	struct xiaomi_touch_pdata *pdata = dev_get_drvdata(dev);
+ 
++	guard(mutex)(&xiaomi_touch_dev.mutex);
+ 	if (pdata->touch_data[0]->panel_vendor_read)
+ 		return snprintf(buf, PAGE_SIZE, "%c",
+ 				pdata->touch_data[0]->panel_vendor_read());
+@@ -809,6 +859,7 @@ static ssize_t panel_color_show(struct device *dev,
+ {
+ 	struct xiaomi_touch_pdata *pdata = dev_get_drvdata(dev);
+ 
++	guard(mutex)(&xiaomi_touch_dev.mutex);
+ 	if (pdata->touch_data[0]->panel_color_read)
+ 		return snprintf(buf, PAGE_SIZE, "%c",
+ 				pdata->touch_data[0]->panel_color_read());
+@@ -821,6 +872,7 @@ static ssize_t panel_display_show(struct device *dev,
+ {
+ 	struct xiaomi_touch_pdata *pdata = dev_get_drvdata(dev);
+ 
++	guard(mutex)(&xiaomi_touch_dev.mutex);
+ 	if (pdata->touch_data[0]->panel_display_read)
+ 		return snprintf(buf, PAGE_SIZE, "%c",
+ 				pdata->touch_data[0]->panel_display_read());
+@@ -833,6 +885,7 @@ static ssize_t touch_vendor_show(struct device *dev,
+ {
+ 	struct xiaomi_touch_pdata *pdata = dev_get_drvdata(dev);
+ 
++	guard(mutex)(&xiaomi_touch_dev.mutex);
+ 	if (pdata->touch_data[0]->touch_vendor_read)
+ 		return snprintf(buf, PAGE_SIZE, "%c",
+ 				pdata->touch_data[0]->touch_vendor_read());
+@@ -1167,6 +1220,7 @@ static struct platform_driver xiaomi_touch_device_driver = {
+ 	.driver = {
+ 		.name = "xiaomi-touch",
+ 		.of_match_table = of_match_ptr(xiaomi_touch_of_match),
++		.suppress_bind_attrs = true,
+ 	}
+ };
+ module_platform_driver(xiaomi_touch_device_driver);
+diff --git a/xiaomi/xiaomi_touch.h b/xiaomi/xiaomi_touch.h
+index 26dbd01..137bd60 100644
+--- a/xiaomi/xiaomi_touch.h
++++ b/xiaomi/xiaomi_touch.h
+@@ -162,5 +162,7 @@ extern int update_prox_sensor_value(int value);
+ 
+ extern int xiaomitouch_register_modedata(int touchId,
+ 					 struct xiaomi_touch_interface *data);
++void xiaomitouch_unregister_modedata(int touch_id,
++				    const struct xiaomi_touch_interface *data);
+ 
+ #endif /* __XIAOMI__TOUCH_H */

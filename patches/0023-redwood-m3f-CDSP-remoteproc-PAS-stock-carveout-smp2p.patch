@@ -1,0 +1,73 @@
+From 47114665968acc7605db3f023b26bef8be4121f3 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Wed, 28 Oct 2026 20:44:57 +0300
+Subject: [PATCH 023/180] redwood m3f: CDSP remoteproc (PAS, stock carveout),
+ smp2p-cdsp, aoss_qmp
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 9270026e15244e5dd17ab828a2e4ad4dd40d92bd)
+---
+ .../boot/dts/qcom/sm7325-xiaomi-redwood.dts      | 16 +++++++---------
+ arch/arm64/configs/redwood_m3b.fragment          |  7 +++++++
+ 2 files changed, 14 insertions(+), 9 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 46eaf97946de4..d3797d7a9155b 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -47,10 +47,6 @@ smp2p-adsp {
+ 		status = "disabled";
+ 	};
+ 
+-	smp2p-cdsp {
+-		status = "disabled";
+-	};
+-
+ 	smp2p-mpss {
+ 		status = "disabled";
+ 	};
+@@ -398,10 +394,6 @@ &adreno_smmu {
+ 	status = "disabled";
+ };
+ 
+-&aoss_qmp {
+-	status = "disabled";
+-};
+-
+ &aoss_reset {
+ 	status = "disabled";
+ };
+@@ -570,8 +562,14 @@ &remoteproc_adsp {
+ 	status = "disabled";
+ };
+ 
++/*
++ * m3f: compute DSP. Same carveout as stock (pil_cdsp_mem 0x9c700000, 0x1e00000).
++ * The split firmware (cdsp.mdt + cdsp.bNN) comes from modem_b/image, which init
++ * mounts after probe; init starts it through sysfs (redwood.rproc=cdsp).
++ */
+ &remoteproc_cdsp {
+-	status = "disabled";
++	firmware-name = "cdsp.mdt";
++	status = "okay";
+ };
+ 
+ &remoteproc_mpss {
+diff --git a/arch/arm64/configs/redwood_m3b.fragment b/arch/arm64/configs/redwood_m3b.fragment
+index 17dfbba5c6655..ee89e027f59cf 100644
+--- a/arch/arm64/configs/redwood_m3b.fragment
++++ b/arch/arm64/configs/redwood_m3b.fragment
+@@ -25,3 +25,10 @@ CONFIG_SCSI_UFS_QCOM=y
+ CONFIG_DM_INIT=y
+ CONFIG_EXT4_FS=y
+ CONFIG_RTC_DRV_PM8XXX=y
++
++# m3f: CDSP remoteproc (PAS) with SMP2P and GLINK
++CONFIG_QCOM_SMP2P=y
++CONFIG_RPMSG=y
++CONFIG_RPMSG_QCOM_GLINK_SMEM=y
++CONFIG_QCOM_SYSMON=y
++CONFIG_QCOM_Q6V5_PAS=y
+-- 
+2.56.1
+

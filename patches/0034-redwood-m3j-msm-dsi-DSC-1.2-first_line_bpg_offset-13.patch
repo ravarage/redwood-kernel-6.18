@@ -1,0 +1,35 @@
+From fc8a46e03394585ef78b979cc6a175049534b978 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Thu, 29 Oct 2026 18:31:47 +0300
+Subject: [PATCH 034/180] redwood m3j: msm dsi: DSC 1.2 first_line_bpg_offset
+ (13 for 20-line slices)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit e443a65128e85894dcec14ad9db57fdfb18b8b2d)
+---
+ drivers/gpu/drm/msm/dsi/dsi_host.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
+index 9e081d2f5deac..2634777fd016d 100644
+--- a/drivers/gpu/drm/msm/dsi/dsi_host.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
+@@ -1899,6 +1899,15 @@ static int dsi_populate_dsc_params(struct msm_dsi_host *msm_host, struct drm_dsc
+ 		return ret;
+ 	}
+ 
++	/*
++	 * redwood m3j: DSC 1.2 first_line_bpg_offset (spec E.5 / downstream SDE):
++	 * 12 + floor(0.09 * min(34, slice_height - 8)). The 1.1 table gives 12; the
++	 * m20 panel's own config uses 13 for 20-line slices (2-line noise otherwise).
++	 */
++	if (dsc->dsc_version_minor == 2 && dsc->slice_height >= 8)
++		dsc->first_line_bpg_offset = 12 +
++			(9 * min_t(u32, 34, dsc->slice_height - 8)) / 100;
++
+ 	dsc->initial_scale_value = drm_dsc_initial_scale_value(dsc);
+ 	dsc->line_buf_depth = dsc->bits_per_component + 1;
+ 
+-- 
+2.56.1
+

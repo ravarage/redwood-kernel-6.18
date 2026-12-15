@@ -1,0 +1,47 @@
+From 737f3b70d3c8c96890bc72d3034011a89bada930 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Thu, 29 Oct 2026 19:38:51 +0300
+Subject: [PATCH 043/180] redwood m3m: amp channels follow stock aw_dev
+ numbering (@0x35 = 0 earpiece)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 1ba65cc667b6737c7eb3767d1657ed525923a9e9)
+---
+ arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 969a7fcfdcc41..7d6fc9ddcd367 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -892,7 +892,7 @@ touchscreen@0 {
+ 
+ /*
+  * m3m: speaker audio. APR on the ADSP (q6afe/q6asm/q6adm from sc7280.dtsi), AFE port PRI_TDM_RX_0
+- * (0x9000) on mi2s0 pins -> 2x AW88261 on i2c3 (stock aw882xx_smartpa @0x34 BOT ch 0, @0x35 TOP ch 1).
++ * (0x9000) on mi2s0 pins -> 2x AW88261 on i2c3 (stock aw882xx_smartpa @0x34 bottom speaker, @0x35 top/earpiece).
+  * Stock redwood TDM: 2 slots x 32 bit, 48 kHz, sync-mode 0, sync-src 1, invert-sync 1, data-delay 1.
+  */
+ &gpi_dma0 {
+@@ -912,7 +912,8 @@ speaker_bot: amplifier@34 {
+ 		reg = <0x34>;
+ 		#sound-dai-cells = <0>;
+ 		sound-name-prefix = "Bot";
+-		awinic,audio-channel = <0>;
++		/* stock aw882xx numbers amps in probe order: @0x35 is aw_dev_0 (earpiece/"Receiver"), @0x34 is aw_dev_1 */
++		awinic,audio-channel = <1>;
+ 	};
+ 
+ 	speaker_top: amplifier@35 {
+@@ -920,7 +921,7 @@ speaker_top: amplifier@35 {
+ 		reg = <0x35>;
+ 		#sound-dai-cells = <0>;
+ 		sound-name-prefix = "Top";
+-		awinic,audio-channel = <1>;
++		awinic,audio-channel = <0>;
+ 	};
+ };
+ 
+-- 
+2.56.1
+

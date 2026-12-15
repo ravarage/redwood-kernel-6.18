@@ -1,0 +1,150 @@
+From fec464651b469608fca4c70814c0a1ce60224653 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 11 Dec 2026 21:01:00 +0300
+Subject: [PATCH 156/180] redwood #77: smp2p_sleepstate (5.4 port, ADSP SEE
+ link); drop redwood_defer_drop debug param
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/soc/qcom/Makefile           |  2 +-
+ drivers/soc/qcom/smp2p_sleepstate.c | 89 +++++++++++++++++++++++++++++
+ kernel/irq/pm.c                     |  7 ---
+ 3 files changed, 90 insertions(+), 8 deletions(-)
+ create mode 100644 drivers/soc/qcom/smp2p_sleepstate.c
+
+diff --git a/drivers/soc/qcom/Makefile b/drivers/soc/qcom/Makefile
+index cb88ef4c36b6f..f6c4e87142d7d 100644
+--- a/drivers/soc/qcom/Makefile
++++ b/drivers/soc/qcom/Makefile
+@@ -26,7 +26,7 @@ obj-$(CONFIG_QCOM_SMD_RPM)	+= rpm-proc.o smd-rpm.o
+ obj-$(CONFIG_QCOM_SMEM) +=	smem.o
+ obj-$(CONFIG_QCOM_SMEM_STATE) += smem_state.o
+ CFLAGS_smp2p.o := -I$(src)
+-obj-$(CONFIG_QCOM_SMP2P)	+= smp2p.o
++obj-$(CONFIG_QCOM_SMP2P)	+= smp2p.o smp2p_sleepstate.o
+ obj-$(CONFIG_QCOM_SMSM)	+= smsm.o
+ obj-$(CONFIG_QCOM_SOCINFO)	+= socinfo.o
+ obj-$(CONFIG_QCOM_SPM)		+= spm.o
+diff --git a/drivers/soc/qcom/smp2p_sleepstate.c b/drivers/soc/qcom/smp2p_sleepstate.c
+new file mode 100644
+index 0000000000000..4436da7bc8f11
+--- /dev/null
++++ b/drivers/soc/qcom/smp2p_sleepstate.c
+@@ -0,0 +1,89 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * redwood: port of the 5.4 downstream smp2p_sleepstate (drivers/soc/qcom/smp2p_sleepstate.c).
++ * Tells the ADSP sensor framework (SEE) the AP supports sleep-state signalling (AWAKE bit in the
++ * "sleepstate" smp2p entry) and holds a short wakeup source when SEE raises "sleepstate_see",
++ * so wake-up sensor events reach the HAL before the AP suspends again.
++ */
++#include <linux/interrupt.h>
++#include <linux/module.h>
++#include <linux/of_irq.h>
++#include <linux/platform_device.h>
++#include <linux/pm_wakeup.h>
++#include <linux/soc/qcom/smem_state.h>
++#include <linux/suspend.h>
++#include <linux/delay.h>
++
++#define AWAKE_BIT	BIT(12)
++
++static struct wakeup_source *notify_ws;
++
++static int sleepstate_pm_notifier(struct notifier_block *nb, unsigned long event, void *unused)
++{
++	if (event == PM_SUSPEND_PREPARE)
++		usleep_range(10000, 10500);	/* 5.4: tuned for SMP2P latency */
++	return NOTIFY_DONE;
++}
++
++static struct notifier_block sleepstate_pm_nb = {
++	.notifier_call = sleepstate_pm_notifier,
++	.priority = INT_MAX,
++};
++
++static irqreturn_t smp2p_sleepstate_handler(int irq, void *ctxt)
++{
++	__pm_wakeup_event(notify_ws, 100);	/* 5.4 CONFIG_MACH_XIAOMI value */
++	return IRQ_HANDLED;
++}
++
++static int smp2p_sleepstate_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct qcom_smem_state *state;
++	unsigned int bit;
++	int irq, ret;
++
++	state = devm_qcom_smem_state_get(dev, NULL, &bit);
++	if (IS_ERR(state))
++		return dev_err_probe(dev, PTR_ERR(state), "no sleepstate smem state\n");
++
++	irq = of_irq_get_byname(dev->of_node, "smp2p-sleepstate-in");
++	if (irq <= 0)
++		return dev_err_probe(dev, irq ? irq : -ENXIO, "no smp2p-sleepstate-in irq\n");
++
++	notify_ws = wakeup_source_register(dev, "smp2p-sleepstate");
++	if (!notify_ws)
++		return -ENOMEM;
++
++	ret = devm_request_threaded_irq(dev, irq, NULL, smp2p_sleepstate_handler,
++					IRQF_ONESHOT | IRQF_TRIGGER_RISING, "smp2p_sleepstate", dev);
++	if (ret) {
++		wakeup_source_unregister(notify_ws);
++		return ret;
++	}
++
++	ret = register_pm_notifier(&sleepstate_pm_nb);
++	if (ret) {
++		wakeup_source_unregister(notify_ws);
++		return ret;
++	}
++
++	qcom_smem_state_update_bits(state, AWAKE_BIT, AWAKE_BIT);
++	dev_info(dev, "redwood: sleepstate AWAKE set, see irq %d\n", irq);
++	return 0;
++}
++
++static const struct of_device_id smp2p_sleepstate_match[] = {
++	{ .compatible = "qcom,smp2p-sleepstate" },
++	{}
++};
++
++static struct platform_driver smp2p_sleepstate_driver = {
++	.probe = smp2p_sleepstate_probe,
++	.driver = {
++		.name = "smp2p_sleepstate",
++		.of_match_table = smp2p_sleepstate_match,
++		.suppress_bind_attrs = true,
++	},
++};
++builtin_platform_driver(smp2p_sleepstate_driver);
+diff --git a/kernel/irq/pm.c b/kernel/irq/pm.c
+index 2f630102e187e..c94674e6f5c45 100644
+--- a/kernel/irq/pm.c
++++ b/kernel/irq/pm.c
+@@ -153,9 +153,6 @@ void suspend_device_irqs(void)
+  */
+ static bool redwood_defer_replay = true;
+ core_param(redwood_defer_replay, redwood_defer_replay, bool, 0644);
+-/* redwood debug 2026-12-11: drop deferred edges instead of hw-retriggering them (wake-freeze test) */
+-static bool redwood_defer_drop;
+-core_param(redwood_defer_drop, redwood_defer_drop, bool, 0644);
+ 
+ #define REDWOOD_DEFER_MAX 32
+ static unsigned int redwood_deferred[REDWOOD_DEFER_MAX];
+@@ -202,10 +199,6 @@ static void redwood_replay_fn(struct irq_work *work)
+ 		if (!desc->action || irqd_irq_disabled(&desc->irq_data) ||
+ 		    irqd_irq_inprogress(&desc->irq_data))
+ 			continue;
+-		if (READ_ONCE(redwood_defer_drop)) {
+-			pmring_log("DROP irq=%u", irqs[i]);
+-			continue;
+-		}
+ 		pmring_log("REPLAY irq=%u", irqs[i]);
+ 		kstat_incr_irqs_this_cpu(desc);
+ 		handle_irq_event(desc);
+-- 
+2.56.1
+

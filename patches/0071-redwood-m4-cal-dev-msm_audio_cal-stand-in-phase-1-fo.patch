@@ -1,0 +1,1258 @@
+From ef95ac0554929842b56ecacde83a5e57b518f3e0 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 31 Oct 2026 09:05:25 +0300
+Subject: [PATCH 071/180] redwood m4-cal: /dev/msm_audio_cal stand-in (phase 1)
+ for the QTI audio HAL
+
+libacdbloader's acdb_loader_init_v4 opens /dev/msm_audio_cal after the
+voice stub satisfies the CVD Version read; without the node the init fails
+and the vendor cleanup SEGVs audio.service at boot. Register the misc
+device with the exact header validation of the stock audio_calibration.c
+(size, cal_type, cal_type_size vs get_user_cal_type_size, buffer_number,
+hdr bounds) and accept+ignore the payloads (phase 1: nothing reaches the
+ADSP).
+
+uapi copied verbatim to drivers/misc/redwood-audio-cal-uapi.h (kernel uapi
+dir untouched). 32-bit compat: stock *_32 compat_uptr_t table reproduced
+(audio.service is arm32). Verified: uapi payload structs contain only
+fixed-width __u8/__u16/__u32/__u64/__s32 members - real -m32/-m64
+sizeof/offsetof compiles are byte-identical (audio_cal_basic=36,
+rtac_adm=1864, rtac_voice=76); only the ioctl encoding differs (4 vs 8)
+and the compat table handles that. 5.4-era uapi (stock HAL libs) diffed
+against the 6.0 copy: SPDX header + __packed spelling only, layouts equal.
+
+(cherry picked from commit 44ebda94b7eecfd1c6cb1d0536ddd2982629f63f)
+---
+ arch/arm64/configs/redwood_m4.fragment |   3 +
+ drivers/misc/Kconfig                   |   9 +
+ drivers/misc/Makefile                  |   1 +
+ drivers/misc/redwood-audio-cal-uapi.h  | 846 +++++++++++++++++++++++++
+ drivers/misc/redwood-audio-cal.c       | 323 ++++++++++
+ 5 files changed, 1182 insertions(+)
+ create mode 100644 drivers/misc/redwood-audio-cal-uapi.h
+ create mode 100644 drivers/misc/redwood-audio-cal.c
+
+diff --git a/arch/arm64/configs/redwood_m4.fragment b/arch/arm64/configs/redwood_m4.fragment
+index 5fcfc823d5ec4..fd73f7b5a6e5e 100644
+--- a/arch/arm64/configs/redwood_m4.fragment
++++ b/arch/arm64/configs/redwood_m4.fragment
+@@ -34,3 +34,6 @@ CONFIG_REDWOOD_QFPROM=y
+ # voice mixer control stubs: the QTI audio HAL SEGVs without the stock
+ # "CVD Version" / Voice * / Voip * controls (see sound/soc/qcom/redwood-voice-stub.c)
+ CONFIG_SND_SOC_REDWOOD_VOICE_STUB=y
++# audio calibration stand-in: /dev/msm_audio_cal for libacdbloader's init
++# (see drivers/misc/redwood-audio-cal.c)
++CONFIG_REDWOOD_AUDIO_CAL=y
+diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+index ba5f4111fa78a..e17976d7c3ed6 100644
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -696,6 +696,15 @@ config REDWOOD_QFPROM
+ 	  4-byte binary fuse files (feat_conf_m7, feat_conf_m9) so the ROM
+ 	  display HAL (libdisplayskuutils.so) can create the primary display.
+ 
++config REDWOOD_AUDIO_CAL
++	bool "redwood: /dev/msm_audio_cal stand-in for the QTI audio HAL"
++	help
++	  Phase-1 audio calibration char device: validates the stock
++	  audio_cal_header exactly as the 5.4 audio_calibration.c did and
++	  accepts (ignores) the payloads, so libacdbloader's
++	  acdb_loader_init_v4 completes and audio.service stops SEGV-looping
++	  at boot. Cal blocks never reach the ADSP.
++
+ source "drivers/misc/c2port/Kconfig"
+ source "drivers/misc/eeprom/Kconfig"
+ source "drivers/misc/cb710/Kconfig"
+diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+index d18e2988a3371..2d96b91f5bd2f 100644
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -82,3 +82,4 @@ obj-$(CONFIG_REDWOOD_ION)	+= redwood_ion.o
+ obj-$(CONFIG_REDWOOD_WLAN_CTRL)	+= redwood_wlan.o
+ obj-$(CONFIG_REDWOOD_SOCINFO)	+= redwood_socinfo.o
+ obj-$(CONFIG_REDWOOD_QFPROM)	+= redwood_qfprom.o
++obj-$(CONFIG_REDWOOD_AUDIO_CAL)	+= redwood-audio-cal.o
+diff --git a/drivers/misc/redwood-audio-cal-uapi.h b/drivers/misc/redwood-audio-cal-uapi.h
+new file mode 100644
+index 0000000000000..c5efe1958ba9d
+--- /dev/null
++++ b/drivers/misc/redwood-audio-cal-uapi.h
+@@ -0,0 +1,846 @@
++/* SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note */
++/*
++ * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
++ */
++
++#ifndef _UAPI_MSM_AUDIO_CALIBRATION_H
++#define _UAPI_MSM_AUDIO_CALIBRATION_H
++
++#include <linux/types.h>
++#include <linux/ioctl.h>
++
++#define CAL_IOCTL_MAGIC 'a'
++
++#define AUDIO_ALLOCATE_CALIBRATION	_IOWR(CAL_IOCTL_MAGIC, \
++							200, void *)
++#define AUDIO_DEALLOCATE_CALIBRATION	_IOWR(CAL_IOCTL_MAGIC, \
++							201, void *)
++#define AUDIO_PREPARE_CALIBRATION	_IOWR(CAL_IOCTL_MAGIC, \
++							202, void *)
++#define AUDIO_SET_CALIBRATION		_IOWR(CAL_IOCTL_MAGIC, \
++							203, void *)
++#define AUDIO_GET_CALIBRATION		_IOWR(CAL_IOCTL_MAGIC, \
++							204, void *)
++#define AUDIO_POST_CALIBRATION		_IOWR(CAL_IOCTL_MAGIC, \
++							205, void *)
++
++/* For Real-Time Audio Calibration */
++#define AUDIO_GET_RTAC_ADM_INFO		_IOR(CAL_IOCTL_MAGIC, \
++							207, void *)
++#define AUDIO_GET_RTAC_VOICE_INFO	_IOR(CAL_IOCTL_MAGIC, \
++							208, void *)
++#define AUDIO_GET_RTAC_ADM_CAL		_IOWR(CAL_IOCTL_MAGIC, \
++							209, void *)
++#define AUDIO_SET_RTAC_ADM_CAL		_IOWR(CAL_IOCTL_MAGIC, \
++							210, void *)
++#define AUDIO_GET_RTAC_ASM_CAL		_IOWR(CAL_IOCTL_MAGIC, \
++							211, void *)
++#define AUDIO_SET_RTAC_ASM_CAL		_IOWR(CAL_IOCTL_MAGIC, \
++							212, void *)
++#define AUDIO_GET_RTAC_CVS_CAL		_IOWR(CAL_IOCTL_MAGIC, \
++							213, void *)
++#define AUDIO_SET_RTAC_CVS_CAL		_IOWR(CAL_IOCTL_MAGIC, \
++							214, void *)
++#define AUDIO_GET_RTAC_CVP_CAL		_IOWR(CAL_IOCTL_MAGIC, \
++							215, void *)
++#define AUDIO_SET_RTAC_CVP_CAL		_IOWR(CAL_IOCTL_MAGIC, \
++							216, void *)
++#define AUDIO_GET_RTAC_AFE_CAL		_IOWR(CAL_IOCTL_MAGIC, \
++							217, void *)
++#define AUDIO_SET_RTAC_AFE_CAL		_IOWR(CAL_IOCTL_MAGIC, \
++							218, void *)
++enum {
++	CVP_VOC_RX_TOPOLOGY_CAL_TYPE = 0,
++	CVP_VOC_TX_TOPOLOGY_CAL_TYPE,
++	CVP_VOCPROC_STATIC_CAL_TYPE,
++	CVP_VOCPROC_DYNAMIC_CAL_TYPE,
++	CVS_VOCSTRM_STATIC_CAL_TYPE,
++	CVP_VOCDEV_CFG_CAL_TYPE,
++	CVP_VOCPROC_STATIC_COL_CAL_TYPE,
++	CVP_VOCPROC_DYNAMIC_COL_CAL_TYPE,
++	CVS_VOCSTRM_STATIC_COL_CAL_TYPE,
++
++	ADM_TOPOLOGY_CAL_TYPE,
++	ADM_CUST_TOPOLOGY_CAL_TYPE,
++	ADM_AUDPROC_CAL_TYPE,
++	ADM_AUDVOL_CAL_TYPE,
++
++	ASM_TOPOLOGY_CAL_TYPE,
++	ASM_CUST_TOPOLOGY_CAL_TYPE,
++	ASM_AUDSTRM_CAL_TYPE,
++
++	AFE_COMMON_RX_CAL_TYPE,
++	AFE_COMMON_TX_CAL_TYPE,
++	AFE_ANC_CAL_TYPE,
++	AFE_AANC_CAL_TYPE,
++	AFE_FB_SPKR_PROT_CAL_TYPE,
++	AFE_HW_DELAY_CAL_TYPE,
++	AFE_SIDETONE_CAL_TYPE,
++	AFE_TOPOLOGY_CAL_TYPE,
++	AFE_CUST_TOPOLOGY_CAL_TYPE,
++
++	LSM_CUST_TOPOLOGY_CAL_TYPE,
++	LSM_TOPOLOGY_CAL_TYPE,
++	LSM_CAL_TYPE,
++
++	ADM_RTAC_INFO_CAL_TYPE,
++	VOICE_RTAC_INFO_CAL_TYPE,
++	ADM_RTAC_APR_CAL_TYPE,
++	ASM_RTAC_APR_CAL_TYPE,
++	VOICE_RTAC_APR_CAL_TYPE,
++
++	MAD_CAL_TYPE,
++	ULP_AFE_CAL_TYPE,
++	ULP_LSM_CAL_TYPE,
++
++	DTS_EAGLE_CAL_TYPE,
++	AUDIO_CORE_METAINFO_CAL_TYPE,
++	SRS_TRUMEDIA_CAL_TYPE,
++
++	CORE_CUSTOM_TOPOLOGIES_CAL_TYPE,
++	ADM_RTAC_AUDVOL_CAL_TYPE,
++
++	ULP_LSM_TOPOLOGY_ID_CAL_TYPE,
++	AFE_FB_SPKR_PROT_TH_VI_CAL_TYPE,
++	AFE_FB_SPKR_PROT_EX_VI_CAL_TYPE,
++	AFE_SIDETONE_IIR_CAL_TYPE,
++	AFE_LSM_TOPOLOGY_CAL_TYPE,
++	AFE_LSM_TX_CAL_TYPE,
++	ADM_LSM_TOPOLOGY_CAL_TYPE,
++	ADM_LSM_AUDPROC_CAL_TYPE,
++	ADM_LSM_AUDPROC_PERSISTENT_CAL_TYPE,
++	ADM_AUDPROC_PERSISTENT_CAL_TYPE,
++	AFE_FB_SPKR_PROT_V4_EX_VI_CAL_TYPE,
++	MAX_CAL_TYPES,
++};
++
++#define AFE_FB_SPKR_PROT_TH_VI_CAL_TYPE AFE_FB_SPKR_PROT_TH_VI_CAL_TYPE
++#define AFE_FB_SPKR_PROT_EX_VI_CAL_TYPE AFE_FB_SPKR_PROT_EX_VI_CAL_TYPE
++#define AFE_FB_SPKR_PROT_V4_EX_VI_CAL_TYPE AFE_FB_SPKR_PROT_V4_EX_VI_CAL_TYPE
++
++#define AFE_SIDETONE_IIR_CAL_TYPE AFE_SIDETONE_IIR_CAL_TYPE
++
++#define AFE_LSM_TOPOLOGY_CAL_TYPE AFE_LSM_TOPOLOGY_CAL_TYPE
++#define AFE_LSM_TX_CAL_TYPE AFE_LSM_TX_CAL_TYPE
++#define ADM_LSM_TOPOLOGY_CAL_TYPE ADM_LSM_TOPOLOGY_CAL_TYPE
++#define ADM_LSM_AUDPROC_CAL_TYPE ADM_LSM_AUDPROC_CAL_TYPE
++#define ADM_LSM_AUDPROC_PERSISTENT_CAL_TYPE ADM_LSM_AUDPROC_PERSISTENT_CAL_TYPE
++#define ADM_AUDPROC_PERSISTENT_CAL_TYPE ADM_AUDPROC_PERSISTENT_CAL_TYPE
++#define LSM_CAL_TYPES
++
++#define TOPOLOGY_SPECIFIC_CHANNEL_INFO
++#define MSM_SPKR_PROT_SPV3
++#define MSM_SPKR_PROT_SPV4
++#define MSM_CMA_MEM_ALLOC
++
++enum {
++	VERSION_0_0,
++};
++
++enum {
++	PER_VOCODER_CAL_BIT_MASK = 0x10000,
++};
++
++#define MAX_IOCTL_CMD_SIZE	512
++#define ASM_CAL_SEND_VERSION_OFFSET	256
++
++/* common structures */
++
++struct audio_cal_header {
++	__s32		data_size;
++	__s32		version;
++	__s32		cal_type;
++	__s32		cal_type_size;
++};
++
++struct audio_cal_type_header {
++	__s32		version;
++	__s32		buffer_number;
++};
++
++struct audio_cal_data {
++	/* Size of cal data at mem_handle allocation or at vaddr */
++	__s32		cal_size;
++	/* If mem_handle if shared memory is used*/
++	__s32		mem_handle;
++#ifdef MSM_CMA_MEM_ALLOC
++	/* cma allocation flag if cma heap memory is used */
++	__u32		cma_mem;
++#endif
++};
++
++
++/* AUDIO_ALLOCATE_CALIBRATION */
++struct audio_cal_type_alloc {
++	struct audio_cal_type_header	cal_hdr;
++	struct audio_cal_data		cal_data;
++};
++
++struct audio_cal_alloc {
++	struct audio_cal_header		hdr;
++	struct audio_cal_type_alloc	cal_type;
++};
++
++
++/* AUDIO_DEALLOCATE_CALIBRATION */
++struct audio_cal_type_dealloc {
++	struct audio_cal_type_header	cal_hdr;
++	struct audio_cal_data		cal_data;
++};
++
++struct audio_cal_dealloc {
++	struct audio_cal_header		hdr;
++	struct audio_cal_type_dealloc	cal_type;
++};
++
++
++/* AUDIO_PREPARE_CALIBRATION */
++struct audio_cal_type_prepare {
++	struct audio_cal_type_header	cal_hdr;
++	struct audio_cal_data		cal_data;
++};
++
++struct audio_cal_prepare {
++	struct audio_cal_header		hdr;
++	struct audio_cal_type_prepare	cal_type;
++};
++
++
++/* AUDIO_POST_CALIBRATION */
++struct audio_cal_type_post {
++	struct audio_cal_type_header	cal_hdr;
++	struct audio_cal_data		cal_data;
++};
++
++struct audio_cal_post {
++	struct audio_cal_header		hdr;
++	struct audio_cal_type_post	cal_type;
++};
++
++/*AUDIO_CORE_META_INFO */
++
++struct audio_cal_info_metainfo {
++	__u32 nKey;
++};
++
++/* Cal info types */
++enum {
++	RX_DEVICE,
++	TX_DEVICE,
++	MAX_PATH_TYPE
++};
++
++struct audio_cal_info_adm_top {
++	__s32		topology;
++	__s32		acdb_id;
++	/* RX_DEVICE or TX_DEVICE */
++	__s32		path;
++	__s32		app_type;
++	__s32		sample_rate;
++};
++
++struct audio_cal_info_audproc {
++	__s32		acdb_id;
++	/* RX_DEVICE or TX_DEVICE */
++	__s32		path;
++	__s32		app_type;
++	__s32		sample_rate;
++};
++
++struct audio_cal_info_audvol {
++	__s32		acdb_id;
++	/* RX_DEVICE or TX_DEVICE */
++	__s32		path;
++	__s32		app_type;
++	__s32		vol_index;
++};
++
++struct audio_cal_info_afe {
++	__s32		acdb_id;
++	/* RX_DEVICE or TX_DEVICE */
++	__s32		path;
++	__s32		sample_rate;
++};
++
++struct audio_cal_info_afe_top {
++	__s32		topology;
++	__s32		acdb_id;
++	/* RX_DEVICE or TX_DEVICE */
++	__s32		path;
++	__s32		sample_rate;
++};
++
++struct audio_cal_info_asm_top {
++	__s32		topology;
++	__s32		app_type;
++};
++
++struct audio_cal_info_audstrm {
++	__s32		app_type;
++};
++
++struct audio_cal_info_aanc {
++	__s32		acdb_id;
++};
++
++#define MAX_HW_DELAY_ENTRIES	25
++
++struct audio_cal_hw_delay_entry {
++	__u32 sample_rate;
++	__u32 delay_usec;
++};
++
++struct audio_cal_hw_delay_data {
++	__u32				num_entries;
++	struct audio_cal_hw_delay_entry		entry[MAX_HW_DELAY_ENTRIES];
++};
++
++struct audio_cal_info_hw_delay {
++	__s32					acdb_id;
++	/* RX_DEVICE or TX_DEVICE */
++	__s32					path;
++	__s32					property_type;
++	struct audio_cal_hw_delay_data		data;
++};
++
++enum msm_spkr_prot_states {
++	MSM_SPKR_PROT_CALIBRATED,
++	MSM_SPKR_PROT_CALIBRATION_IN_PROGRESS,
++	MSM_SPKR_PROT_DISABLED,
++	MSM_SPKR_PROT_NOT_CALIBRATED,
++	MSM_SPKR_PROT_PRE_CALIBRATED,
++	MSM_SPKR_PROT_IN_FTM_MODE,
++	MSM_SPKR_PROT_IN_V_VALI_MODE
++};
++#define MSM_SPKR_PROT_IN_FTM_MODE MSM_SPKR_PROT_IN_FTM_MODE
++#define MSM_SPKR_PROT_IN_V_VALI_MODE MSM_SPKR_PROT_IN_V_VALI_MODE
++
++enum msm_spkr_count {
++	SP_V2_SPKR_1,
++	SP_V2_SPKR_2,
++	SP_V2_NUM_MAX_SPKRS
++};
++
++struct audio_cal_info_spk_prot_cfg {
++	__s32		r0[SP_V2_NUM_MAX_SPKRS];
++	__s32		t0[SP_V2_NUM_MAX_SPKRS];
++	__u32	quick_calib_flag;
++	__u32	mode;
++	/*
++	 * 0 - Start spk prot
++	 * 1 - Start calib
++	 * 2 - Disable spk prot
++	 */
++#ifdef MSM_SPKR_PROT_SPV3
++	__u32	sp_version;
++	__s32	limiter_th[SP_V2_NUM_MAX_SPKRS];
++#endif
++};
++
++struct audio_cal_info_sp_th_vi_ftm_cfg {
++	/*
++	 * mode should be first param, add new params later to this.
++	 * we use this mode(first 4 bytes) to differentiate
++	 * whether it is TH_VI FTM or v-validation.
++	 */
++	__u32	mode;
++	/*
++	 * 0 - normal running mode
++	 * 1 - Calibration
++	 * 2 - FTM mode
++	 */
++	__u32	wait_time[SP_V2_NUM_MAX_SPKRS];
++	__u32	ftm_time[SP_V2_NUM_MAX_SPKRS];
++};
++
++struct audio_cal_info_sp_th_vi_v_vali_cfg {
++	/*
++	 * mode should be first param, add new params later to this.
++	 * we use this mode(first 4 bytes) to differentiate
++	 * whether it is TH_VI FTM or v-validation.
++	 */
++	__u32	mode;
++	/*
++	 * 0 - normal running mode
++	 * 1 - Calibration
++	 * 2 - FTM mode
++	 * 3 - V-Validation mode
++	 */
++	__u32	wait_time[SP_V2_NUM_MAX_SPKRS];
++	__u32	vali_time[SP_V2_NUM_MAX_SPKRS];
++
++};
++
++struct audio_cal_info_sp_ex_vi_ftm_cfg {
++	__u32	wait_time[SP_V2_NUM_MAX_SPKRS];
++	__u32	ftm_time[SP_V2_NUM_MAX_SPKRS];
++	__u32	mode;
++	/*
++	 * 0 - normal running mode
++	 * 2 - FTM mode
++	 */
++};
++
++struct audio_cal_info_sp_ex_vi_param {
++	__s32		freq_q20[SP_V2_NUM_MAX_SPKRS];
++	__s32		resis_q24[SP_V2_NUM_MAX_SPKRS];
++	__s32		qmct_q24[SP_V2_NUM_MAX_SPKRS];
++	__s32		status[SP_V2_NUM_MAX_SPKRS];
++};
++
++struct audio_cal_info_sp_v4_ex_vi_param {
++	__s32		ftm_re_q24[SP_V2_NUM_MAX_SPKRS];
++	__s32		ftm_Bl_q24[SP_V2_NUM_MAX_SPKRS];
++	__s32		ftm_Rms_q24[SP_V2_NUM_MAX_SPKRS];
++	__s32		ftm_Kms_q24[SP_V2_NUM_MAX_SPKRS];
++	__s32		ftm_freq_q20[SP_V2_NUM_MAX_SPKRS];
++	__s32		ftm_Qms_q24[SP_V2_NUM_MAX_SPKRS];
++	__u32		status[SP_V2_NUM_MAX_SPKRS];
++};
++
++struct audio_cal_info_sp_th_vi_param {
++	/*
++	 * mode should be first param, add new params later to this.
++	 * we use this mode(first 4 bytes) to differentiate
++	 * whether it is TH_VI FTM or v-validation.
++	 */
++	__u32	mode;
++	__s32		r_dc_q24[SP_V2_NUM_MAX_SPKRS];
++	__s32		temp_q22[SP_V2_NUM_MAX_SPKRS];
++	__s32		status[SP_V2_NUM_MAX_SPKRS];
++};
++
++struct audio_cal_info_sp_th_vi_v_vali_param {
++	/*
++	 * mode should be first param, add new params later to this.
++	 * we use this mode(first 4 bytes) to differentiate
++	 * whether it is TH_VI FTM or v-validation.
++	 */
++	__u32	mode;
++	__u32	vrms_q24[SP_V2_NUM_MAX_SPKRS];
++	__s32		status[SP_V2_NUM_MAX_SPKRS];
++};
++
++struct audio_cal_info_msm_spk_prot_status {
++	__s32		r0[SP_V2_NUM_MAX_SPKRS];
++	__s32		status;
++};
++
++struct audio_cal_info_sidetone {
++	__u16	enable;
++	__u16	gain;
++	__s32		tx_acdb_id;
++	__s32		rx_acdb_id;
++	__s32		mid;
++	__s32		pid;
++};
++
++#define MAX_SIDETONE_IIR_DATA_SIZE   224
++#define MAX_NO_IIR_FILTER_STAGE      10
++
++struct audio_cal_info_sidetone_iir {
++	__u16	iir_enable;
++	__u16	num_biquad_stages;
++	__u16	pregain;
++	__s32	        tx_acdb_id;
++	__s32	        rx_acdb_id;
++	__s32	        mid;
++	__s32	        pid;
++	__u8	        iir_config[MAX_SIDETONE_IIR_DATA_SIZE];
++};
++struct audio_cal_info_lsm_top {
++	__s32		topology;
++	__s32		acdb_id;
++	__s32		app_type;
++};
++
++
++struct audio_cal_info_lsm {
++	__s32		acdb_id;
++	/* RX_DEVICE or TX_DEVICE */
++	__s32		path;
++	__s32		app_type;
++};
++
++#define VSS_NUM_CHANNELS_MAX	32
++
++struct audio_cal_info_voc_top {
++	__s32		topology;
++	__s32		acdb_id;
++#ifdef TOPOLOGY_SPECIFIC_CHANNEL_INFO
++	__u32	num_channels;
++	__u8		channel_mapping[VSS_NUM_CHANNELS_MAX];
++#endif
++};
++
++struct audio_cal_info_vocproc {
++	__s32		tx_acdb_id;
++	__s32		rx_acdb_id;
++	__s32		tx_sample_rate;
++	__s32		rx_sample_rate;
++};
++
++enum {
++	DEFAULT_FEATURE_SET,
++	VOL_BOOST_FEATURE_SET,
++};
++
++struct audio_cal_info_vocvol {
++	__s32		tx_acdb_id;
++	__s32		rx_acdb_id;
++	/* DEFAULT_ or VOL_BOOST_FEATURE_SET */
++	__s32		feature_set;
++};
++
++struct audio_cal_info_vocdev_cfg {
++	__s32		tx_acdb_id;
++	__s32		rx_acdb_id;
++};
++
++#define MAX_VOICE_COLUMNS	20
++
++union audio_cal_col_na {
++	__u8		val8;
++	__u16	val16;
++	__u32	val32;
++	__u64	val64;
++} __packed;
++
++struct audio_cal_col {
++	__u32		id;
++	__u32		type;
++	union audio_cal_col_na	na_value;
++} __attribute__((packed));
++
++struct audio_cal_col_data {
++	__u32		num_columns;
++	struct audio_cal_col	column[MAX_VOICE_COLUMNS];
++} __attribute__((packed));
++
++struct audio_cal_info_voc_col {
++	__s32				table_id;
++	__s32				tx_acdb_id;
++	__s32				rx_acdb_id;
++	struct audio_cal_col_data	data;
++};
++
++/* AUDIO_SET_CALIBRATION & */
++struct audio_cal_type_basic {
++	struct audio_cal_type_header	cal_hdr;
++	struct audio_cal_data		cal_data;
++};
++
++struct audio_cal_basic {
++	struct audio_cal_header		hdr;
++	struct audio_cal_type_basic	cal_type;
++};
++
++struct audio_cal_type_adm_top {
++	struct audio_cal_type_header	cal_hdr;
++	struct audio_cal_data		cal_data;
++	struct audio_cal_info_adm_top	cal_info;
++};
++
++struct audio_cal_adm_top {
++	struct audio_cal_header		hdr;
++	struct audio_cal_type_adm_top	cal_type;
++};
++
++struct audio_cal_type_metainfo {
++	struct audio_cal_type_header	cal_hdr;
++	struct audio_cal_data		cal_data;
++	struct audio_cal_info_metainfo	cal_info;
++};
++
++struct audio_core_metainfo {
++	struct audio_cal_header	  hdr;
++	struct audio_cal_type_metainfo cal_type;
++};
++
++struct audio_cal_type_audproc {
++	struct audio_cal_type_header	cal_hdr;
++	struct audio_cal_data		cal_data;
++	struct audio_cal_info_audproc	cal_info;
++};
++
++struct audio_cal_audproc {
++	struct audio_cal_header		hdr;
++	struct audio_cal_type_audproc	cal_type;
++};
++
++struct audio_cal_type_audvol {
++	struct audio_cal_type_header	cal_hdr;
++	struct audio_cal_data		cal_data;
++	struct audio_cal_info_audvol	cal_info;
++};
++
++struct audio_cal_audvol {
++	struct audio_cal_header		hdr;
++	struct audio_cal_type_audvol	cal_type;
++};
++
++struct audio_cal_type_asm_top {
++	struct audio_cal_type_header	cal_hdr;
++	struct audio_cal_data		cal_data;
++	struct audio_cal_info_asm_top	cal_info;
++};
++
++struct audio_cal_asm_top {
++	struct audio_cal_header		hdr;
++	struct audio_cal_type_asm_top	cal_type;
++};
++
++struct audio_cal_type_audstrm {
++	struct audio_cal_type_header	cal_hdr;
++	struct audio_cal_data		cal_data;
++	struct audio_cal_info_audstrm	cal_info;
++};
++
++struct audio_cal_audstrm {
++	struct audio_cal_header		hdr;
++	struct audio_cal_type_audstrm	cal_type;
++};
++
++struct audio_cal_type_afe {
++	struct audio_cal_type_header	cal_hdr;
++	struct audio_cal_data		cal_data;
++	struct audio_cal_info_afe	cal_info;
++};
++
++struct audio_cal_afe {
++	struct audio_cal_header		hdr;
++	struct audio_cal_type_afe	cal_type;
++};
++
++struct audio_cal_type_afe_top {
++	struct audio_cal_type_header	cal_hdr;
++	struct audio_cal_data		cal_data;
++	struct audio_cal_info_afe_top	cal_info;
++};
++
++struct audio_cal_afe_top {
++	struct audio_cal_header		hdr;
++	struct audio_cal_type_afe_top	cal_type;
++};
++
++struct audio_cal_type_aanc {
++	struct audio_cal_type_header	cal_hdr;
++	struct audio_cal_data		cal_data;
++	struct audio_cal_info_aanc	cal_info;
++};
++
++struct audio_cal_aanc {
++	struct audio_cal_header		hdr;
++	struct audio_cal_type_aanc	cal_type;
++};
++
++struct audio_cal_type_fb_spk_prot_cfg {
++	struct audio_cal_type_header		cal_hdr;
++	struct audio_cal_data			cal_data;
++	struct audio_cal_info_spk_prot_cfg	cal_info;
++};
++
++struct audio_cal_fb_spk_prot_cfg {
++	struct audio_cal_header			hdr;
++	struct audio_cal_type_fb_spk_prot_cfg	cal_type;
++};
++
++struct audio_cal_type_sp_th_vi_ftm_cfg {
++	struct audio_cal_type_header		cal_hdr;
++	struct audio_cal_data			cal_data;
++	struct audio_cal_info_sp_th_vi_ftm_cfg	cal_info;
++};
++
++struct audio_cal_sp_th_vi_ftm_cfg {
++	struct audio_cal_header			hdr;
++	struct audio_cal_type_sp_th_vi_ftm_cfg	cal_type;
++};
++
++struct audio_cal_type_sp_th_vi_v_vali_cfg {
++	struct audio_cal_type_header		cal_hdr;
++	struct audio_cal_data			cal_data;
++	struct audio_cal_info_sp_th_vi_v_vali_cfg	cal_info;
++};
++
++struct audio_cal_sp_th_vi_v_vali_cfg {
++	struct audio_cal_header			hdr;
++	struct audio_cal_type_sp_th_vi_v_vali_cfg	cal_type;
++};
++
++struct audio_cal_type_sp_ex_vi_ftm_cfg {
++	struct audio_cal_type_header		cal_hdr;
++	struct audio_cal_data			cal_data;
++	struct audio_cal_info_sp_ex_vi_ftm_cfg	cal_info;
++};
++
++struct audio_cal_sp_ex_vi_ftm_cfg {
++	struct audio_cal_header			hdr;
++	struct audio_cal_type_sp_ex_vi_ftm_cfg	cal_type;
++};
++struct audio_cal_type_hw_delay {
++	struct audio_cal_type_header	cal_hdr;
++	struct audio_cal_data		cal_data;
++	struct audio_cal_info_hw_delay	cal_info;
++};
++
++struct audio_cal_hw_delay {
++	struct audio_cal_header		hdr;
++	struct audio_cal_type_hw_delay	cal_type;
++};
++
++struct audio_cal_type_sidetone {
++	struct audio_cal_type_header		cal_hdr;
++	struct audio_cal_data			cal_data;
++	struct audio_cal_info_sidetone		cal_info;
++};
++
++struct audio_cal_sidetone {
++	struct audio_cal_header			hdr;
++	struct audio_cal_type_sidetone		cal_type;
++};
++
++struct audio_cal_type_sidetone_iir {
++	struct audio_cal_type_header	   cal_hdr;
++	struct audio_cal_data		   cal_data;
++	struct audio_cal_info_sidetone_iir cal_info;
++};
++
++struct audio_cal_sidetone_iir {
++	struct audio_cal_header		   hdr;
++	struct audio_cal_type_sidetone_iir cal_type;
++};
++
++struct audio_cal_type_lsm_top {
++	struct audio_cal_type_header	cal_hdr;
++	struct audio_cal_data		cal_data;
++	struct audio_cal_info_lsm_top	cal_info;
++};
++
++struct audio_cal_lsm_top {
++	struct audio_cal_header		hdr;
++	struct audio_cal_type_lsm_top	cal_type;
++};
++
++struct audio_cal_type_lsm {
++	struct audio_cal_type_header	cal_hdr;
++	struct audio_cal_data		cal_data;
++	struct audio_cal_info_lsm	cal_info;
++};
++
++struct audio_cal_lsm {
++	struct audio_cal_header		hdr;
++	struct audio_cal_type_lsm	cal_type;
++};
++
++struct audio_cal_type_voc_top {
++	struct audio_cal_type_header	cal_hdr;
++	struct audio_cal_data		cal_data;
++	struct audio_cal_info_voc_top	cal_info;
++};
++
++struct audio_cal_voc_top {
++	struct audio_cal_header		hdr;
++	struct audio_cal_type_voc_top	cal_type;
++};
++
++struct audio_cal_type_vocproc {
++	struct audio_cal_type_header	cal_hdr;
++	struct audio_cal_data		cal_data;
++	struct audio_cal_info_vocproc	cal_info;
++};
++
++struct audio_cal_vocproc {
++	struct audio_cal_header		hdr;
++	struct audio_cal_type_vocproc	cal_type;
++};
++
++struct audio_cal_type_vocvol {
++	struct audio_cal_type_header	cal_hdr;
++	struct audio_cal_data		cal_data;
++	struct audio_cal_info_vocvol	cal_info;
++};
++
++struct audio_cal_vocvol {
++	struct audio_cal_header		hdr;
++	struct audio_cal_type_vocvol	cal_type;
++};
++
++struct audio_cal_type_vocdev_cfg {
++	struct audio_cal_type_header		cal_hdr;
++	struct audio_cal_data			cal_data;
++	struct audio_cal_info_vocdev_cfg	cal_info;
++};
++
++struct audio_cal_vocdev_cfg {
++	struct audio_cal_header			hdr;
++	struct audio_cal_type_vocdev_cfg	cal_type;
++};
++
++struct audio_cal_type_voc_col {
++	struct audio_cal_type_header	cal_hdr;
++	struct audio_cal_data		cal_data;
++	struct audio_cal_info_voc_col	cal_info;
++};
++
++struct audio_cal_voc_col {
++	struct audio_cal_header		hdr;
++	struct audio_cal_type_voc_col	cal_type;
++};
++
++/* AUDIO_GET_CALIBRATION */
++struct audio_cal_type_fb_spk_prot_status {
++	struct audio_cal_type_header			cal_hdr;
++	struct audio_cal_data				cal_data;
++	struct audio_cal_info_msm_spk_prot_status	cal_info;
++};
++
++struct audio_cal_fb_spk_prot_status {
++	struct audio_cal_header				hdr;
++	struct audio_cal_type_fb_spk_prot_status	cal_type;
++};
++
++struct audio_cal_type_sp_th_vi_param {
++	struct audio_cal_type_header			cal_hdr;
++	struct audio_cal_data				cal_data;
++	struct audio_cal_info_sp_th_vi_param		cal_info;
++};
++
++struct audio_cal_sp_th_vi_param {
++	struct audio_cal_header				hdr;
++	struct audio_cal_type_sp_th_vi_param		cal_type;
++};
++
++struct audio_cal_type_sp_th_vi_v_vali_param {
++	struct audio_cal_type_header			cal_hdr;
++	struct audio_cal_data				cal_data;
++	struct audio_cal_info_sp_th_vi_v_vali_param	cal_info;
++};
++
++struct audio_cal_sp_th_vi_v_vali_param {
++	struct audio_cal_header				hdr;
++	struct audio_cal_type_sp_th_vi_v_vali_param	cal_type;
++};
++
++struct audio_cal_type_sp_ex_vi_param {
++	struct audio_cal_type_header			cal_hdr;
++	struct audio_cal_data				cal_data;
++	struct audio_cal_info_sp_ex_vi_param		cal_info;
++};
++
++struct audio_cal_sp_ex_vi_param {
++	struct audio_cal_header				hdr;
++	struct audio_cal_type_sp_ex_vi_param		cal_type;
++};
++
++struct audio_cal_type_sp_v4_ex_vi_param {
++	struct audio_cal_type_header			cal_hdr;
++	struct audio_cal_data				cal_data;
++	struct audio_cal_info_sp_v4_ex_vi_param		cal_info;
++};
++
++struct audio_cal_sp_v4_ex_vi_param {
++	struct audio_cal_header				hdr;
++	struct audio_cal_type_sp_v4_ex_vi_param		cal_type;
++};
++
++#endif /* _UAPI_MSM_AUDIO_CALIBRATION_H */
+diff --git a/drivers/misc/redwood-audio-cal.c b/drivers/misc/redwood-audio-cal.c
+new file mode 100644
+index 0000000000000..2408541db8880
+--- /dev/null
++++ b/drivers/misc/redwood-audio-cal.c
+@@ -0,0 +1,323 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * redwood m4-cal: /dev/msm_audio_cal stand-in (phase 1) for the QTI audio HAL
++ *
++ * With the voice stub (redwood-voice-stub.c) answering the "CVD Version"
++ * read, libacdbloader proceeds to acdb_loader_init_v4 and opens
++ * /dev/msm_audio_cal. Without the node that init fails and the vendor
++ * cleanup (acdb_loader_deallocate_ACDB on a NULL handle) keeps audio.service
++ * in its boot SEGV loop (reports/audio-kernel-ifaces.md 5.2).
++ *
++ * Stock reference: src/audio-6.0/dsp/audio_calibration.c. The uapi is copied
++ * verbatim to redwood-audio-cal-uapi.h and the header validation below
++ * mirrors its audio_cal_shared_ioctl: size in [sizeof(audio_cal_basic),
++ * MAX_IOCTL_CMD_SIZE], cal_type in range, cal_type_size in
++ * [sizeof(audio_cal_type_basic), get_user_cal_type_size(cal_type)],
++ * buffer_number >= 0 and cal_type_size + hdr within the user buffer.
++ * Phase 1 accepts and ignores every payload and returns 0: no calibration
++ * reaches the ADSP, which then runs at firmware defaults (boot unblock).
++ *
++ * The audio HAL is 32-bit (audio.service is arm32), so the stock compat
++ * ioctl table is reproduced: a 32-bit process encodes sizeof(void *) = 4
++ * in the ioctl command while this 64-bit kernel registers 8, and the
++ * *_32 commands (compat_uptr_t) carry the 32-bit encoding. Payload structs
++ * are ABI-neutral: every member of the uapi is a fixed-width __u8/__u16/
++ * __u32/__u64/__s32 (verified with -m32/-m64 offsetof/sizeof compiles;
++ * only the ioctl encoding differs), so the raw copies are valid for both
++ * ABIs without per-struct conversion.
++ */
++#include <linux/module.h>
++#include <linux/miscdevice.h>
++#include <linux/slab.h>
++#include <linux/uaccess.h>
++#include <linux/compat.h>
++
++#include "redwood-audio-cal-uapi.h"
++
++/* stock dsp/audio_cal_utils.c get_user_cal_type_size() */
++static size_t cal_type_max_size(int32_t cal_type)
++{
++	size_t size = 0;
++
++	switch (cal_type) {
++	case CVP_VOC_RX_TOPOLOGY_CAL_TYPE:
++	case CVP_VOC_TX_TOPOLOGY_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_voc_top);
++		break;
++	case CVP_VOCPROC_STATIC_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_vocproc);
++		break;
++	case CVP_VOCPROC_DYNAMIC_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_vocvol);
++		break;
++	case CVS_VOCSTRM_STATIC_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_basic);
++		break;
++	case CVP_VOCDEV_CFG_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_vocdev_cfg);
++		break;
++	case CVP_VOCPROC_STATIC_COL_CAL_TYPE:
++	case CVP_VOCPROC_DYNAMIC_COL_CAL_TYPE:
++	case CVS_VOCSTRM_STATIC_COL_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_voc_col);
++		break;
++	case ADM_TOPOLOGY_CAL_TYPE:
++	case ADM_LSM_TOPOLOGY_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_adm_top);
++		break;
++	case ADM_CUST_TOPOLOGY_CAL_TYPE:
++	case CORE_CUSTOM_TOPOLOGIES_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_basic);
++		break;
++	case ADM_AUDPROC_CAL_TYPE:
++	case ADM_LSM_AUDPROC_CAL_TYPE:
++	case ADM_LSM_AUDPROC_PERSISTENT_CAL_TYPE:
++	case ADM_AUDPROC_PERSISTENT_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_audproc);
++		break;
++	case ADM_AUDVOL_CAL_TYPE:
++	case ADM_RTAC_AUDVOL_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_audvol);
++		break;
++	case ASM_TOPOLOGY_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_asm_top);
++		break;
++	case ASM_CUST_TOPOLOGY_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_basic);
++		break;
++	case ASM_AUDSTRM_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_audstrm);
++		break;
++	case AFE_TOPOLOGY_CAL_TYPE:
++	case AFE_LSM_TOPOLOGY_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_afe_top);
++		break;
++	case AFE_CUST_TOPOLOGY_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_basic);
++		break;
++	case AFE_COMMON_RX_CAL_TYPE:
++	case AFE_COMMON_TX_CAL_TYPE:
++	case AFE_LSM_TX_CAL_TYPE:
++	case ULP_AFE_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_afe);
++		break;
++	case AFE_FB_SPKR_PROT_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_fb_spk_prot_cfg);
++		break;
++	case AFE_FB_SPKR_PROT_TH_VI_CAL_TYPE:
++		/* stock takes the max of the get and set parameter structs */
++		size = sizeof(struct audio_cal_type_sp_th_vi_ftm_cfg) >
++			sizeof(struct audio_cal_type_sp_th_vi_param) ?
++			sizeof(struct audio_cal_type_sp_th_vi_ftm_cfg) :
++			sizeof(struct audio_cal_type_sp_th_vi_param);
++		break;
++	case AFE_FB_SPKR_PROT_EX_VI_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_sp_ex_vi_ftm_cfg) >
++			sizeof(struct audio_cal_type_sp_ex_vi_param) ?
++			sizeof(struct audio_cal_type_sp_ex_vi_ftm_cfg) :
++			sizeof(struct audio_cal_type_sp_ex_vi_param);
++		break;
++	case AFE_FB_SPKR_PROT_V4_EX_VI_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_sp_v4_ex_vi_param);
++		break;
++	case AFE_ANC_CAL_TYPE:
++		size = 0;
++		break;
++	case AFE_AANC_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_aanc);
++		break;
++	case AFE_HW_DELAY_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_hw_delay);
++		break;
++	case AFE_SIDETONE_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_sidetone);
++		break;
++	case AFE_SIDETONE_IIR_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_sidetone_iir);
++		break;
++	case LSM_CUST_TOPOLOGY_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_basic);
++		break;
++	case LSM_TOPOLOGY_CAL_TYPE:
++	case ULP_LSM_TOPOLOGY_ID_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_lsm_top);
++		break;
++	case LSM_CAL_TYPE:
++	case ULP_LSM_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_lsm);
++		break;
++	case ADM_RTAC_INFO_CAL_TYPE:
++	case VOICE_RTAC_INFO_CAL_TYPE:
++	case ADM_RTAC_APR_CAL_TYPE:
++	case ASM_RTAC_APR_CAL_TYPE:
++	case VOICE_RTAC_APR_CAL_TYPE:
++	case MAD_CAL_TYPE:
++	case SRS_TRUMEDIA_CAL_TYPE:
++		size = 0;
++		break;
++	case AUDIO_CORE_METAINFO_CAL_TYPE:
++		size = sizeof(struct audio_cal_type_metainfo);
++		break;
++	default:
++		pr_err("%s: invalid cal type %d\n", __func__, cal_type);
++	}
++	return size;
++}
++
++static long audio_cal_shared_ioctl(struct file *file, unsigned int cmd,
++				   void __user *arg)
++{
++	int ret = 0;
++	int32_t size;
++	struct audio_cal_basic *data = NULL;
++
++	switch (cmd) {
++	case AUDIO_ALLOCATE_CALIBRATION:
++	case AUDIO_DEALLOCATE_CALIBRATION:
++	case AUDIO_PREPARE_CALIBRATION:
++	case AUDIO_SET_CALIBRATION:
++	case AUDIO_GET_CALIBRATION:
++	case AUDIO_POST_CALIBRATION:
++		break;
++	default:
++		pr_err("%s: ioctl not found\n", __func__);
++		return -EFAULT;
++	}
++
++	if (copy_from_user(&size, arg, sizeof(size))) {
++		pr_err("%s: could not copy size from user\n", __func__);
++		return -EFAULT;
++	}
++	if (size < sizeof(struct audio_cal_basic) || size > MAX_IOCTL_CMD_SIZE) {
++		pr_err("%s: invalid size %d (min %zu max %d)\n", __func__,
++		       size, sizeof(struct audio_cal_basic), MAX_IOCTL_CMD_SIZE);
++		return -EINVAL;
++	}
++
++	data = kmalloc(size, GFP_KERNEL);
++	if (!data)
++		return -ENOMEM;
++
++	if (copy_from_user(data, arg, size)) {
++		pr_err("%s: could not copy data from user\n", __func__);
++		ret = -EFAULT;
++		goto done;
++	}
++	if (data->hdr.cal_type < 0 || data->hdr.cal_type >= MAX_CAL_TYPES) {
++		pr_err("%s: cal type %d is invalid\n", __func__,
++		       data->hdr.cal_type);
++		ret = -EINVAL;
++		goto done;
++	}
++	if (data->hdr.cal_type_size < sizeof(struct audio_cal_type_basic) ||
++	    data->hdr.cal_type_size > cal_type_max_size(data->hdr.cal_type)) {
++		pr_err("%s: cal type size %d is invalid (max %zu)\n", __func__,
++		       data->hdr.cal_type_size,
++		       cal_type_max_size(data->hdr.cal_type));
++		ret = -EINVAL;
++		goto done;
++	}
++	if (data->cal_type.cal_hdr.buffer_number < 0) {
++		pr_err("%s: cal type %d invalid buffer number %d\n", __func__,
++		       data->hdr.cal_type, data->cal_type.cal_hdr.buffer_number);
++		ret = -EINVAL;
++		goto done;
++	}
++	if (data->hdr.cal_type_size + sizeof(data->hdr) > size) {
++		pr_err("%s: hdr %zu + cal type size %d exceeds user size %d\n",
++		       __func__, sizeof(data->hdr), data->hdr.cal_type_size,
++		       size);
++		ret = -EFAULT;
++		goto done;
++	}
++
++	/*
++	 * Phase 1: accept and ignore the payload. AUDIO_GET_CALIBRATION is an
++	 * echo: the userspace buffer still holds the values it sent.
++	 */
++done:
++	kfree(data);
++	return ret;
++}
++
++static long audio_cal_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
++{
++	return audio_cal_shared_ioctl(f, cmd, (void __user *)arg);
++}
++
++#ifdef CONFIG_COMPAT
++/* stock compat table: the 32-bit process encodes sizeof(void *) = 4 */
++#define AUDIO_ALLOCATE_CALIBRATION32	_IOWR(CAL_IOCTL_MAGIC, \
++							200, compat_uptr_t)
++#define AUDIO_DEALLOCATE_CALIBRATION32	_IOWR(CAL_IOCTL_MAGIC, \
++							201, compat_uptr_t)
++#define AUDIO_PREPARE_CALIBRATION32	_IOWR(CAL_IOCTL_MAGIC, \
++							202, compat_uptr_t)
++#define AUDIO_SET_CALIBRATION32		_IOWR(CAL_IOCTL_MAGIC, \
++							203, compat_uptr_t)
++#define AUDIO_GET_CALIBRATION32		_IOWR(CAL_IOCTL_MAGIC, \
++							204, compat_uptr_t)
++#define AUDIO_POST_CALIBRATION32	_IOWR(CAL_IOCTL_MAGIC, \
++							205, compat_uptr_t)
++
++static long audio_cal_compat_ioctl(struct file *f, unsigned int cmd,
++				   unsigned long arg)
++{
++	unsigned int cmd64;
++
++	switch (cmd) {
++	case AUDIO_ALLOCATE_CALIBRATION32:
++		cmd64 = AUDIO_ALLOCATE_CALIBRATION;
++		break;
++	case AUDIO_DEALLOCATE_CALIBRATION32:
++		cmd64 = AUDIO_DEALLOCATE_CALIBRATION;
++		break;
++	case AUDIO_PREPARE_CALIBRATION32:
++		cmd64 = AUDIO_PREPARE_CALIBRATION;
++		break;
++	case AUDIO_SET_CALIBRATION32:
++		cmd64 = AUDIO_SET_CALIBRATION;
++		break;
++	case AUDIO_GET_CALIBRATION32:
++		cmd64 = AUDIO_GET_CALIBRATION;
++		break;
++	case AUDIO_POST_CALIBRATION32:
++		cmd64 = AUDIO_POST_CALIBRATION;
++		break;
++	default:
++		pr_err("%s: ioctl not found\n", __func__);
++		return -EFAULT;
++	}
++
++	return audio_cal_shared_ioctl(f, cmd64, compat_ptr(arg));
++}
++#endif
++
++static const struct file_operations audio_cal_fops = {
++	.owner = THIS_MODULE,
++	.unlocked_ioctl = audio_cal_ioctl,
++#ifdef CONFIG_COMPAT
++	.compat_ioctl = audio_cal_compat_ioctl,
++#endif
++};
++
++static struct miscdevice audio_cal_misc = {
++	.minor = MISC_DYNAMIC_MINOR,
++	.name = "msm_audio_cal",
++	.fops = &audio_cal_fops,
++};
++
++static int __init redwood_audio_cal_init(void)
++{
++	return misc_register(&audio_cal_misc);
++}
++module_init(redwood_audio_cal_init);
++
++static void __exit redwood_audio_cal_exit(void)
++{
++	misc_deregister(&audio_cal_misc);
++}
++module_exit(redwood_audio_cal_exit);
++
++MODULE_DESCRIPTION("redwood: /dev/msm_audio_cal stand-in for the QTI audio HAL");
++MODULE_LICENSE("GPL");
+-- 
+2.56.1
+

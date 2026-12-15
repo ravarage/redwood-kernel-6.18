@@ -1,0 +1,72 @@
+diff --git a/drivers/cam_smmu/cam_smmu_api.c b/drivers/cam_smmu/cam_smmu_api.c
+index 92e913d..41ccef3 100644
+--- a/drivers/cam_smmu/cam_smmu_api.c
++++ b/drivers/cam_smmu/cam_smmu_api.c
+@@ -1890,6 +1890,14 @@ int cam_smmu_reserve_sec_heap(int32_t smmu_hdl,
+ 	}
+ 
+ 	secheap_buf = &iommu_cb_set.cb_info[idx].secheap_buf;
++	/*
++	 * redwood 6.18 (2026-11-17): release and the error paths below put this
++	 * buffer, and cam_mem_mgr puts its own reference again when it frees the
++	 * region (cam_mem_util_unmap). Hold our own reference, otherwise closing
++	 * ICP underflowed the dma_buf file (WARN fs/file.c __file_ref_put_badval,
++	 * seen since boot200).
++	 */
++	get_dma_buf(buf);
+ 	secheap_buf->buf = buf;
+ 	secheap_buf->attach = dma_buf_attach(secheap_buf->buf,
+ 		iommu_cb_set.cb_info[idx].dev);
+@@ -3585,11 +3593,17 @@ static void cam_smmu_release_cb(struct platform_device *pdev)
+ {
+ 	int i = 0;
+ 
++	if (!iommu_cb_set.cb_info)
++		return;
++
+ 	for (i = 0; i < iommu_cb_set.cb_num; i++)
+ 		cam_smmu_deinit_cb(&iommu_cb_set.cb_info[i]);
+ 
+ 	devm_kfree(&pdev->dev, iommu_cb_set.cb_info);
++	/* redwood 6.18: a later re-bind (deferred probe) must see a clean set */
++	iommu_cb_set.cb_info = NULL;
+ 	iommu_cb_set.cb_num = 0;
++	iommu_cb_set.cb_init_count = 0;
+ }
+ 
+ static struct gen_pool *
+@@ -4184,8 +4198,12 @@ static int cam_smmu_cb_component_bind(struct device *dev,
+ 
+ 	rc = cam_populate_smmu_context_banks(dev, CAM_ARM_SMMU);
+ 	if (rc < 0) {
++		/*
++		 * redwood 6.18: the array belongs to the main cam_smmu device and is
++		 * freed by its unbind; freeing it here used this CB device (devm_kfree
++		 * WARN) and left a dangling pointer for the next bind attempt.
++		 */
+ 		CAM_ERR(CAM_SMMU, "Error: populating context banks");
+-		cam_smmu_release_cb(pdev);
+ 		return -ENOMEM;
+ 	}
+ 
+@@ -4237,6 +4255,20 @@ const static struct component_ops cam_smmu_cb_qsmmu_component_ops = {
+ static int cam_smmu_component_bind(struct device *dev,
+ 	struct device *master_dev, void *data)
+ {
++	/*
++	 * redwood 6.18 (2026-11-17): the context banks were allocated only at
++	 * probe, but unbind frees them. When the camera master bind fails once
++	 * (CPAS -EPROBE_DEFER on camss-vdd) and is retried, every CB bind then hit
++	 * "populate more than allocated cb" and the camera never came up.
++	 * Allocate again for each bind; the main component binds before the CBs.
++	 */
++	if (!iommu_cb_set.cb_info) {
++		int rc = cam_alloc_smmu_context_banks(dev);
++
++		if (rc < 0)
++			return rc;
++	}
++
+ 	INIT_WORK(&iommu_cb_set.smmu_work, cam_smmu_page_fault_work);
+ 	mutex_init(&iommu_cb_set.payload_list_lock);
+ 	INIT_LIST_HEAD(&iommu_cb_set.payload_list);

@@ -1,0 +1,3 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "sm7325-xiaomi-redwood-dlaudio-frpc-data-noiova.dts"
+#include "sm7325-redwood-bt.dtsi"

@@ -1,0 +1,114 @@
+From 52899d67b9bdb063aebf8f7d53864274311d494d Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 5 Dec 2026 23:59:04 +0300
+Subject: [PATCH] slim-ngd: add disable_stream (CHAN_CTRL remove +
+ RECONFIG_NOW) (#41)
+
+Without it the ADSP SLIMbus manager kept channel 157 defined at its old
+rate after each stream stopped; switching SLIMBUS_7_RX between A2DP
+(48 kHz) and SCO (16 kHz) then failed (ADSP_EFAILED) or crashed the audio
+PD, and A2DP stayed dead after a call (no audio, video slowed to the
+stalled audio clock). Ported from the Qualcomm 6.12 qcom-ngd-ctrl.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ combo/qcom-ngd-ctrl.c | 76 +++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 76 insertions(+)
+
+diff --git a/combo/qcom-ngd-ctrl.c b/combo/qcom-ngd-ctrl.c
+index 5b2d3c1..3c64e55 100644
+--- a/combo/qcom-ngd-ctrl.c
++++ b/combo/qcom-ngd-ctrl.c
+@@ -1007,6 +1007,81 @@ static int qcom_slim_calc_coef(struct slim_stream_runtime *rt, int *exp)
+ 	return coef;
+ }
+ 
++/*
++ * Remove the stream's channels in the ADSP SLIMbus manager (ported from the
++ * Qualcomm 6.12 driver). Without this the core's generic deactivate/remove
++ * messages are ignored in satellite mode and the channel stays defined at
++ * its old rate: the next use of the same port at another rate (A2DP 48 kHz
++ * <-> SCO 16 kHz) failed with ADSP_EFAILED or crashed the audio PD.
++ */
++#define QCOM_SLIM_NGD_CH_REMOVE	2	/* enum slim_ch_control SLIM_CH_REMOVE */
++
++static int qcom_slim_ngd_disable_stream(struct slim_stream_runtime *rt)
++{
++	struct slim_device *sdev = rt->dev;
++	struct slim_controller *ctrl = sdev->ctrl;
++	struct slim_val_inf msg =  {0};
++	u8 wbuf[SLIM_MSGQ_BUF_LEN];
++	u8 rbuf[SLIM_MSGQ_BUF_LEN];
++	struct slim_msg_txn txn = {0,};
++	int i, ret;
++
++	txn.mt = SLIM_MSG_MT_DEST_REFERRED_USER;
++	txn.dt = SLIM_MSG_DEST_LOGICALADDR;
++	txn.la = SLIM_LA_MGR;
++	txn.ec = 0;
++	txn.msg = &msg;
++	txn.msg->num_bytes = 0;
++	txn.msg->wbuf = wbuf;
++	txn.msg->rbuf = rbuf;
++
++	for (i = 0; i < rt->num_ports; i++) {
++		struct slim_port *port = &rt->ports[i];
++
++		if (txn.msg->num_bytes == 0) {
++			wbuf[txn.msg->num_bytes++] =
++				(u8)(QCOM_SLIM_NGD_CH_REMOVE << 6) |
++				(sdev->laddr & 0x1f);
++			ret = slim_alloc_txn_tid(ctrl, &txn);
++			if (ret) {
++				dev_err(&sdev->dev, "Fail to allocate TID\n");
++				return -ENXIO;
++			}
++			wbuf[txn.msg->num_bytes++] = txn.tid;
++		}
++		wbuf[txn.msg->num_bytes++] = port->ch.id;
++	}
++
++	txn.mc = SLIM_USR_MC_CHAN_CTRL;
++	txn.rl = txn.msg->num_bytes + 4;
++	ret = qcom_slim_ngd_xfer_msg_sync(ctrl, &txn);
++	if (ret) {
++		slim_free_txn_tid(ctrl, &txn);
++		dev_err(&sdev->dev, "CHAN_CTRL remove failed: %d\n", ret);
++		return ret;
++	}
++
++	txn.mc = SLIM_USR_MC_RECONFIG_NOW;
++	txn.msg->num_bytes = 2;
++	wbuf[1] = sdev->laddr;
++	txn.rl = txn.msg->num_bytes + 4;
++
++	ret = slim_alloc_txn_tid(ctrl, &txn);
++	if (ret) {
++		dev_err(ctrl->dev, "Fail to allocate TID\n");
++		return ret;
++	}
++
++	wbuf[0] = txn.tid;
++	ret = qcom_slim_ngd_xfer_msg_sync(ctrl, &txn);
++	if (ret) {
++		slim_free_txn_tid(ctrl, &txn);
++		dev_err(&sdev->dev, "RECONFIG after remove failed: %d\n", ret);
++	}
++
++	return ret;
++}
++
+ static int qcom_slim_ngd_enable_stream(struct slim_stream_runtime *rt)
+ {
+ 	struct slim_device *sdev = rt->dev;
+@@ -1712,6 +1787,7 @@ static int qcom_slim_ngd_ctrl_probe(struct platform_device *pdev)
+ 	ctrl->ctrl.clkgear = SLIM_MAX_CLK_GEAR;
+ 	ctrl->ctrl.get_laddr = qcom_slim_ngd_get_laddr;
+ 	ctrl->ctrl.enable_stream = qcom_slim_ngd_enable_stream;
++	ctrl->ctrl.disable_stream = qcom_slim_ngd_disable_stream;
+ 	ctrl->ctrl.xfer_msg = qcom_slim_ngd_xfer_msg;
+ 	ctrl->ctrl.wakeup = NULL;
+ 	ctrl->state = QCOM_SLIM_NGD_CTRL_DOWN;
+-- 
+2.56.1
+

@@ -1,0 +1,217 @@
+diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
+index 8266286ed..7861afdc0 100644
+--- a/arch/arm64/boot/dts/qcom/Makefile
++++ b/arch/arm64/boot/dts/qcom/Makefile
+@@ -282,6 +282,8 @@ dtb-$(CONFIG_ARCH_QCOM)	+= sm7325-xiaomi-redwood-dlaudio-frpc.dtb
+ DTC_FLAGS_sm7325-xiaomi-redwood-dlaudio-frpc := -@ -p 131072
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm7325-xiaomi-redwood-dlaudio-frpc-data.dtb
+ DTC_FLAGS_sm7325-xiaomi-redwood-dlaudio-frpc-data := -@ -p 131072
++dtb-$(CONFIG_ARCH_QCOM)	+= sm7325-xiaomi-redwood-dlaudio-frpc-data-noiova.dtb
++DTC_FLAGS_sm7325-xiaomi-redwood-dlaudio-frpc-data-noiova := -@ -p 131072
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8150-hdk.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8150-microsoft-surface-duo.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8150-mtp.dtb
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-redwood-ipa-dl.dtsi b/arch/arm64/boot/dts/qcom/sm7325-redwood-ipa-dl.dtsi
+index 5bb862fb0..cd4667d00 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-redwood-ipa-dl.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm7325-redwood-ipa-dl.dtsi
+@@ -9,6 +9,13 @@
+ #include <dt-bindings/interconnect/qcom,sc7280.h>
+ 
+ &soc {
++	/* gsim.ko allocates the shared GSI context only when this platform
++	 * device probes. Present in both stock and Neo; IPA consumes it later.
++	 */
++	qcom,msm_gsi {
++		compatible = "qcom,msm_gsi";
++	};
++
+ 	ipa_dl: qcom,ipa@1e00000 {
+ 		compatible = "qcom,ipa";
+ 		reg = <0x0 0x01e00000 0x0 0x84000>,
+diff --git a/drivers/input/touchscreen/goodix_berlin_core.c b/drivers/input/touchscreen/goodix_berlin_core.c
+index 83f28b870..0676ffe47 100644
+--- a/drivers/input/touchscreen/goodix_berlin_core.c
++++ b/drivers/input/touchscreen/goodix_berlin_core.c
+@@ -299,22 +299,33 @@ static void goodix_berlin_power_off(struct goodix_berlin_core *cd)
+ 
+ static int goodix_berlin_read_version(struct goodix_berlin_core *cd)
+ {
+-	int error;
+-
+-	error = regmap_raw_read(cd->regmap, cd->ic_data->fw_version_info_addr,
+-				&cd->fw_version, sizeof(cd->fw_version));
+-	if (error) {
+-		dev_err(cd->dev, "error reading fw version, %d\n", error);
+-		return error;
+-	}
++	int error, attempt;
+ 
+-	if (!goodix_berlin_checksum_valid((u8 *)&cd->fw_version,
+-					  sizeof(cd->fw_version))) {
+-		dev_err(cd->dev, "invalid fw version: checksum error\n");
+-		return -EINVAL;
++	/* Stock redwood brl_read_version retries three times: a bus read can
++	 * complete before the firmware version block has a valid checksum.
++	 */
++	for (attempt = 0; attempt < 3; attempt++) {
++		error = regmap_raw_read(cd->regmap, cd->ic_data->fw_version_info_addr,
++					&cd->fw_version, sizeof(cd->fw_version));
++		if (error) {
++			if (attempt < 2)
++				usleep_range(5000, 5100);
++			continue;
++		}
++		if (goodix_berlin_checksum_valid((u8 *)&cd->fw_version,
++						 sizeof(cd->fw_version))) {
++			if (attempt)
++				dev_info(cd->dev, "firmware version valid after %d reads\n",
++					 attempt + 1);
++			return 0;
++		}
++		error = -EINVAL;
++		if (attempt < 2)
++			usleep_range(10000, 11000);
+ 	}
+-
+-	return 0;
++	dev_err(cd->dev, "invalid firmware version after 3 reads: %d, data=%*ph\n",
++		error, (int)sizeof(cd->fw_version), &cd->fw_version);
++	return error;
+ }
+ 
+ /* Only extract necessary data for runtime */
+@@ -347,6 +358,8 @@ static int goodix_berlin_parse_ic_info(struct goodix_berlin_core *cd,
+ 	ADVANCE_LE16_PARAMS(); /* stylus_freq_num */
+ #undef ADVANCE_LE16_PARAMS
+ 
++	if (sizeof(*misc) > length - offset)
++		goto invalid_offset;
+ 	misc = (struct goodix_berlin_ic_info_misc *)&data[offset];
+ 	cd->touch_data_addr = le32_to_cpu(misc->touch_data_addr);
+ 
+@@ -358,7 +371,7 @@ static int goodix_berlin_parse_ic_info(struct goodix_berlin_core *cd,
+ 	return -EINVAL;
+ }
+ 
+-static int goodix_berlin_get_ic_info(struct goodix_berlin_core *cd)
++static int goodix_berlin_read_ic_info(struct goodix_berlin_core *cd)
+ {
+ 	u8 *afe_data __free(kfree) = NULL;
+ 	__le16 length_raw;
+@@ -377,7 +390,7 @@ static int goodix_berlin_get_ic_info(struct goodix_berlin_core *cd)
+ 	}
+ 
+ 	length = le16_to_cpu(length_raw);
+-	if (length >= GOODIX_BERLIN_IC_INFO_MAX_LEN) {
++	if (length < sizeof(length_raw) || length >= GOODIX_BERLIN_IC_INFO_MAX_LEN) {
+ 		dev_err(cd->dev, "invalid ic info length %d\n", length);
+ 		return -EINVAL;
+ 	}
+@@ -413,6 +426,21 @@ static int goodix_berlin_get_ic_info(struct goodix_berlin_core *cd)
+ 	return 0;
+ }
+ 
++static int goodix_berlin_get_ic_info(struct goodix_berlin_core *cd)
++{
++	int error, attempt;
++
++	/* Stock brl_get_ic_info retries the complete length/data/checksum read. */
++	for (attempt = 0; attempt < 3; attempt++) {
++		error = goodix_berlin_read_ic_info(cd);
++		if (!error)
++			return 0;
++		if (attempt < 2)
++			usleep_range(5000, 5100);
++	}
++	return error;
++}
++
+ static int goodix_berlin_get_remaining_contacts(struct goodix_berlin_core *cd,
+ 						int n)
+ {
+diff --git a/drivers/input/touchscreen/goodix_berlin_spi.c b/drivers/input/touchscreen/goodix_berlin_spi.c
+index 01f850f48..58e8907b3 100644
+--- a/drivers/input/touchscreen/goodix_berlin_spi.c
++++ b/drivers/input/touchscreen/goodix_berlin_spi.c
+@@ -50,6 +50,13 @@ static int goodix_berlin_spi_read(void *context, const void *reg_buf,
+ 		kzalloc(ic_data->read_prefix_len + val_size, GFP_KERNEL);
+ 	if (!buf)
+ 		return -ENOMEM;
++	/* Stock redwood uses separate TX/RX buffers. Do not map the same
++	 * storage simultaneously in both DMA directions on the GENI/GPI bus.
++	 */
++	u8 *rx_buf __free(kfree) =
++		kzalloc(ic_data->read_prefix_len + val_size, GFP_KERNEL);
++	if (!rx_buf)
++		return -ENOMEM;
+ 
+ 	spi_message_init(&spi_msg);
+ 	memset(&xfers, 0, sizeof(xfers));
+@@ -61,7 +68,7 @@ static int goodix_berlin_spi_read(void *context, const void *reg_buf,
+ 	       0xff, ic_data->read_dummy_len);
+ 
+ 	xfers.tx_buf = buf;
+-	xfers.rx_buf = buf;
++	xfers.rx_buf = rx_buf;
+ 	xfers.len = ic_data->read_prefix_len + val_size;
+ 	xfers.cs_change = 0;
+ 	spi_message_add_tail(&xfers, &spi_msg);
+@@ -72,7 +79,7 @@ static int goodix_berlin_spi_read(void *context, const void *reg_buf,
+ 		return error;
+ 	}
+ 
+-	memcpy(val_buf, buf + ic_data->read_prefix_len, val_size);
++	memcpy(val_buf, rx_buf + ic_data->read_prefix_len, val_size);
+ 	return error;
+ }
+ 
+diff --git a/drivers/misc/redwood_ion.c b/drivers/misc/redwood_ion.c
+index 8384a2a14..e0c95939a 100644
+--- a/drivers/misc/redwood_ion.c
++++ b/drivers/misc/redwood_ion.c
+@@ -9,6 +9,7 @@
+ #include <linux/dma-heap.h>
+ #include <linux/errno.h>
+ #include <linux/fcntl.h>
++#include <linux/file.h>
+ #include <linux/fs.h>
+ #include <linux/ioctl.h>
+ #include <linux/miscdevice.h>
+@@ -84,13 +85,17 @@ static long rw_ion_alloc(struct ion_allocation_data __user *arg)
+ 	buf = dma_heap_buffer_alloc(heap, PAGE_ALIGN(data.len), O_RDWR | O_CLOEXEC, 0);
+ 	if (IS_ERR(buf))
+ 		return PTR_ERR(buf);
+-	fd = dma_buf_fd(buf, O_CLOEXEC);
++	fd = get_unused_fd_flags(O_CLOEXEC);
+ 	if (fd < 0) {
+ 		dma_heap_buffer_free(buf);
+ 		return fd;
+ 	}
+-	if (put_user(fd, &arg->fd))
+-		return -EFAULT;		/* the fd stays with the process, closed at exit */
++	if (put_user(fd, &arg->fd)) {
++		put_unused_fd(fd);
++		dma_heap_buffer_free(buf);
++		return -EFAULT;
++	}
++	fd_install(fd, buf->file);
+ 	return 0;
+ }
+ 
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood-dlaudio-frpc-data-noiova.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood-dlaudio-frpc-data-noiova.dts
+new file mode 100644
+index 000000000..938d19485
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood-dlaudio-frpc-data-noiova.dts
+@@ -0,0 +1,10 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* IPA fallback without firmware IOVA reservations: compare against the normal
++ * data board if the mainline reserved-memory parser fails during IPA probe.
++ */
++#include "sm7325-xiaomi-redwood-dlaudio-frpc-data.dts"
++
++&ipa_smmu_ap { /delete-property/ memory-region; };
++&ipa_smmu_uc { /delete-property/ memory-region; };
++/delete-node/ &ipa_smmu_ap_partition;
++/delete-node/ &ipa_smmu_uc_partition;

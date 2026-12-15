@@ -1,0 +1,58 @@
+From cd2f64ad147fbc7014ca8edac8681476ca56d5fd Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sun, 13 Dec 2026 19:41:27 +0300
+Subject: [PATCH 174/180] redwood: ath11k: abort the suspend when the firmware
+ wakes the host
+
+Between the power save message and suspend_noirq the CE2 interrupt is an
+ordinary one. A wake from the firmware in that window was handled and
+forgotten, and the phone went to sleep. The firmware kept its WoW lock
+(requester 0xd) waiting for the host and asserted:
+
+  wal_umac_sm.c:2372:CSS sleep failure due to requester id 0xd holding
+  UMAC lock
+
+Report the wake to the PM core, which then aborts the suspend. qcacld
+does the same with its initial wake up check in suspend_noirq.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/net/wireless/ath/ath11k/htc.c | 7 +++++++
+ drivers/net/wireless/ath/ath11k/wmi.c | 3 +++
+ 2 files changed, 10 insertions(+)
+
+diff --git a/drivers/net/wireless/ath/ath11k/htc.c b/drivers/net/wireless/ath/ath11k/htc.c
+index a480a83db5b82..87232d73e5ba6 100644
+--- a/drivers/net/wireless/ath/ath11k/htc.c
++++ b/drivers/net/wireless/ath/ath11k/htc.c
+@@ -291,6 +291,13 @@ void ath11k_htc_tx_completion_handler(struct ath11k_base *ab,
+ static void ath11k_htc_wakeup_from_suspend(struct ath11k_base *ab)
+ {
+ 	ath11k_dbg(ab, ATH11K_DBG_BOOT, "wakeup from suspend is received\n");
++
++	/*
++	 * Until suspend_noirq the wake IRQ is an ordinary interrupt, so the PM
++	 * core does not see this wake. Going to sleep now would leave the
++	 * firmware awake waiting for us; WCN6750 asserts after 30 s.
++	 */
++	pm_wakeup_hard_event(ab->dev);
+ }
+ 
+ void ath11k_htc_rx_completion_handler(struct ath11k_base *ab,
+diff --git a/drivers/net/wireless/ath/ath11k/wmi.c b/drivers/net/wireless/ath/ath11k/wmi.c
+index c8b259e09ddde..2a47261a8fc62 100644
+--- a/drivers/net/wireless/ath/ath11k/wmi.c
++++ b/drivers/net/wireless/ath/ath11k/wmi.c
+@@ -8621,6 +8621,9 @@ static void ath11k_wmi_event_wow_wakeup_host(struct ath11k_base *ab, struct sk_b
+ 
+ 	ath11k_dbg(ab, ATH11K_DBG_WMI, "event wow wakeup host");
+ 
++	/* the HTC wakeup message is optional, see ath11k_htc_wakeup_from_suspend() */
++	pm_wakeup_hard_event(ab->dev);
++
+ 	/* this wake reason replaces the match event */
+ 	if (ev.wake_reason == WOW_REASON_NLOD)
+ 		ath11k_wmi_pno_event(ab, ev.vdev_id, true);
+-- 
+2.56.1
+

@@ -1,0 +1,36 @@
+From a924c6e27451adc194aa1cd9dee3205193f79d4d Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 6 Nov 2026 20:13:38 +0300
+Subject: [PATCH 082/180] redwood m4-audio: dlaudio: adsp-notify node + glink
+ mbox-names (6.12 bindings, boot35)
+
+(cherry picked from commit 2e6912c7347938a58d4cda96fdacee412a094406)
+---
+ .../dts/qcom/sm7325-xiaomi-redwood-dlaudio.dts     | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood-dlaudio.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood-dlaudio.dts
+index 24127e7738893..b0e067a7365fe 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood-dlaudio.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood-dlaudio.dts
+@@ -32,3 +32,17 @@ &swr1 {
+ 	compatible = "qcom,redwood-mainline-apr-unused";
+ 	qcom,intents = <0x200 0x14>;
+ };
++
++/* 6.12 bindings the stock (5.4) DT does not have (boot35):
++ * - apr_tal_rpmsg reads the glink edge's mbox-names to tell ADSP from MPSS (mainline glink uses index 0)
++ * - audio_notifier's platform driver bridges mainline remoteproc SSR/PDR to the APR clients */
++&remoteproc_adsp_glink {
++	mbox-names = "adsp_smem";
++};
++
++&soc {
++	qcom,msm-adsp-notify {
++		compatible = "qcom,adsp-notify";
++		qcom,rproc-handle = <&remoteproc_adsp>;
++	};
++};
+-- 
+2.56.1
+

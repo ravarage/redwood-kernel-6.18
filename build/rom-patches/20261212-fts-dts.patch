@@ -1,0 +1,111 @@
+From adc606d47a8d86e81c15cc1a39010041889191e2 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 12 Dec 2026 18:17:14 +0300
+Subject: [PATCH] redwood #84: dts: FocalTech panel events, ID pins,
+ xiaomi-touch node and panel supplies
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../boot/dts/qcom/sm7325-redwood-sde.dtsi     | 44 ++++++++++++++++++-
+ .../boot/dts/qcom/sm7325-xiaomi-redwood.dts   |  9 ++--
+ 2 files changed, 49 insertions(+), 4 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-redwood-sde.dtsi b/arch/arm64/boot/dts/qcom/sm7325-redwood-sde.dtsi
+index c084c29b965c3..4fe7d82c401d1 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-redwood-sde.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm7325-redwood-sde.dtsi
+@@ -51,6 +51,48 @@ qcom,panel-supply-entry@2 {
+ 			qcom,supply-pre-off-sleep = <0x01>;
+ 		};
+ 	};
++	rw_panel_pwr_m20_0b: dsi_panel_pwr_supply_m20_0b {
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		qcom,panel-supply-entry@0 {
++			reg = <0>;
++			qcom,supply-name = "vddio";
++			qcom,supply-min-voltage = <0x1b7740>;
++			qcom,supply-max-voltage = <0x1b7740>;
++			qcom,supply-enable-load = <0xed1c>;
++			qcom,supply-disable-load = <0x50>;
++			qcom,supply-post-on-sleep = <0x0a>;
++			qcom,supply-pre-off-sleep = <0x02>;
++		};
++
++		qcom,panel-supply-entry@1 {
++			reg = <1>;
++			qcom,supply-name = "vdd";
++			qcom,supply-min-voltage = <0x2dc6c0>;
++			qcom,supply-max-voltage = <0x2dc6c0>;
++			qcom,supply-enable-load = <0x2710>;
++			qcom,supply-disable-load = <0x00>;
++			qcom,supply-post-on-sleep = <0x0a>;
++			qcom,supply-pre-off-sleep = <0x01>;
++		};
++
++		qcom,panel-supply-entry@2 {
++			reg = <2>;
++			qcom,supply-name = "dvdd";
++			qcom,supply-min-voltage = <1256000>;
++			qcom,supply-max-voltage = <1256000>;
++			qcom,supply-enable-load = <0xed1c>;
++			qcom,supply-disable-load = <0x50>;
++			qcom,supply-post-on-sleep = <0x0a>;
++			qcom,supply-pre-off-sleep = <0x01>;
++		};
++	};
++
++	xiaomi_touch {
++		compatible = "xiaomi-touch";
++	};
++
+ 
+ 	sde_dsi_ctrl: qcom,mdss_dsi_ctrl0@ae94000 {
+ 		compatible = "qcom,dsi-ctrl-hw-v2.5";
+@@ -493,7 +535,7 @@ sde_m20_panel_42: qcom,mdss_dsi_m20_42_0d_0b_dsc_vid {
+ #else
+ 			qcom,dsi-supported-dfps-list = <0x78>;	/* 120 Hz only (boot64 workaround, default again) */
+ #endif
+-			qcom,panel-supply-entries = <&rw_panel_pwr_m20>;
++			qcom,panel-supply-entries = <&rw_panel_pwr_m20_0b>;
+ 			qcom,mdss-dsi-bl-pmic-control-type = "bl_ctrl_dcs";
+ 			qcom,mdss-dsi-bl-min-level = <0x0a>;
+ 			qcom,mdss-dsi-bl-max-level = <0xfff>;
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 6d74bb1f49b99..e54be7334ec87 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -344,7 +344,7 @@ vreg_l6b_1p2: ldo6 {
+ 		vreg_l16b_1p232: ldo16 {
+ 			regulator-name = "vreg_l16b_1p232";
+ 			regulator-min-microvolt = <1232000>;
+-			regulator-max-microvolt = <1232000>;
++			regulator-max-microvolt = <1256000>; /* FT3680 panel: 1.25 V */
+ 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+ 			regulator-always-on;
+ 		};
+@@ -1137,8 +1137,8 @@ &spi13 {
+ 	 * whichever driver can talk to the chip binds. goodix_berlin fails its ID read on FT3680
+ 	 * hardware and focaltech_touch.ko (src/touch-6.18) binds instead. FT3680 values are stock
+ 	 * (ref/audio/rom-live.dts xiaomi_m20_touch@0). No focaltech,avdd-gpio: tlmm 107 belongs to
+-	 * ts_avdd, which the FTS driver gets as its "avdd" regulator. No qcom,display-panels: our
+-	 * msm_drm does not register drm_panels, so the lookup would defer the probe forever.
++	 * ts_avdd, which the FTS driver gets as its "avdd" regulator. qcom,display-panels is
++	 * required: msm_drm sends blank/unblank with its drm_panel (2026-12-12, kprobe on the phone).
+ 	 */
+ 	touchscreen@0 {
+ 		compatible = "goodix,gt9916", "focaltech,3680-spi";
+@@ -1162,6 +1162,9 @@ touchscreen@0 {
+ 
+ 		/* FocalTech FT3680 (focaltech_touch.ko), stock values */
+ 		iovdd-supply = <&vreg_l2c_1p8>;
++		/* 5.4 fts_ts_init: FocalTech when GPIO 96 is high and 68 is low */
++		xiaomi,panel-id-gpios = <&tlmm 96 0>, <&tlmm 68 0>;
++		qcom,display-panels = <&sde_m20_panel>, <&sde_m20_panel_42>;
+ 		focaltech,irq-gpio = <&tlmm 81 0>;
+ 		focaltech,reset-gpio = <&tlmm 105 0>;
+ 		focaltech,max-touch-number = <10>;
+-- 
+2.56.1
+

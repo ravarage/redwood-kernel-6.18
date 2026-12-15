@@ -1,0 +1,126 @@
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 263031930..2dbb8a695 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -295,6 +295,13 @@ vreg_s7b_0p952: smps7 {
+ 			regulator-max-microvolt = <1120000>;
+ 		};
+ 
++		/* Redwood 2026-11-20: WCN6750 vdd-1.3-rfa (stock pm7325_s8, icnss2 votes 1.256-1.5 V) */
++		vreg_s8b_1p256: smps8 {
++			regulator-name = "vreg_s8b_1p256";
++			regulator-min-microvolt = <1256000>;
++			regulator-max-microvolt = <1500000>;
++		};
++
+ 		vdd_a_usbhs_3p1:
+ 		vreg_l2b_3p072: ldo2 {
+ 			regulator-name = "vreg_l2b_3p072";
+@@ -426,6 +433,10 @@ vol_up_n: vol-up-n-state {
+ 
+ /* m3h: WCN6750 Wi-Fi (ath11k_ahb) on top of WPSS; board data from the initramfs. */
+ &wifi {
++	/* Redwood 2026-11-20: stock icnss2 host-voted rails (ref/stock-dtb/dtb0.dts:1324-1329), used if ath11k.wlan_rails=1 */
++	vdd-cx-mx-supply = <&vreg_s7b_0p952>;
++	vdd-1.8-xo-supply = <&vreg_s1b_1p856>;
++	vdd-1.3-rfa-supply = <&vreg_s8b_1p256>;
+ 	status = "okay";
+ };
+ 
+diff --git a/drivers/net/wireless/ath/ath11k/ahb.c b/drivers/net/wireless/ath/ath11k/ahb.c
+index 8dfe9b40c..4fc0a9ea6 100644
+--- a/drivers/net/wireless/ath/ath11k/ahb.c
++++ b/drivers/net/wireless/ath/ath11k/ahb.c
+@@ -9,6 +9,7 @@
+ #include <linux/property.h>
+ #include <linux/of_device.h>
+ #include <linux/of.h>
++#include <linux/regulator/consumer.h>
+ #include <linux/of_reserved_mem.h>
+ #include <linux/dma-mapping.h>
+ #include <linux/iommu.h>
+@@ -401,11 +402,76 @@ static void ath11k_ahb_stop(struct ath11k_base *ab)
+ 	ath11k_ce_cleanup_pipes(ab);
+ }
+ 
++/*
++ * Redwood (2026-11-20, Wi-Fi low-power freeze): the stock icnss2 host votes three WCN6750 rails before it maps and
++ * touches the WLAN register space (ref/stock-dtb/dtb0.dts:1324-1329, src/vajra-5.4/drivers/soc/qcom/icnss2/power.c):
++ * vdd-cx-mx = pm7325 S7 0.824-1.12 V, vdd-1.8-xo = S1 1.872-2.04 V, vdd-1.3-rfa = S8 1.256-1.5 V. Upstream ath11k
++ * votes none; boot 17:53 froze inside firmware_ready (first CE/MMIO access) after a WPSS cold boot.
++ * ath11k.wlan_rails=1 votes them before every WPSS boot and drops them after every WPSS shutdown (0 = upstream).
++ */
++static bool ath11k_wlan_rails;
++module_param_named(wlan_rails, ath11k_wlan_rails, bool, 0644);
++MODULE_PARM_DESC(wlan_rails, "WCN6750: host-vote the stock WLAN rails (cx-mx, 1.8-xo, 1.3-rfa) around WPSS boot");
++
++static const struct { const char *name; int min_uv, max_uv; } rw_rails[] = {
++	{ "vdd-cx-mx", 824000, 1120000 },
++	{ "vdd-1.8-xo", 1872000, 2040000 },
++	{ "vdd-1.3-rfa", 1256000, 1500000 },
++};
++static struct regulator *rw_reg[ARRAY_SIZE(rw_rails)];
++static bool rw_rails_on;
++
++static void ath11k_ahb_rails_off(struct ath11k_base *ab)
++{
++	int i;
++
++	if (!rw_rails_on)
++		return;
++	for (i = ARRAY_SIZE(rw_rails) - 1; i >= 0; i--) {
++		if (IS_ERR_OR_NULL(rw_reg[i]))
++			continue;
++		regulator_disable(rw_reg[i]);
++		regulator_set_voltage(rw_reg[i], 0, rw_rails[i].max_uv);
++	}
++	rw_rails_on = false;
++	ath11k_warn(ab, "redwood: WLAN rails released\n");
++}
++
++static void ath11k_ahb_rails_on(struct ath11k_base *ab)
++{
++	int i, ret, n = 0;
++
++	if (rw_rails_on || !ath11k_wlan_rails || ab->hw_rev != ATH11K_HW_WCN6750_HW10)
++		return;
++	for (i = 0; i < ARRAY_SIZE(rw_rails); i++) {
++		if (!rw_reg[i]) {
++			rw_reg[i] = devm_regulator_get_optional(ab->dev, rw_rails[i].name);
++			if (IS_ERR(rw_reg[i]))
++				ath11k_warn(ab, "redwood: no %s-supply: %ld\n", rw_rails[i].name, PTR_ERR(rw_reg[i]));
++		}
++		if (IS_ERR(rw_reg[i]))
++			continue;
++		ret = regulator_set_voltage(rw_reg[i], rw_rails[i].min_uv, rw_rails[i].max_uv);
++		if (!ret)
++			ret = regulator_enable(rw_reg[i]);
++		if (ret) {
++			ath11k_warn(ab, "redwood: %s vote failed: %d\n", rw_rails[i].name, ret);
++			regulator_set_voltage(rw_reg[i], 0, rw_rails[i].max_uv);
++			rw_reg[i] = ERR_PTR(ret);	/* skip it (also in rails_off) */
++			continue;
++		}
++		n++;
++	}
++	rw_rails_on = true;
++	ath11k_warn(ab, "redwood: WLAN rails voted (%d of %zu)\n", n, ARRAY_SIZE(rw_rails));
++}
++
+ static int ath11k_ahb_power_up(struct ath11k_base *ab)
+ {
+ 	struct ath11k_ahb *ab_ahb = ath11k_ahb_priv(ab);
+ 	int ret;
+ 
++	ath11k_ahb_rails_on(ab);
+ 	ret = rproc_boot(ab_ahb->tgt_rproc);
+ 	if (ret)
+ 		ath11k_err(ab, "failed to boot the remote processor Q6\n");
+@@ -418,6 +484,7 @@ static void ath11k_ahb_power_down(struct ath11k_base *ab, bool is_suspend)
+ 	struct ath11k_ahb *ab_ahb = ath11k_ahb_priv(ab);
+ 
+ 	rproc_shutdown(ab_ahb->tgt_rproc);
++	ath11k_ahb_rails_off(ab);
+ }
+ 
+ static void ath11k_ahb_init_qmi_ce_config(struct ath11k_base *ab)

@@ -1,0 +1,47 @@
+diff --git a/qcom_battmgr.c b/qcom_battmgr.c
+--- a/qcom_battmgr.c
++++ b/qcom_battmgr.c
+@@ -360,6 +360,7 @@
+ 	unsigned long xm_thermal_level;
+ 
+ 	bool service_up;
++	struct power_supply_desc xm_bat_desc;
+ 
+ 	struct qcom_battmgr_info info;
+ 	struct qcom_battmgr_status status;
+@@ -488,6 +489,10 @@
+ static bool xm_usb_uevent;
+ module_param(xm_usb_uevent, bool, 0644);
+ MODULE_PARM_DESC(xm_usb_uevent, "On USB notifications emit a change uevent with POWER_SUPPLY_NAME=usb for batterysecret (default 0)");
++
++static bool xm_legacy_battery_name;
++module_param(xm_legacy_battery_name, bool, 0444);
++MODULE_PARM_DESC(xm_legacy_battery_name, "Register the Xiaomi system battery under the Android vendor name battery");
+ 
+ static bool xm_legacy_usb_name;
+ module_param(xm_legacy_usb_name, bool, 0444);
+@@ -2920,7 +2925,8 @@
+ 	{}
+ };
+ 
+-static char *qcom_battmgr_battery[] = { "battery" };
++static char *qcom_battmgr_battery[] = { "qcom-battmgr-bat" };
++static char *xm_legacy_battery[] = { "battery" };
+ 
+ static int qcom_battmgr_probe(struct auxiliary_device *adev,
+ 			      const struct auxiliary_device_id *id)
+@@ -2999,6 +3005,14 @@
+ 			psy_desc = &sm8550_bat_psy_desc;
+ 		else
+ 			psy_desc = &sm8350_bat_psy_desc;
++
++		if (battmgr->variant == QCOM_BATTMGR_SM8350 &&
++		    battmgr->xiaomi_bat_ids && xm_legacy_battery_name) {
++			battmgr->xm_bat_desc = *psy_desc;
++			battmgr->xm_bat_desc.name = xm_legacy_battery[0];
++			psy_desc = &battmgr->xm_bat_desc;
++			psy_cfg_supply.supplied_to = xm_legacy_battery;
++		}
+ 
+ 		battmgr->bat_psy = devm_power_supply_register(dev, psy_desc, &psy_cfg);
+ 		if (IS_ERR(battmgr->bat_psy))

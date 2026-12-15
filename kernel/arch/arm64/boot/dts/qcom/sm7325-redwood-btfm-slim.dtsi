@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Optional Neo BT/FM audio path. Keep separate until RAM acceptance. */
+&slimbam {
+	status = "okay";
+};
+
+&slim {
+	status = "okay";
+
+	ngd@1 {
+		reg = <1>;
+		#address-cells = <2>;
+		#size-cells = <0>;
+
+		btfmslim_codec: btfmslim@1,0 {
+			compatible = "slim217,221";
+			reg = <1 0>;
+		};
+	};
+};
+
+&{/soc/qcom,msm-audio-apr/qcom,q6core-audio/sound} {
+	qcom,wcn-btfm = <1>;
+};

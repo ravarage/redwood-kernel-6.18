@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+/ {
+	reserved-memory {
+		redwood_qsee_mem: qseecom-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0 0 0 0xffffffff>;
+			alignment = <0 0x400000>;
+			size = <0 0x1400000>;
+			xiaomi,qsee-cma-heap = "qseecom";
+			reusable;
+		};
+
+		redwood_qsee_ta_mem: qseecom-ta-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0 0 0 0xffffffff>;
+			alignment = <0 0x400000>;
+			size = <0 0x1000000>;
+			xiaomi,qsee-cma-heap = "qseecom-ta";
+			reusable;
+		};
+	};
+
+	qseecom {
+		compatible = "qcom,qseecom";
+		memory-region = <&redwood_qsee_mem>;
+		qseecom_mem = <&redwood_qsee_mem>;
+		qseecom_ta_mem = <&redwood_qsee_ta_mem>;
+		qcom,no-user-contig-mem-support;
+		qcom,qsee-ce-hw-instance = <0>;
+		qcom,no-clock-support;
+		qcom,appsbl-qseecom-support;
+		qcom,commonlib64-loaded-by-uefi;
+		qcom,qsee-reentrancy-support = <2>;
+	};
+};

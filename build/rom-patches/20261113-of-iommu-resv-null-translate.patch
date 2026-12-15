@@ -1,0 +1,22 @@
+diff --git a/drivers/iommu/of_iommu.c b/drivers/iommu/of_iommu.c
+index 6b989a62d..d5932710d 100644
+--- a/drivers/iommu/of_iommu.c
++++ b/drivers/iommu/of_iommu.c
+@@ -254,6 +254,17 @@ void of_iommu_get_resv_regions(struct device *dev, struct list_head *list)
+ 					prot |= IOMMU_CACHE;
+ 
+ 				maps = of_translate_dma_region(np, maps, &iova, &length);
++				/*
++				 * redwood: translation fails (NULL) when a parent bus has
++				 * #size-cells = <0> (boot37: audio ION node under the APR bus).
++				 * Mainline then loops on a NULL pointer and oopses.
++				 */
++				if (!maps) {
++					dev_warn(dev, "Cannot translate iommu-addresses of %pOF\n",
++						 it.node);
++					of_node_put(np);
++					break;
++				}
+ 				if (length == 0) {
+ 					dev_warn(dev, "Cannot reserve IOVA region of 0 size\n");
+ 					continue;

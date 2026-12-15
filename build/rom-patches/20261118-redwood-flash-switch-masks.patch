@@ -1,0 +1,33 @@
+--- a/tools/dt/gen_dl_camera.py
++++ b/tools/dt/gen_dl_camera.py
+@@ -135,6 +135,13 @@
+     if flash.count('status = "disabled";') != 1:
+         sys.exit("unexpected pm8350c flash node")
+     flash = flash.replace('status = "disabled";', 'status = "okay";')
++    # Neo only overrides switch 0. The driver requires a mask for every switch;
++    # match the remaining masks in the stock Redwood live device tree.
++    for index, mask in ((1, "0x06"), (2, "0x0f")):
++        trigger = f'qcom,default-led-trigger = "switch{index}_trigger";'
++        if flash.count(trigger) != 1:
++            sys.exit(f"unexpected pm8350c switch {index}")
++        flash = flash.replace(trigger, f"{trigger}\n\t\t\t\tqcom,led-mask = <{mask}>;")
+     flash = "\n".join(l[1:] if l.startswith("\t") else l for l in flash.split("\n"))
+     flash_dt = "/* ---- flash/torch LED (Neo pm8350c.dtsi; stock: same currents, strobe on PM8350C GPIO2) ---- */\n&pm8350c {\n\t/* mainline leds-qcom-flash node for the same peripheral (disabled) */\n\t/delete-node/ led-controller@ee00;\n\n" + flash + "\n};\n\n"
+ 
+--- a/src/ack-6.18/arch/arm64/boot/dts/qcom/sm7325-redwood-camera-dl.dtsi
++++ b/src/ack-6.18/arch/arm64/boot/dts/qcom/sm7325-redwood-camera-dl.dtsi
+@@ -2064,12 +2064,14 @@
+ 			label = "switch";
+ 			qcom,led-name = "led:switch_1";
+ 			qcom,default-led-trigger = "switch1_trigger";
++			qcom,led-mask = <0x06>;
+ 		};
+ 
+ 		pm8350c_switch2: qcom,led_switch_2 {
+ 			label = "switch";
+ 			qcom,led-name = "led:switch_2";
+ 			qcom,default-led-trigger = "switch2_trigger";
++			qcom,led-mask = <0x0f>;
+ 		};
+ 	};
+ };

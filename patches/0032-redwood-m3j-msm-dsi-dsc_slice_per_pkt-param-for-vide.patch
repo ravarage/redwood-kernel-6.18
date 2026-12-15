@@ -1,0 +1,46 @@
+From 23e22a51b6fab5c5e5c46c7b3eb43228042619d7 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Thu, 29 Oct 2026 18:19:24 +0300
+Subject: [PATCH 032/180] redwood m3j: msm dsi: dsc_slice_per_pkt param for
+ video mode (stock uses 2)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 38b0b50076c90b0b60e668b348a2897aacc5a78d)
+---
+ drivers/gpu/drm/msm/dsi/dsi_host.c | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
+index 32361846dbfdb..3c4a00050a146 100644
+--- a/drivers/gpu/drm/msm/dsi/dsi_host.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
+@@ -913,6 +913,13 @@ static void dsi_ctrl_enable(struct msm_dsi_host *msm_host,
+ 		dsi_write(msm_host, REG_DSI_CPHY_MODE_CTRL, BIT(0));
+ }
+ 
++/*
++ * redwood m3j: DSC slices per packet in video mode (downstream
++ * qcom,mdss-dsc-slice-per-pkt). 1 = upstream behaviour.
++ */
++static uint dsc_slice_per_pkt = 1;
++module_param(dsc_slice_per_pkt, uint, 0444);
++
+ static void dsi_update_dsc_timing(struct msm_dsi_host *msm_host, bool is_cmd_mode)
+ {
+ 	struct drm_dsc_config *dsc = msm_host->dsc;
+@@ -940,6 +947,12 @@ static void dsi_update_dsc_timing(struct msm_dsi_host *msm_host, bool is_cmd_mod
+ 	 */
+ 	pkt_per_line = slice_per_intf;
+ 
++	if (!is_cmd_mode && dsc_slice_per_pkt > 1 &&
++	    !(slice_per_intf % dsc_slice_per_pkt)) {
++		pkt_per_line = slice_per_intf / dsc_slice_per_pkt;
++		bytes_per_pkt = dsc->slice_chunk_size * dsc_slice_per_pkt;
++	}
++
+ 	if (is_cmd_mode) /* packet data type */
+ 		reg = DSI_COMMAND_COMPRESSION_MODE_CTRL_STREAM0_DATATYPE(MIPI_DSI_DCS_LONG_WRITE);
+ 	else
+-- 
+2.56.1
+

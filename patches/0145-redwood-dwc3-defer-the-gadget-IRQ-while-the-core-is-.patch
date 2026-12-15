@@ -1,0 +1,101 @@
+From 43a4b441dbb380b82599ee865f2af5ef5a015715 Mon Sep 17 00:00:00 2001
+From: ravarage <noreply@example.invalid>
+Date: Mon, 7 Dec 2026 20:45:31 +0300
+Subject: [PATCH 145/180] redwood: dwc3: defer the gadget IRQ while the core is
+ off across system sleep
+
+pm_runtime_suspended() is false while runtime PM is disabled for system
+sleep, so dwc3_check_event_buf() read GEVNTCOUNT on an unclocked core
+when resume_device_irqs() re-enabled the gadget IRQ right after the USB
+GDSC came back in noirq resume: bus hang, silent SoC reset (every idle
+reboot console ended at 'dwc3-qcom a600000.usb: genpd_resume_noirq').
+Check the runtime status and a flag held from dwc3_pm_suspend() to
+dwc3_pm_resume(); deferred events run after the core is re-initialised
+(system resume) or through runtime resume (direct complete).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/usb/dwc3/core.c   | 14 ++++++++++++++
+ drivers/usb/dwc3/core.h   |  1 +
+ drivers/usb/dwc3/gadget.c | 10 +++++++++-
+ 3 files changed, 24 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
+index 2d51778c3827a..55886426875be 100644
+--- a/drivers/usb/dwc3/core.c
++++ b/drivers/usb/dwc3/core.c
+@@ -2789,6 +2789,7 @@ int dwc3_pm_suspend(struct dwc3 *dwc)
+ 	if (ret)
+ 		return ret;
+ 
++	WRITE_ONCE(dwc->redwood_hw_off, true);
+ 	pinctrl_pm_select_sleep_state(dev);
+ 
+ 	return 0;
+@@ -2810,10 +2811,19 @@ int dwc3_pm_resume(struct dwc3 *dwc)
+ 	ret = dwc3_resume_common(dwc, PMSG_RESUME);
+ 	if (ret)
+ 		pm_runtime_set_suspended(dev);
++	else
++		WRITE_ONCE(dwc->redwood_hw_off, false);
+ 
+ out:
+ 	pm_runtime_enable(dev);
+ 
++	/* an event deferred while the core was off: the core is up again, take it now */
++	if (!ret && dwc->pending_events && dwc->current_dr_role == DWC3_GCTL_PRTCAP_DEVICE) {
++		dwc->pending_events = false;
++		enable_irq(dwc->irq_gadget);
++		pm_runtime_put(dev);
++	}
++
+ 	return ret;
+ }
+ EXPORT_SYMBOL_GPL(dwc3_pm_resume);
+@@ -2822,6 +2832,10 @@ void dwc3_pm_complete(struct dwc3 *dwc)
+ {
+ 	u32		reg;
+ 
++	/* deferred while runtime-suspended across sleep (direct complete): runtime resume handles it */
++	if (dwc->pending_events && pm_runtime_status_suspended(dwc->dev))
++		pm_request_resume(dwc->dev);
++
+ 	if (dwc->current_dr_role == DWC3_GCTL_PRTCAP_HOST &&
+ 			dwc->dis_split_quirk) {
+ 		reg = dwc3_readl(dwc, DWC3_GUCTL3);
+diff --git a/drivers/usb/dwc3/core.h b/drivers/usb/dwc3/core.h
+index 7507c3f622370..97fef882434ed 100644
+--- a/drivers/usb/dwc3/core.h
++++ b/drivers/usb/dwc3/core.h
+@@ -1273,6 +1273,7 @@ struct dwc3 {
+ 	enum usb_role		requested_role;
+ 	bool			requested_role_pending;
+ 	bool			redwood_need_reinit;
++	bool			redwood_hw_off;
+ 	struct extcon_dev	*edev;
+ 	struct notifier_block	edev_nb;
+ 	enum usb_phy_interface	hsphy_mode;
+diff --git a/drivers/usb/dwc3/gadget.c b/drivers/usb/dwc3/gadget.c
+index d17f58b8377a8..2fc443440f99a 100644
+--- a/drivers/usb/dwc3/gadget.c
++++ b/drivers/usb/dwc3/gadget.c
+@@ -4672,7 +4672,15 @@ static irqreturn_t dwc3_check_event_buf(struct dwc3_event_buffer *evt)
+ 	u32 amount;
+ 	u32 count;
+ 
+-	if (pm_runtime_suspended(dwc->dev)) {
++	/*
++	 * redwood 2026-12-07: pm_runtime_suspended() is false while runtime PM is disabled for system sleep, but the
++	 * core clocks are still off then: resume_device_irqs() re-enables this line right after the USB GDSC comes
++	 * back (genpd noirq) and a stray event made the GEVNTCOUNT read below hang the bus (silent SoC reset at the
++	 * dwc3-qcom genpd_resume_noirq line). Defer whenever the core is off; handled after the clocks are back.
++	 */
++	if (pm_runtime_status_suspended(dwc->dev) || READ_ONCE(dwc->redwood_hw_off)) {
++		if (pm_runtime_suspended(dwc->dev) == false)
++			pr_info_ratelimited("redwood: dwc3 irq while core off (sleep), deferred\n");
+ 		dwc->pending_events = true;
+ 		/*
+ 		 * Trigger runtime resume. The get() function will be balanced
+-- 
+2.56.1
+

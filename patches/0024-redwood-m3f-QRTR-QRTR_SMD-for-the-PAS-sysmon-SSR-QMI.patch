@@ -1,0 +1,26 @@
+From 15f56da4d5b64a9811f9b2f6530a8b4ab1df4bce Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Wed, 28 Oct 2026 20:46:49 +0300
+Subject: [PATCH 024/180] redwood m3f: QRTR + QRTR_SMD for the PAS sysmon/SSR
+ QMI handle
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 5391db6deb20667ceceea5846a20b30746b9d363)
+---
+ arch/arm64/configs/redwood_m3b.fragment | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/arch/arm64/configs/redwood_m3b.fragment b/arch/arm64/configs/redwood_m3b.fragment
+index ee89e027f59cf..3d1061cfeb6a4 100644
+--- a/arch/arm64/configs/redwood_m3b.fragment
++++ b/arch/arm64/configs/redwood_m3b.fragment
+@@ -32,3 +32,6 @@ CONFIG_RPMSG=y
+ CONFIG_RPMSG_QCOM_GLINK_SMEM=y
+ CONFIG_QCOM_SYSMON=y
+ CONFIG_QCOM_Q6V5_PAS=y
++# m3f: sysmon/SSR need QMI over QRTR (AF_QIPCRTR) or the PAS probe fails "failed to initialize qmi handle"
++CONFIG_QRTR=y
++CONFIG_QRTR_SMD=y
+-- 
+2.56.1
+

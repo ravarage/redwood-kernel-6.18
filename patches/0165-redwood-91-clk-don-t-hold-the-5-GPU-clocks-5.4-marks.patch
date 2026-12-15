@@ -1,0 +1,65 @@
+From 008124b8bfcb758aa9479c4fccb7d390f457f3a5 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 12 Dec 2026 22:50:43 +0300
+Subject: [PATCH 165/180] redwood #91: clk: don't hold the 5 GPU clocks 5.4
+ marks CLK_DONT_HOLD_STATE (boot 'stuck at off' WARNs)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/clk/qcom/gcc-sc7280.c   | 2 ++
+ drivers/clk/qcom/gpucc-sc7280.c | 5 +++--
+ 2 files changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/clk/qcom/gcc-sc7280.c b/drivers/clk/qcom/gcc-sc7280.c
+index e58f1bc109a73..333806dbb0158 100644
+--- a/drivers/clk/qcom/gcc-sc7280.c
++++ b/drivers/clk/qcom/gcc-sc7280.c
+@@ -1631,6 +1631,7 @@ static struct clk_branch gcc_gpu_memnoc_gfx_clk = {
+ 		.enable_mask = BIT(0),
+ 		.hw.init = &(struct clk_init_data){
+ 			.name = "gcc_gpu_memnoc_gfx_clk",
++			.flags = CLK_DONT_HOLD_STATE,
+ 			.ops = &clk_branch2_aon_ops,
+ 		},
+ 	},
+@@ -1644,6 +1645,7 @@ static struct clk_branch gcc_gpu_snoc_dvm_gfx_clk = {
+ 		.enable_mask = BIT(0),
+ 		.hw.init = &(struct clk_init_data){
+ 			.name = "gcc_gpu_snoc_dvm_gfx_clk",
++			.flags = CLK_DONT_HOLD_STATE,
+ 			.ops = &clk_branch2_aon_ops,
+ 		},
+ 	},
+diff --git a/drivers/clk/qcom/gpucc-sc7280.c b/drivers/clk/qcom/gpucc-sc7280.c
+index f81289fa719df..edb4d5cbc9712 100644
+--- a/drivers/clk/qcom/gpucc-sc7280.c
++++ b/drivers/clk/qcom/gpucc-sc7280.c
+@@ -228,7 +228,7 @@ static struct clk_branch gpu_cc_cx_gmu_clk = {
+ 				&gpu_cc_gmu_clk_src.clkr.hw,
+ 			},
+ 			.num_parents = 1,
+-			.flags = CLK_SET_RATE_PARENT,
++			.flags = CLK_SET_RATE_PARENT | CLK_DONT_HOLD_STATE,
+ 			.ops = &clk_branch2_aon_ops,
+ 		},
+ 	},
+@@ -268,6 +268,7 @@ static struct clk_branch gpu_cc_cxo_clk = {
+ 		.enable_mask = BIT(0),
+ 		.hw.init = &(struct clk_init_data){
+ 			.name = "gpu_cc_cxo_clk",
++			.flags = CLK_DONT_HOLD_STATE,
+ 			.ops = &clk_branch2_aon_ops,
+ 		},
+ 	},
+@@ -334,7 +335,7 @@ static struct clk_branch gpu_cc_hub_cx_int_clk = {
+ 				&gpu_cc_hub_cx_int_div_clk_src.clkr.hw,
+ 			},
+ 			.num_parents = 1,
+-			.flags = CLK_SET_RATE_PARENT,
++			.flags = CLK_SET_RATE_PARENT | CLK_DONT_HOLD_STATE,
+ 			.ops = &clk_branch2_aon_ops,
+ 		},
+ 	},
+-- 
+2.56.1
+

@@ -1,0 +1,207 @@
+From a30f6518a4b91534884656488e6070c4271e2009 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 27 Nov 2026 10:46:41 +0300
+Subject: [PATCH 118/180] redwood: F2FS superblock write guards (F2FS submit +
+ dm-default-key protect_f2fs_superblocks)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/md/dm-default-key.c | 81 ++++++++++++++++++++++++++++++++++++-
+ fs/f2fs/data.c              | 14 ++++++-
+ 2 files changed, 92 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/md/dm-default-key.c b/drivers/md/dm-default-key.c
+index 48dcba54437d3..cbfca60189131 100644
+--- a/drivers/md/dm-default-key.c
++++ b/drivers/md/dm-default-key.c
+@@ -5,10 +5,18 @@
+ 
+ #include <linux/blk-crypto.h>
+ #include <linux/device-mapper.h>
++#include <linux/f2fs_fs.h>
++#include <linux/highmem.h>
++#include <linux/magic.h>
+ #include <linux/module.h>
+ 
+ #define DM_MSG_PREFIX		"default-key"
+ 
++static bool redwood_protect_userdata_f2fs;
++module_param(redwood_protect_userdata_f2fs, bool, 0444);
++MODULE_PARM_DESC(redwood_protect_userdata_f2fs,
++		 "Protect F2FS superblocks on the hardware-wrapped userdata mapping");
++
+ static const struct dm_default_key_cipher {
+ 	const char *name;
+ 	enum blk_crypto_mode_num mode_num;
+@@ -37,6 +45,7 @@ static const struct dm_default_key_cipher {
+  * @sector_bits: log2(sector_size)
+  * @key: the encryption key to use
+  * @max_dun: the maximum DUN that may be used (computed from other params)
++ * @protect_f2fs_superblocks: require F2FS magic in writes to the first two blocks
+  */
+ struct default_key_c {
+ 	struct dm_dev *dev;
+@@ -48,6 +57,7 @@ struct default_key_c {
+ 	struct blk_crypto_key key;
+ 	enum blk_crypto_key_type key_type;
+ 	u64 max_dun;
++	bool protect_f2fs_superblocks;
+ };
+ 
+ static const struct dm_default_key_cipher *
+@@ -82,7 +92,7 @@ static int default_key_ctr_optional(struct dm_target *ti,
+ 	struct default_key_c *dkc = ti->private;
+ 	struct dm_arg_set as;
+ 	static const struct dm_arg _args[] = {
+-		{0, 4, "Invalid number of feature args"},
++		{0, 5, "Invalid number of feature args"},
+ 	};
+ 	unsigned int opt_params;
+ 	const char *opt_string;
+@@ -117,6 +127,8 @@ static int default_key_ctr_optional(struct dm_target *ti,
+ 			iv_large_sectors = true;
+ 		} else if (!strcmp(opt_string, "wrappedkey_v0")) {
+ 			dkc->key_type = BLK_CRYPTO_KEY_TYPE_HW_WRAPPED;
++		} else if (!strcmp(opt_string, "protect_f2fs_superblocks")) {
++			dkc->protect_f2fs_superblocks = true;
+ 		} else {
+ 			ti->error = "Invalid feature arguments";
+ 			return -EINVAL;
+@@ -239,6 +251,18 @@ static int default_key_ctr(struct dm_target *ti, unsigned int argc, char **argv)
+ 		if (err)
+ 			goto bad;
+ 	}
++	if (redwood_protect_userdata_f2fs &&
++	    dkc->key_type == BLK_CRYPTO_KEY_TYPE_HW_WRAPPED &&
++	    dkc->dev->bdev->bd_meta_info &&
++	    !strcmp(dkc->dev->bdev->bd_meta_info->volname, "userdata"))
++		dkc->protect_f2fs_superblocks = true;
++	if (dkc->protect_f2fs_superblocks &&
++	    (dkc->sector_size != F2FS_MIN_BLKSIZE || ti->begin || dkc->start ||
++	     ti->len < 2 * (F2FS_MIN_BLKSIZE >> SECTOR_SHIFT))) {
++		ti->error = "F2FS superblock protection requires an unshifted 4 KiB mapping";
++		err = -EINVAL;
++		goto bad;
++	}
+ 	dkc->sector_bits = ilog2(dkc->sector_size);
+ 	if (ti->len & ((dkc->sector_size >> SECTOR_SHIFT) - 1)) {
+ 		ti->error = "Device size is not a multiple of sector_size";
+@@ -265,7 +289,7 @@ static int default_key_ctr(struct dm_target *ti, unsigned int argc, char **argv)
+ 	}
+ 
+ 	ti->num_flush_bios = 1;
+-	ti->flush_bypasses_map = true;
++	ti->flush_bypasses_map = !dkc->protect_f2fs_superblocks;
+ 
+ 	err = 0;
+ 	goto out;
+@@ -277,6 +301,47 @@ static int default_key_ctr(struct dm_target *ti, unsigned int argc, char **argv)
+ 	return err;
+ }
+ 
++static bool default_key_has_f2fs_magic(struct bio *bio, unsigned int offset)
++{
++	struct bvec_iter iter = bio->bi_iter;
++	__le32 magic;
++	unsigned int copied = 0;
++
++	if (iter.bi_size < offset + sizeof(magic))
++		return false;
++	bio_advance_iter(bio, &iter, offset);
++	while (copied < sizeof(magic)) {
++		struct bio_vec bv = bio_iter_iovec(bio, iter);
++		unsigned int count = min_t(unsigned int, bv.bv_len,
++					   sizeof(magic) - copied);
++
++		memcpy_from_page((char *)&magic + copied, bv.bv_page,
++				 bv.bv_offset, count);
++		bio_advance_iter_single(bio, &iter, count);
++		copied += count;
++	}
++	return le32_to_cpu(magic) == F2FS_SUPER_MAGIC;
++}
++
++static bool default_key_valid_f2fs_write(struct bio *bio, sector_t sector)
++{
++	const unsigned int block_sectors = F2FS_MIN_BLKSIZE >> SECTOR_SHIFT;
++	unsigned int offset;
++
++	if (bio_op(bio) != REQ_OP_WRITE || bio_should_skip_dm_default_key(bio) ||
++	    !IS_ALIGNED(sector, block_sectors) ||
++	    !IS_ALIGNED(bio->bi_iter.bi_size, F2FS_MIN_BLKSIZE))
++		return false;
++
++	for (offset = 0; offset < bio->bi_iter.bi_size &&
++	     sector < 2 * block_sectors;
++	     offset += F2FS_MIN_BLKSIZE, sector += block_sectors)
++		if (!default_key_has_f2fs_magic(bio, offset + F2FS_SUPER_OFFSET))
++			return false;
++
++	return true;
++}
++
+ static int default_key_map(struct dm_target *ti, struct bio *bio)
+ {
+ 	const struct default_key_c *dkc = ti->private;
+@@ -294,6 +359,15 @@ static int default_key_map(struct dm_target *ti, struct bio *bio)
+ 
+ 	/* Map the bio's sector to the underlying device. (512-byte sectors) */
+ 	sector_in_target = dm_target_offset(ti, bio->bi_iter.bi_sector);
++	if (unlikely(dkc->protect_f2fs_superblocks &&
++		     sector_in_target < 2 * (F2FS_MIN_BLKSIZE >> SECTOR_SHIFT) &&
++		     op_is_write(bio_op(bio))) &&
++	    !default_key_valid_f2fs_write(bio, sector_in_target)) {
++		DMERR_LIMIT("rejected %s operation at F2FS superblock sector %llu",
++			    blk_op_str(bio_op(bio)),
++			    (unsigned long long)sector_in_target);
++		return DM_MAPIO_KILL;
++	}
+ 	bio->bi_iter.bi_sector = dkc->start + sector_in_target;
+ 
+ 	/*
+@@ -353,6 +427,7 @@ static void default_key_status(struct dm_target *ti, status_type_t type,
+ 			num_feature_args += 2;
+ 		if (dkc->key_type == BLK_CRYPTO_KEY_TYPE_HW_WRAPPED)
+ 			num_feature_args += 1;
++		num_feature_args += dkc->protect_f2fs_superblocks;
+ 		if (num_feature_args != 0) {
+ 			DMEMIT(" %d", num_feature_args);
+ 			if (ti->num_discard_bios)
+@@ -363,6 +438,8 @@ static void default_key_status(struct dm_target *ti, status_type_t type,
+ 			}
+ 			if (dkc->key_type == BLK_CRYPTO_KEY_TYPE_HW_WRAPPED)
+ 				DMEMIT(" wrappedkey_v0");
++			if (dkc->protect_f2fs_superblocks)
++				DMEMIT(" protect_f2fs_superblocks");
+ 		}
+ 		break;
+ 	}
+diff --git a/fs/f2fs/data.c b/fs/f2fs/data.c
+index 8636a55de0d80..a499a1013ec5a 100644
+--- a/fs/f2fs/data.c
++++ b/fs/f2fs/data.c
+@@ -648,8 +648,20 @@ static void f2fs_submit_write_bio(struct f2fs_sb_info *sbi, struct bio *bio,
+ 				  enum page_type type)
+ {
+ 	WARN_ON_ONCE(is_read_io(bio_op(bio)));
+-	trace_f2fs_submit_write_bio(sbi->sb, type, bio);
+ 	iostat_update_submit_ctx(bio, type);
++
++	/* Superblock updates use the separate path in super.c. */
++	if (unlikely(bio->bi_bdev == sbi->sb->s_bdev && bio_has_data(bio) &&
++		     bio->bi_iter.bi_sector < SECTOR_FROM_BLOCK(sbi, 2))) {
++		f2fs_err_ratelimited(sbi,
++			"write bio overlaps superblocks: sector=%llu sectors=%u type=%d",
++			(unsigned long long)bio->bi_iter.bi_sector,
++			bio_sectors(bio), type);
++		bio_io_error(bio);
++		return;
++	}
++
++	trace_f2fs_submit_write_bio(sbi->sb, type, bio);
+ 	trace_android_vh_f2fs_iostat_submit(sbi->sb, type, bio);
+ 	submit_bio(bio);
+ }
+-- 
+2.56.1
+

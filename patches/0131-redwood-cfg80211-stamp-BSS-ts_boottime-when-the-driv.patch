@@ -1,0 +1,33 @@
+From f7ec96b2419c050de8738cbee98ccbf08673335c Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 28 Nov 2026 11:10:27 +0300
+Subject: [PATCH 131/180] redwood: cfg80211: stamp BSS ts_boottime when the
+ driver gives none (Wi-Fi scan results filtered after AP reboot)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ net/wireless/scan.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/net/wireless/scan.c b/net/wireless/scan.c
+index 199c63de01457..cc39fdbc2bd1f 100644
+--- a/net/wireless/scan.c
++++ b/net/wireless/scan.c
+@@ -2316,7 +2316,13 @@ cfg80211_inform_single_bss_data(struct wiphy *wiphy,
+ 		tmp.pub.signal = 0;
+ 	tmp.pub.beacon_interval = data->beacon_interval;
+ 	tmp.pub.capability = data->capability;
+-	tmp.pub.ts_boottime = drv_data->boottime_ns;
++	/*
++	 * redwood: ath11k/mac80211 never set boottime_ns, so nl80211 sent no
++	 * NL80211_BSS_LAST_SEEN_BOOTTIME and Android's wificond fell back to the
++	 * AP's TSF (AP uptime). After the AP rebooted, every result looked older
++	 * than the scan start and was dropped. Stamp the receive time instead.
++	 */
++	tmp.pub.ts_boottime = drv_data->boottime_ns ?: ktime_get_boottime_ns();
+ 	tmp.parent_tsf = drv_data->parent_tsf;
+ 	ether_addr_copy(tmp.parent_bssid, drv_data->parent_bssid);
+ 	tmp.pub.chains = drv_data->chains;
+-- 
+2.56.1
+

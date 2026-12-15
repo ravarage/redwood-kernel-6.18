@@ -1,0 +1,141 @@
+diff --git a/drivers/usb/dwc3/dwc3-qcom.c b/drivers/usb/dwc3/dwc3-qcom.c
+index ded2ca866..8b50ec35a 100644
+--- a/drivers/usb/dwc3/dwc3-qcom.c
++++ b/drivers/usb/dwc3/dwc3-qcom.c
+@@ -22,6 +22,25 @@
+ #include "core.h"
+ #include "glue.h"
+ 
++static unsigned int redwood_pm_probe;
++module_param(redwood_pm_probe, uint, 0600);
++MODULE_PARM_DESC(redwood_pm_probe,
++	"Diagnostic system PM: 0 normal, 1 abort at entry, 2 core pair, 3 +clocks pair, 4 +interconnect pair, 5 +glue pair; all then abort");
++
++/*
++ * redwood 2026-11-17 (boot227-229): after a cable unplug/replug the HS link never
++ * finishes a bus reset (Reset -> Suspend, no Connection Done) unless the controller
++ * and PHY were powered down and re-initialised in between. Stock dwc3-msm does that
++ * on every disconnect (LPM, PHY clocks/LDOs off, full init on connect); mainline does
++ * it only via runtime PM, which dwc3 core forbids by default. Allow it here.
++ */
++static bool redwood_rpm = true;
++module_param(redwood_rpm, bool, 0444);
++MODULE_PARM_DESC(redwood_rpm, "Allow runtime PM at probe (needed for USB replug)");
++static unsigned int redwood_rpm_delay_ms = 1000;
++module_param(redwood_rpm_delay_ms, uint, 0444);
++MODULE_PARM_DESC(redwood_rpm_delay_ms, "Runtime PM autosuspend delay set at probe");
++
+ /* USB QSCRATCH Hardware registers */
+ #define QSCRATCH_HS_PHY_CTRL			0x10
+ #define UTMI_OTG_VBUS_VALID			BIT(20)
+@@ -570,18 +589,20 @@ static void dwc3_qcom_set_role_notifier(struct dwc3 *dwc, enum usb_role next_rol
+ 		return;
+ 	}
+ 
+-	if (qcom->current_role == USB_ROLE_DEVICE)
+-		dwc3_qcom_vbus_override_enable(qcom, false);
+-	else if (qcom->current_role != USB_ROLE_DEVICE)
+-		dwc3_qcom_vbus_override_enable(qcom, true);
++	/*
++	 * redwood 2026-11-17: VBUS is valid exactly while the role is DEVICE,
++	 * as in dwc3-msm (stock 5.4, 6.12). The old toggle also forced it on
++	 * for NONE -> HOST and never turned it off for HOST -> NONE.
++	 */
++	dev_info(qcom->dev, "role %d -> %d, vbus override %s\n",
++		 qcom->current_role, next_role,
++		 next_role == USB_ROLE_DEVICE ? "on" : "off");
++	dwc3_qcom_vbus_override_enable(qcom, next_role == USB_ROLE_DEVICE);
+ 
+ 	pm_runtime_mark_last_busy(qcom->dev);
+ 	pm_runtime_put_sync(qcom->dev);
+ 
+-	/*
+-	 * Current role changes via usb_role_switch_set_role callback protected
+-	 * internally by mutex lock.
+-	 */
++	/* Role changes are serialized by dwc->mutex in drd_work */
+ 	qcom->current_role = next_role;
+ }
+ 
+@@ -598,6 +619,18 @@ static void dwc3_qcom_run_stop_notifier(struct dwc3 *dwc, bool is_on)
+ 	if (!is_on)
+ 		return;
+ 
++	/*
++	 * redwood 2026-11-17 (boot227): adbd closes FunctionFS on unplug and
++	 * userspace rebinds the UDC with no cable in. Forcing VBUS valid here
++	 * then left the controller in a session with no host, and after the
++	 * replug (role NONE -> DEVICE, override already on) the link never
++	 * completed a reset: Reset -> Suspend 6 ms later, no Connection Done.
++	 * dwc3-msm defers the pullup until VBUS instead; only force VBUS while
++	 * the cable is there, i.e. in the DEVICE role.
++	 */
++	if (qcom->current_role != USB_ROLE_DEVICE)
++		return;
++
+ 	dwc3_qcom_vbus_override_enable(qcom, true);
+ 	pm_runtime_mark_last_busy(qcom->dev);
+ }
+@@ -719,6 +752,13 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
+ 
+ 	qcom->is_suspended = false;
+ 
++	if (redwood_rpm) {
++		pm_runtime_set_autosuspend_delay(dev, redwood_rpm_delay_ms);
++		pm_runtime_allow(dev);
++		dev_info(dev, "runtime PM allowed, autosuspend %u ms\n",
++			 redwood_rpm_delay_ms);
++	}
++
+ 	return 0;
+ 
+ remove_core:
+@@ -751,9 +791,48 @@ static int dwc3_qcom_pm_suspend(struct device *dev)
+ 	bool wakeup = device_may_wakeup(dev);
+ 	int ret;
+ 
++	if (unlikely(redwood_pm_probe)) {
++		if (redwood_pm_probe > 5 ||
++		    dwc->current_dr_role != DWC3_GCTL_PRTCAP_DEVICE)
++			return -EOPNOTSUPP;
++		dev_notice(dev, "redwood PM probe: Qcom suspend entry mode=%u\n",
++			   redwood_pm_probe);
++		if (redwood_pm_probe == 1)
++			return -ECANCELED;
++	}
++
+ 	ret = dwc3_pm_suspend(&qcom->dwc);
+ 	if (ret)
+ 		return ret;
++	if (unlikely(redwood_pm_probe >= 2)) {
++		int i, glue = 0;
++
++		switch (redwood_pm_probe) {
++		case 3:
++			for (i = 0; i < qcom->num_clocks; i++)
++				dev_notice(dev, "redwood PM probe: clock %d %s\n", i,
++					   qcom->clks[i].id ?: "?");
++			clk_bulk_disable_unprepare(qcom->num_clocks, qcom->clks);
++			glue = clk_bulk_prepare_enable(qcom->num_clocks, qcom->clks);
++			break;
++		case 4:
++			glue = dwc3_qcom_interconnect_disable(qcom);
++			dev_notice(dev, "redwood PM probe: interconnect off %d\n", glue);
++			glue = dwc3_qcom_interconnect_enable(qcom);
++			break;
++		case 5:
++			glue = dwc3_qcom_suspend(qcom, wakeup);
++			dev_notice(dev, "redwood PM probe: glue suspend %d\n", glue);
++			if (!glue)
++				glue = dwc3_qcom_resume(qcom, wakeup);
++			break;
++		}
++		dev_notice(dev, "redwood PM probe: mode %u glue pair %d, resuming core\n",
++			   redwood_pm_probe, glue);
++		ret = dwc3_pm_resume(&qcom->dwc);
++		dev_notice(dev, "redwood PM probe: core pair returned %d\n", ret);
++		return ret ?: (glue ?: -ECANCELED);
++	}
+ 
+ 	ret = dwc3_qcom_suspend(qcom, wakeup);
+ 	if (ret)

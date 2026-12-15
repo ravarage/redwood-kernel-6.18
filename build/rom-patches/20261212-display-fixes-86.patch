@@ -1,0 +1,332 @@
+From ba2e0e475dc4b1a7bd3c7599ae09142a7bed05e9 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 12 Dec 2026 18:48:39 +0300
+Subject: [PATCH 1/7] disp: msm: fix use after free crash (Suvkernel
+ 08ce6c13c7)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ msm/msm_atomic.c | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/msm/msm_atomic.c b/msm/msm_atomic.c
+index 6b24f52..5d72e6b 100644
+--- a/msm/msm_atomic.c
++++ b/msm/msm_atomic.c
+@@ -169,7 +169,8 @@ static void commit_destroy(struct msm_commit *c)
+ 	wake_up_all_locked(&priv->pending_crtcs_event);
+ 	spin_unlock(&priv->pending_crtcs_event.lock);
+ 
+-	kfree(c);
++	if (c->nonblock)
++		kfree(c);
+ }
+ 
+ static void msm_atomic_wait_for_commit_done(
+@@ -782,11 +783,15 @@ static void msm_atomic_commit_dispatch(struct drm_device *dev,
+ 		 * ensure that SW and HW state don't get out of sync.
+ 		 */
+ 		complete_commit(commit);
++		if (!nonblock)
++			kfree(commit);
+ 		return;
+ 	}
+ 
+-	if (!nonblock)
++	if (!nonblock) {
+ 		kthread_flush_work(&commit->commit_work);
++		kfree(commit);
++	}
+ }
+ 
+ /**
+-- 
+2.56.1
+
+
+From baf7aae4b645905840cd630156e2228cd0165403 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 12 Dec 2026 18:48:39 +0300
+Subject: [PATCH 2/7] disp: msm: sde: fix pm_qos request double-remove race
+ (Suvkernel b9cbfe9b76)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ msm/sde/sde_encoder.c | 6 ++++++
+ msm/sde/sde_encoder.h | 1 +
+ 2 files changed, 7 insertions(+)
+
+diff --git a/msm/sde/sde_encoder.c b/msm/sde/sde_encoder.c
+index 7de6682..739ae4c 100644
+--- a/msm/sde/sde_encoder.c
++++ b/msm/sde/sde_encoder.c
+@@ -413,11 +413,13 @@ void sde_encoder_pm_qos_add_request(struct drm_encoder *drm_enc)
+ 	if (!cpu_mask)
+ 		return;
+ 
++	mutex_lock(&sde_enc->pm_qos_lock);
+ 	for_each_cpu(cpu, cpu_mask) {
+ 		cpu_dev = get_cpu_device(cpu);
+ 		if (!cpu_dev) {
+ 			SDE_ERROR("%s: failed to get cpu%d device\n", __func__,
+ 					cpu);
++			mutex_unlock(&sde_enc->pm_qos_lock);
+ 			return;
+ 		}
+ 		cpumask_set_cpu(cpu, &sde_enc->valid_cpu_mask);
+@@ -430,6 +432,7 @@ void sde_encoder_pm_qos_add_request(struct drm_encoder *drm_enc)
+ 					DEV_PM_QOS_RESUME_LATENCY, cpu_dma_latency);
+ 		SDE_EVT32_VERBOSE(DRMID(drm_enc), cpu_dma_latency, cpu);
+ 	}
++	mutex_unlock(&sde_enc->pm_qos_lock);
+ }
+ 
+ void sde_encoder_pm_qos_remove_request(struct drm_encoder *drm_enc)
+@@ -438,6 +441,7 @@ void sde_encoder_pm_qos_remove_request(struct drm_encoder *drm_enc)
+ 	struct device *cpu_dev;
+ 	int cpu = 0;
+ 
++	mutex_lock(&sde_enc->pm_qos_lock);
+ 	for_each_cpu(cpu, &sde_enc->valid_cpu_mask) {
+ 		cpu_dev = get_cpu_device(cpu);
+ 		if (!cpu_dev) {
+@@ -451,6 +455,7 @@ void sde_encoder_pm_qos_remove_request(struct drm_encoder *drm_enc)
+ 		SDE_EVT32_VERBOSE(DRMID(drm_enc), cpu);
+ 	}
+ 	cpumask_clear(&sde_enc->valid_cpu_mask);
++	mutex_unlock(&sde_enc->pm_qos_lock);
+ }
+ 
+ static bool _sde_encoder_is_autorefresh_enabled(
+@@ -9054,6 +9059,7 @@ struct drm_encoder *sde_encoder_init_with_ops(struct drm_device *dev,
+ 
+ 	mutex_init(&sde_enc->off_work_lock);
+ 	mutex_init(&sde_enc->rc_lock);
++	mutex_init(&sde_enc->pm_qos_lock);
+ 	sde_enc->vblank_enabled = false;
+ 	sde_enc->qdss_status = false;
+ 
+diff --git a/msm/sde/sde_encoder.h b/msm/sde/sde_encoder.h
+index 66b8103..13cb038 100644
+--- a/msm/sde/sde_encoder.h
++++ b/msm/sde/sde_encoder.h
+@@ -674,6 +674,7 @@ struct sde_encoder_virt {
+ 	bool elevated_ahb_vote;
+ 	struct dev_pm_qos_request pm_qos_cpu_req[NR_CPUS];
+ 	struct cpumask valid_cpu_mask;
++	struct mutex pm_qos_lock;
+ 	struct msm_mode_info mode_info;
+ 	struct sde_encoder_vrr_info vrr_info;
+ 	bool delay_kickoff;
+-- 
+2.56.1
+
+
+From 5dbc2b9de8896f30834c17f8dffb78cda6bd6a0d Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 12 Dec 2026 18:48:39 +0300
+Subject: [PATCH 3/7] disp: msm: sde: propagate ctl reset status failure from
+ kickoff processing (Suvkernel c9b84080af)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ msm/sde/sde_encoder.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/msm/sde/sde_encoder.c b/msm/sde/sde_encoder.c
+index 739ae4c..d4eb47e 100644
+--- a/msm/sde/sde_encoder.c
++++ b/msm/sde/sde_encoder.c
+@@ -7551,8 +7551,10 @@ int sde_encoder_prepare_for_kickoff(struct drm_encoder *drm_enc,
+ 		goto end;
+ 	}
+ 
+-	ret = _sde_encoder_prepare_for_kickoff_processing(drm_enc, params, sde_enc, sde_kms,
++	rc = _sde_encoder_prepare_for_kickoff_processing(drm_enc, params, sde_enc, sde_kms,
+ 			needs_hw_reset, is_cmd_mode);
++	if (rc)
++		ret = rc;
+ 
+ end:
+ 	SDE_ATRACE_END("sde_encoder_prepare_for_kickoff");
+-- 
+2.56.1
+
+
+From cb251e3a57388df2baf717c240bb71abd15f999d Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 12 Dec 2026 18:48:39 +0300
+Subject: [PATCH 4/7] disp: msm: sde: fix null ptr deref in wb setup during cwb
+ teardown race (Suvkernel 97d4af7172)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ msm/sde/sde_encoder_phys_wb.c | 20 ++++++++++++++++++--
+ 1 file changed, 18 insertions(+), 2 deletions(-)
+
+diff --git a/msm/sde/sde_encoder_phys_wb.c b/msm/sde/sde_encoder_phys_wb.c
+index 89d80f1..5e4cf9f 100644
+--- a/msm/sde/sde_encoder_phys_wb.c
++++ b/msm/sde/sde_encoder_phys_wb.c
+@@ -2207,12 +2207,28 @@ static void sde_encoder_phys_wb_setup(struct sde_encoder_phys *phys_enc)
+ {
+ 	struct sde_encoder_phys_wb *wb_enc = to_sde_encoder_phys_wb(phys_enc);
+ 	struct drm_display_mode mode = phys_enc->cached_mode;
+-	struct drm_connector_state *conn_state = phys_enc->connector->state;
+-	struct drm_crtc_state *crtc_state = wb_enc->crtc->state;
++	struct drm_connector_state *conn_state;
++	struct drm_crtc_state *crtc_state;
+ 	struct drm_framebuffer *fb;
+ 	struct sde_rect *wb_roi = &wb_enc->wb_roi;
+ 	u32 out_width = 0, out_height = 0, num_lm;
+ 
++	if (!phys_enc->connector || !wb_enc->crtc) {
++		SDE_ERROR("[enc:%d wb:%d] invalid connector:%pK crtc:%pK, skip setup\n",
++				DRMID(phys_enc->parent), WBID(wb_enc),
++				phys_enc->connector, wb_enc->crtc);
++		return;
++	}
++
++	conn_state = phys_enc->connector->state;
++	crtc_state = wb_enc->crtc->state;
++
++	if (!conn_state || !crtc_state) {
++		SDE_ERROR("[enc:%d wb:%d] invalid connector state:%pK crtc state:%pK, skip setup\n",
++			DRMID(phys_enc->parent), WBID(wb_enc), conn_state, crtc_state);
++		return;
++	}
++
+ 	SDE_DEBUG("[enc:%d wb:%d] mode_set:\"%s\",%d,%d]\n", DRMID(phys_enc->parent),
+ 			WBID(wb_enc), mode.name, mode.hdisplay, mode.vdisplay);
+ 
+-- 
+2.56.1
+
+
+From 3b15174193f3afa875e775fd986eac91afe77c2a Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 12 Dec 2026 18:48:39 +0300
+Subject: [PATCH 5/7] disp: msm: sde: reset cwb cached encoder mask only when
+ primary is active (Suvkernel fcb478a341)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ msm/sde/sde_encoder_phys_wb.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/msm/sde/sde_encoder_phys_wb.c b/msm/sde/sde_encoder_phys_wb.c
+index 5e4cf9f..2cbcc9b 100644
+--- a/msm/sde/sde_encoder_phys_wb.c
++++ b/msm/sde/sde_encoder_phys_wb.c
+@@ -2645,7 +2645,7 @@ static void _sde_encoder_phys_wb_reset_state(struct sde_encoder_phys *phys_enc)
+ 	}
+ 
+ 	sde_crtc = to_sde_crtc(sde_enc->crtc);
+-	if (sde_crtc)
++	if (sde_crtc && sde_enc->crtc->state->active)
+ 		sde_crtc->cached_encoder_mask &= ~drm_encoder_mask(phys_enc->parent);
+ 
+ 	wb_enc->crtc = NULL;
+-- 
+2.56.1
+
+
+From 847c9166e3931051132a51456cd27c898bf9d4b6 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 12 Dec 2026 18:48:39 +0300
+Subject: [PATCH 6/7] disp: msm: sde: fix OOB read in vig IGC common setup
+ (Suvkernel 889ba95691)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ msm/sde/sde_hw_reg_dma_v1_color_proc.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/msm/sde/sde_hw_reg_dma_v1_color_proc.c b/msm/sde/sde_hw_reg_dma_v1_color_proc.c
+index 02af5e9..1af06ad 100644
+--- a/msm/sde/sde_hw_reg_dma_v1_color_proc.c
++++ b/msm/sde/sde_hw_reg_dma_v1_color_proc.c
+@@ -3697,6 +3697,7 @@ static int reg_dmav1_setup_vig_igc_common(struct sde_hw_reg_dma_ops *dma_ops,
+ 	if (hw_cfg->len != sizeof(struct drm_msm_igc_lut)) {
+ 		DRM_ERROR("invalid size of payload len %d exp %zd\n",
+ 				hw_cfg->len, sizeof(struct drm_msm_igc_lut));
++		return -EINVAL;
+ 	}
+ 
+ 	data = kvzalloc(VIG_1D_LUT_IGC_LEN * sizeof(u32), GFP_KERNEL);
+-- 
+2.56.1
+
+
+From 6c25225520806805245172029c7328f2cb5dcf21 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 12 Dec 2026 18:48:39 +0300
+Subject: [PATCH 7/7] msm: sde: Add dspp nullptr checking for multi-CWB crash
+ issue (Suvkernel 3f82d5793e)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ msm/sde/sde_color_processing.c | 10 +++++++---
+ msm/sde/sde_crtc.c             |  4 ++++
+ 2 files changed, 11 insertions(+), 3 deletions(-)
+
+diff --git a/msm/sde/sde_color_processing.c b/msm/sde/sde_color_processing.c
+index 581ab90..8073fd9 100644
+--- a/msm/sde/sde_color_processing.c
++++ b/msm/sde/sde_color_processing.c
+@@ -2165,7 +2165,7 @@ static void _sde_cp_crtc_commit_feature(struct sde_cp_node *prop_node,
+ 		for (i = 0; i < num_mixers && !ret; i++) {
+ 			hw_lm = sde_crtc->mixers[i].hw_lm;
+ 			hw_dspp = sde_crtc->mixers[i].hw_dspp;
+-			if (!hw_lm) {
++			if (!hw_lm || !hw_dspp) {
+ 				ret = -EINVAL;
+ 				continue;
+ 			}
+@@ -2213,7 +2213,7 @@ disable_feature:
+ 		for (i = 0; i < num_mixers && !ret; i++) {
+ 			hw_lm = sde_crtc->mixers[i].hw_lm;
+ 			hw_dspp = sde_crtc->mixers[i].hw_dspp;
+-			if (!hw_lm) {
++			if (!hw_lm || !hw_dspp) {
+ 				ret = -EINVAL;
+ 				continue;
+ 			}
+@@ -2642,6 +2642,10 @@ static int _sde_cp_crtc_update_pu_features(struct drm_crtc *crtc, bool *need_flu
+ 		for (j = 0; j < hw_cfg.num_of_mixers; j++) {
+ 			hw_lm = sde_crtc->mixers[j].hw_lm;
+ 			hw_dspp = sde_crtc->mixers[j].hw_dspp;
++			if (!hw_lm || !hw_dspp) {
++				ret = -EINVAL;
++				continue;
++			}
+ 			hw_cfg.dspp_idx = hw_dspp->idx;
+ 			hw_cfg.mixer_info = hw_lm;
+ 			hw_cfg.ctl = sde_crtc->mixers[j].hw_ctl;
+@@ -3416,7 +3420,7 @@ void sde_cp_disable_features(struct drm_crtc *crtc)
+ 		for (i = 0; i < num_mixers && !ret; i++) {
+ 			hw_lm = sde_crtc->mixers[i].hw_lm;
+ 			hw_dspp = sde_crtc->mixers[i].hw_dspp;
+-			if (!hw_lm) {
++			if (!hw_lm || !hw_dspp) {
+ 				ret = -EINVAL;
+ 				continue;
+ 			}
+diff --git a/msm/sde/sde_crtc.c b/msm/sde/sde_crtc.c
+index 0804367..a3e7bed 100644
+--- a/msm/sde/sde_crtc.c
++++ b/msm/sde/sde_crtc.c
+@@ -3391,6 +3391,10 @@ static void _sde_crtc_dest_scaler_setup(struct drm_crtc *crtc)
+ 			hw_ctl = sde_crtc->mixers[lm_idx].hw_ctl;
+ 			hw_ds  = sde_crtc->mixers[lm_idx].hw_ds;
+ 			hw_dspp = sde_crtc->mixers[lm_idx].hw_dspp;
++			if (!hw_dspp) {
++				SDE_ERROR("no dspp assigned for mixer %d\n", lm_idx);
++				continue;
++			}
+ 
+ 			hw_ds->ctl = hw_ctl;
+ 			if (IS_DISP_OP_HFI(disp_op))
+-- 
+2.56.1
+

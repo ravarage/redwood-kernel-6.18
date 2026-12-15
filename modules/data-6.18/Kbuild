@@ -1,0 +1,2 @@
+# redwood m4-data: out-of-tree build of the Vajra-Neo 6.12 downstream data stack on android17-6.18
+obj-m += dataipa/ datarmnet/ datarmnet-ext/

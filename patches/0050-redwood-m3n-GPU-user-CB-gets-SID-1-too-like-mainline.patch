@@ -1,0 +1,62 @@
+From 4362b4461c612fa257cca37fbd196697e14d041c Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 30 Oct 2026 11:25:13 +0300
+Subject: [PATCH 050/180] redwood m3n: GPU user CB gets SID 1 too (like
+ mainline); SMMU dump adds global fault regs
+
+(cherry picked from commit f8cea8c58417b82f32723531750159252cf214f7)
+---
+ arch/arm64/boot/dts/qcom/sm7325-redwood-kgsl.dtsi | 2 +-
+ drivers/iommu/arm/arm-smmu/arm-smmu.c             | 9 ++++++++-
+ 2 files changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-redwood-kgsl.dtsi b/arch/arm64/boot/dts/qcom/sm7325-redwood-kgsl.dtsi
+index 4bcd736dc6c8e..1603e27a59e06 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-redwood-kgsl.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm7325-redwood-kgsl.dtsi
+@@ -496,7 +496,7 @@ kgsl_smmu: qcom,kgsl-iommu@3da0000 {
+ 
+ 		gfx3d_user {
+ 			compatible = "qcom,smmu-kgsl-cb";
+-			iommus = <&adreno_smmu 0 0x400>;
++			iommus = <&adreno_smmu 0 0x400>, <&adreno_smmu 1 0x400>;
+ 			qcom,iommu-dma = "disabled";
+ 		};
+ 	};
+diff --git a/drivers/iommu/arm/arm-smmu/arm-smmu.c b/drivers/iommu/arm/arm-smmu/arm-smmu.c
+index a186adf8761f5..328389452d04d 100644
+--- a/drivers/iommu/arm/arm-smmu/arm-smmu.c
++++ b/drivers/iommu/arm/arm-smmu/arm-smmu.c
+@@ -949,6 +949,10 @@ void arm_smmu_redwood_dump(struct iommu_domain *domain)
+ 		return;
+ 	pr_emerg("rwsmmu %pa: domain type %u stage %d cbndx %d asid %u\n", &smmu->ioaddr,
+ 		 domain->type, smmu_domain->stage, cb, smmu_domain->cfg.asid);
++	pr_emerg("rwsmmu  scr0 %08x sgfsr %08x sgfsynr0 %08x sgfsynr1 %08x sgfar %016llx\n",
++		 arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sCR0), arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sGFSR),
++		 arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sGFSYNR0), arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sGFSYNR0 + 4),
++		 (u64)arm_smmu_gr0_read(smmu, 0x40) | ((u64)arm_smmu_gr0_read(smmu, 0x44) << 32));
+ 	for (i = 0; i < smmu->num_mapping_groups; i++) {
+ 		u32 smr = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_SMR(i));
+ 		u32 s2cr = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_S2CR(i));
+@@ -957,7 +961,7 @@ void arm_smmu_redwood_dump(struct iommu_domain *domain)
+ 			pr_emerg("rwsmmu  smr[%d]=%08x s2cr=%08x (type %lu cb %lu)\n", i, smr, s2cr,
+ 				 FIELD_GET(ARM_SMMU_S2CR_TYPE, s2cr), FIELD_GET(ARM_SMMU_S2CR_CBNDX, s2cr));
+ 	}
+-	for (i = 0; i < smmu->num_context_banks && i < 4; i++)
++	for (i = 0; i < smmu->num_context_banks && i < 2; i++)
+ 		pr_emerg("rwsmmu  cb%d sctlr %08x tcr %08x tcr2 %08x ttbr0 %016llx ttbr1 %016llx fsr %08x\n", i,
+ 			 arm_smmu_cb_read(smmu, i, ARM_SMMU_CB_SCTLR),
+ 			 arm_smmu_cb_read(smmu, i, ARM_SMMU_CB_TCR),
+@@ -965,6 +969,9 @@ void arm_smmu_redwood_dump(struct iommu_domain *domain)
+ 			 arm_smmu_cb_readq(smmu, i, ARM_SMMU_CB_TTBR0),
+ 			 arm_smmu_cb_readq(smmu, i, ARM_SMMU_CB_TTBR1),
+ 			 arm_smmu_cb_read(smmu, i, ARM_SMMU_CB_FSR));
++	for (i = 0; i < 2; i++)
++		pr_emerg("rwsmmu  cb%d far %016llx fsynr0 %08x\n", i,
++			 arm_smmu_cb_readq(smmu, i, ARM_SMMU_CB_FAR), arm_smmu_cb_read(smmu, i, ARM_SMMU_CB_FSYNR0));
+ 	arm_smmu_rpm_put(smmu);
+ }
+ EXPORT_SYMBOL_GPL(arm_smmu_redwood_dump);
+-- 
+2.56.1
+

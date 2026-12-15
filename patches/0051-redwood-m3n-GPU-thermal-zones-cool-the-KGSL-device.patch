@@ -1,0 +1,30 @@
+From bc633f0129e2b51243a549cc3522704d2680c9c2 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 30 Oct 2026 11:50:46 +0300
+Subject: [PATCH 051/180] redwood m3n: GPU thermal zones cool the KGSL device
+
+(cherry picked from commit bbd8d29cea98fc2596c2ccb213a445953152ce28)
+---
+ arch/arm64/boot/dts/qcom/sm7325-redwood-kgsl.dtsi | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-redwood-kgsl.dtsi b/arch/arm64/boot/dts/qcom/sm7325-redwood-kgsl.dtsi
+index 1603e27a59e06..db0f2de4037f2 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-redwood-kgsl.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm7325-redwood-kgsl.dtsi
+@@ -518,3 +518,12 @@ kgsl_gmu: qcom,gmu@3d69000 {
+ 		clock-names = "gmu_clk", "cxo_clk", "axi_clk", "memnoc_clk", "ahb_clk", "hub_clk", "smmu_vote";
+ 	};
+ };
++
++/* m3n: the GPU thermal zones throttle KGSL (mainline points them at the disabled msm &gpu) */
++&{/thermal-zones/gpuss0-thermal/cooling-maps/map0} {
++	cooling-device = <&kgsl_gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++};
++
++&{/thermal-zones/gpuss1-thermal/cooling-maps/map0} {
++	cooling-device = <&kgsl_gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++};
+-- 
+2.56.1
+

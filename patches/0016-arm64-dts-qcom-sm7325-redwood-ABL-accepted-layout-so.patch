@@ -1,0 +1,199 @@
+From fb10cb7c95f7a973cfbe393c0bf816c880542b92 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Mon, 19 Oct 2026 22:13:11 +0300
+Subject: [PATCH 016/180] arm64: dts: qcom: sm7325-redwood: ABL-accepted layout
+ (soc node, /soc/timer, arch_timer)
+
+Xiaomi ABL refuses a DTB without /soc/timer and __symbols__.arch_timer
+(see reports/abl-dt-requirements.md and FINDINGS 2026-10-19). Produce
+that layout from the source DTS so builds do not need text hacks:
+
+- sc7280.dtsi: rename the SoC node soc@0 -> soc (stock has a node named
+  exactly "soc"); board DTS path refs &{/soc@0/...} updated to &{/soc/...}.
+- Move the armv8 timer from the root under /soc as arch_timer: timer,
+  with stock interrupt flags 0xff08 (GIC_PPI 13/14/11/12; PPI 12 replaces
+  Gunyah-reserved PPI 10) and clock-frequency 0x124f800. The arch_timer
+  label generates __symbols__.arch_timer = "/soc/timer" and a phandle,
+  which is what the ABL overlay path needs.
+
+Verified content matches out/dtbbisect2/fix-sym1.dts (the first DTB ABL
+accepted and ran 6.18 with). Overlay still applies (fdtoverlay + libufdt).
+
+Branch: redwood/m1i
+(cherry picked from commit 877b7b9c36e924a0817f47654e6244bf955b0a23)
+---
+ arch/arm64/boot/dts/qcom/sc7280.dtsi          |  2 +-
+ .../boot/dts/qcom/sm7325-xiaomi-redwood.dts   | 65 +++++++++++--------
+ 2 files changed, 38 insertions(+), 29 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sc7280.dtsi b/arch/arm64/boot/dts/qcom/sc7280.dtsi
+index 4b04dea57ec8c..8ea7ccb585bbe 100644
+--- a/arch/arm64/boot/dts/qcom/sc7280.dtsi
++++ b/arch/arm64/boot/dts/qcom/sc7280.dtsi
+@@ -959,7 +959,7 @@ opp-128000000 {
+ 		};
+ 	};
+ 
+-	soc: soc@0 {
++	soc: soc {
+ 		#address-cells = <2>;
+ 		#size-cells = <2>;
+ 		ranges = <0 0 0 0 0x10 0>;
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 3dd2b03e5cb17..67369d3a997a2 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -23,6 +23,8 @@
+ /delete-node/ &video_mem;
+ /delete-node/ &reserved_xbl_uefi_log;
+ /delete-node/ &{/memory@80000000};
++/* Root timer is moved under /soc (ABL requires /soc/timer + arch_timer symbol). */
++/delete-node/ /timer;
+ 
+ / {
+ 	model = "Xiaomi POCO X5 Pro 5G (redwood)";
+@@ -61,14 +63,6 @@ reboot-mode {
+ 		status = "disabled";
+ 	};
+ 
+-	timer {
+-		clock-frequency = <0x124f800>;
+-		interrupts = <GIC_PPI 13 IRQ_TYPE_LEVEL_LOW>,
+-			     <GIC_PPI 14 IRQ_TYPE_LEVEL_LOW>,
+-			     <GIC_PPI 11 IRQ_TYPE_LEVEL_LOW>,
+-			     <GIC_PPI 12 IRQ_TYPE_LEVEL_LOW>;
+-	};
+-
+ 	chosen {
+ 		#address-cells = <2>;
+ 		#size-cells = <2>;
+@@ -566,6 +560,21 @@ &sdhc_2 {
+ };
+ 
+ &soc {
++	/*
++	 * ABL requires /soc/timer (armv8 timer under a node named exactly
++	 * "soc") plus __symbols__.arch_timer and a phandle on the node.
++	 * Interrupt flags 0xff08 match stock; PPI 12 replaces Gunyah-reserved
++	 * PPI 10 for the virtual timer.
++	 */
++	arch_timer: timer {
++		compatible = "arm,armv8-timer";
++		interrupts = <GIC_PPI 13 0xff08>,
++			     <GIC_PPI 14 0xff08>,
++			     <GIC_PPI 11 0xff08>,
++			     <GIC_PPI 12 0xff08>;
++		clock-frequency = <0x124f800>;
++	};
++
+ 	dma@117f000 {
+ 		status = "disabled";
+ 	};
+@@ -614,84 +623,84 @@ &videocc {
+  */
+ 
+ /* --- CoreSight: all 19 nodes disabled/absent in stock --- */
+-&{/soc@0/stm@6002000} {
++&{/soc/stm@6002000} {
+ 	status = "disabled";
+ };
+ 
+-&{/soc@0/funnel@6041000} {
++&{/soc/funnel@6041000} {
+ 	status = "disabled";
+ };
+ 
+-&{/soc@0/funnel@6042000} {
++&{/soc/funnel@6042000} {
+ 	status = "disabled";
+ };
+ 
+-&{/soc@0/funnel@6045000} {
++&{/soc/funnel@6045000} {
+ 	status = "disabled";
+ };
+ 
+-&{/soc@0/replicator@6046000} {
++&{/soc/replicator@6046000} {
+ 	status = "disabled";
+ };
+ 
+-&{/soc@0/etr@6048000} {
++&{/soc/etr@6048000} {
+ 	status = "disabled";
+ };
+ 
+-&{/soc@0/funnel@6b04000} {
++&{/soc/funnel@6b04000} {
+ 	status = "disabled";
+ };
+ 
+-&{/soc@0/etf@6b05000} {
++&{/soc/etf@6b05000} {
+ 	status = "disabled";
+ };
+ 
+-&{/soc@0/replicator@6b06000} {
++&{/soc/replicator@6b06000} {
+ 	status = "disabled";
+ };
+ 
+-&{/soc@0/etm@7040000} {
++&{/soc/etm@7040000} {
+ 	status = "disabled";
+ };
+ 
+-&{/soc@0/etm@7140000} {
++&{/soc/etm@7140000} {
+ 	status = "disabled";
+ };
+ 
+-&{/soc@0/etm@7240000} {
++&{/soc/etm@7240000} {
+ 	status = "disabled";
+ };
+ 
+-&{/soc@0/etm@7340000} {
++&{/soc/etm@7340000} {
+ 	status = "disabled";
+ };
+ 
+-&{/soc@0/etm@7440000} {
++&{/soc/etm@7440000} {
+ 	status = "disabled";
+ };
+ 
+-&{/soc@0/etm@7540000} {
++&{/soc/etm@7540000} {
+ 	status = "disabled";
+ };
+ 
+-&{/soc@0/etm@7640000} {
++&{/soc/etm@7640000} {
+ 	status = "disabled";
+ };
+ 
+-&{/soc@0/etm@7740000} {
++&{/soc/etm@7740000} {
+ 	status = "disabled";
+ };
+ 
+-&{/soc@0/funnel@7800000} {
++&{/soc/funnel@7800000} {
+ 	status = "disabled";
+ };
+ 
+-&{/soc@0/funnel@7810000} {
++&{/soc/funnel@7810000} {
+ 	status = "disabled";
+ };
+ 
+ /* --- LLCC: stock uses yupik-llcc with locked slice regs; mainline reprograms + EDAC --- */
+-&{/soc@0/system-cache-controller@9200000} {
++&{/soc/system-cache-controller@9200000} {
+ 	status = "disabled";
+ };
+ 
+-- 
+2.56.1
+

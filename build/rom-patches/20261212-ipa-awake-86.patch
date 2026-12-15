@@ -1,0 +1,45 @@
+commit 8dc6aa333b1f1e70edab925e2af10d3a05d4e32b
+Author: ravarage <ravyar_baban@hotmail.com>
+Date:   Sat Dec 12 19:18:37 2026 +0300
+
+    ipa: 10 empty rx polls and 30 ms deferred vote, less awake time per lone packet (Suvkernel 4157be5f7b) (#86)
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_dp.c b/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_dp.c
+index 133c2a0..e9e0d44 100644
+--- a/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_dp.c
++++ b/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_dp.c
+@@ -36,7 +36,12 @@
+ #define IPA_LAN_AGGR_PKT_CNT 1
+ #define IPA_LAN_NAPI_MAX_FRAMES (NAPI_WEIGHT / IPA_LAN_AGGR_PKT_CNT)
+ #define IPA_LAST_DESC_CNT 0xFFFF
+-#define POLLING_INACTIVITY_RX 40
++/*
++ * Empty ~1 ms polls before rx goes back to interrupts. Was 40: each lone
++ * packet then woke a CPU every millisecond for 40 ms. A busy pipe has data
++ * on nearly every poll, so 10 keeps polling under load.
++ */
++#define POLLING_INACTIVITY_RX 10
+ #define POLLING_MIN_SLEEP_RX 1010
+ #define POLLING_MAX_SLEEP_RX 1050
+ #define POLLING_INACTIVITY_TX 40
+diff --git a/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_pm.h b/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_pm.h
+index 5b9f4be..8ea08e8 100644
+--- a/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_pm.h
++++ b/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_pm.h
+@@ -15,7 +15,13 @@
+ #define IPA_PM_MAX_EX_CL 64
+ #define IPA_PM_THRESHOLD_MAX 5
+ #define IPA_PM_EXCEPTION_MAX 5
+-#define IPA_PM_DEFERRED_TIMEOUT 100
++/*
++ * How long a client keeps its IPA clock vote and wakelock after the last
++ * packet, in ms. Was 100: with the screen off every stray packet then held the
++ * phone out of suspend for 100+ ms. Traffic that keeps coming re-arms it, and
++ * the suspend callback drops pending votes itself, so 30 ms loses nothing.
++ */
++#define IPA_PM_DEFERRED_TIMEOUT 30
+ 
+ /*
+  * ipa_pm group names

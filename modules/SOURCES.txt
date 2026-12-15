@@ -1,0 +1,21 @@
+audio-6.18 7b94cde230ac redwood/audio-uncached-20261123 local
+bt-6.18 cda1ec15a4d8 redwood/6.18-port local
+camera-6.18 6322f57beb1a redwood/6.18-port local
+data-6.18 8dc6aa333b1f redwood/m4-data local
+dcvs-6.18 c25ef2ed115c master local
+dsp-6.18 c33a0bf07a8a redwood/m4-fastrpc local
+fingerprint-6.18 f8fb4097455f master local
+haptics-6.18 7ce64ecb2744 master local
+mithermal-6.18 3d39dd3d66ed master local
+rqstats-6.18 9516c5404eee master local
+secure-6.18 cae01371195f redwood/6.18-port local
+thermal-6.18 c492a0fbb1dc redwood/6.18-port local
+touch-6.18 7e455a562346 redwood/6.18-port local
+video-6.18 c91a72efbfed redwood/vidc-cp-batch-20261205 local
+gfx-16.0 bef6184cc2c6 redwood/618-preempt https://git.codelinaro.org/clo/la/platform/vendor/qcom/opensource/graphics-kernel
+display-12.13 6dfa9f2b3b3b redwood/618-nodiag https://git.codelinaro.org/clo/la/platform/vendor/opensource/display-drivers
+mm-drivers-12.13 b3815e4622fa display-kernel.lnx.12.13.r1-rel https://git.codelinaro.org/clo/la/platform/vendor/opensource/mm-drivers
+wlanplat-22.3 1420bf5a9848 wlan-platform.lnx.22.3.r1-rel https://git.codelinaro.org/clo/la/platform/vendor/qcom-opensource/wlan/platform
+fm-6.18 4281ff54d0e0 master local
+mem-buf-6.18 (plain dir)
+sps-6.18 (plain dir)

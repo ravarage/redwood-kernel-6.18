@@ -1,0 +1,202 @@
+From b8f671fc506acba1d0ace89aa5e79aa1a0dae321 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Mon, 19 Oct 2026 18:20:34 +0300
+Subject: [PATCH 012/180] init: add redwood-kstage numbered power-off points
+ for early-boot bisection
+
+Parse redwood.kstage=N (early_param). When set, redwood_kstage(N) prints
+and powers the machine off at point N so a silent early death can be
+bracketed without a surviving log. Points: 1 after setup_arch, 2 after
+mm_core_init, 3 after time_init, 4 before rest_init, 10 early initcalls,
+11-17 core..late initcall levels, 20 before running init. Unset = no-op.
+
+(cherry picked from commit 2898db2b04e3e0f2b15755e0bfdee67d230f613e)
+---
+ include/linux/redwood_kstage.h | 14 +++++++
+ init/Makefile                  |  2 +-
+ init/main.c                    | 10 +++++
+ init/redwood_kstage.c          | 68 ++++++++++++++++++++++++++++++++++
+ 4 files changed, 93 insertions(+), 1 deletion(-)
+ create mode 100644 include/linux/redwood_kstage.h
+ create mode 100644 init/redwood_kstage.c
+
+diff --git a/include/linux/redwood_kstage.h b/include/linux/redwood_kstage.h
+new file mode 100644
+index 0000000000000..4b190fe0c9ff7
+--- /dev/null
++++ b/include/linux/redwood_kstage.h
+@@ -0,0 +1,14 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef _LINUX_REDWOOD_KSTAGE_H
++#define _LINUX_REDWOOD_KSTAGE_H
++
++/*
++ * redwood-kstage: numbered power-off points for early-boot bisection.
++ *
++ * With redwood.kstage=N on the kernel command line, redwood_kstage(N)
++ * prints a message and powers the machine off. Without the parameter
++ * every call returns immediately (feature off).
++ */
++void redwood_kstage(int n);
++
++#endif /* _LINUX_REDWOOD_KSTAGE_H */
+diff --git a/init/Makefile b/init/Makefile
+index d6f75d8907e09..2e223223b502a 100644
+--- a/init/Makefile
++++ b/init/Makefile
+@@ -5,7 +5,7 @@
+ 
+ ccflags-y := -fno-function-sections -fno-data-sections
+ 
+-obj-y                          := main.o version.o mounts.o
++obj-y                          := main.o version.o mounts.o redwood_kstage.o
+ ifneq ($(CONFIG_BLK_DEV_INITRD),y)
+ obj-y                          += noinitramfs.o
+ else
+diff --git a/init/main.c b/init/main.c
+index 3516a71825e29..8ca1bd963da56 100644
+--- a/init/main.c
++++ b/init/main.c
+@@ -28,6 +28,7 @@
+ #include <linux/init.h>
+ #include <linux/initrd.h>
+ #include <linux/memblock.h>
++#include <linux/redwood_kstage.h>
+ #include <linux/acpi.h>
+ #include <linux/bootconfig.h>
+ #include <linux/console.h>
+@@ -1052,6 +1053,7 @@ void start_kernel(void)
+ 	setup_arch_task_struct_size();
+ #endif
+ 	setup_arch(&command_line);
++	redwood_kstage(1);	/* after setup_arch (PSCI already up) */
+ 	/* Static keys and static calls are needed by LSMs */
+ 	jump_label_init();
+ 	static_call_init();
+@@ -1091,6 +1093,7 @@ void start_kernel(void)
+ 	sort_main_extable();
+ 	trap_init();
+ 	mm_core_init();
++	redwood_kstage(2);	/* after mm_core_init */
+ 	maple_tree_init();
+ 	poking_init();
+ 	ftrace_init();
+@@ -1144,6 +1147,7 @@ void start_kernel(void)
+ 	softirq_init();
+ 	timekeeping_init();
+ 	time_init();
++	redwood_kstage(3);	/* after time_init */
+ 
+ 	/* This must be after timekeeping is initialized */
+ 	random_init();
+@@ -1230,6 +1234,7 @@ void start_kernel(void)
+ 	kcsan_init();
+ 
+ 	/* Do the rest non-__init'ed, we're now alive */
++	redwood_kstage(4);	/* before rest_init */
+ 	rest_init();
+ 
+ 	/*
+@@ -1456,6 +1461,9 @@ static void __init do_initcall_level(int level, char *command_line)
+ {
+ 	initcall_entry_t *fn;
+ 
++	/* 11=core(1) .. 17=late(7); level 0 (pure) shares 10 with early */
++	redwood_kstage(10 + level);
++
+ 	parse_args(initcall_level_names[level],
+ 		   command_line, __start___param,
+ 		   __stop___param - __start___param,
+@@ -1506,6 +1514,7 @@ static void __init do_pre_smp_initcalls(void)
+ {
+ 	initcall_entry_t *fn;
+ 
++	redwood_kstage(10);	/* early (before pure/core/... initcalls) */
+ 	do_trace_initcall_level("early");
+ 	for (fn = __initcall_start; fn < __initcall0_start; fn++)
+ 		do_one_initcall(initcall_from_entry(fn));
+@@ -1628,6 +1637,7 @@ static int __ref kernel_init(void *unused)
+ 	do_sysctl_args();
+ 
+ 	if (ramdisk_execute_command) {
++		redwood_kstage(20);	/* before running init */
+ 		ret = run_init_process(ramdisk_execute_command);
+ 		if (!ret)
+ 			return 0;
+diff --git a/init/redwood_kstage.c b/init/redwood_kstage.c
+new file mode 100644
+index 0000000000000..83130460bc424
+--- /dev/null
++++ b/init/redwood_kstage.c
+@@ -0,0 +1,68 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * redwood-kstage: numbered power-off points for early-boot bisection.
++ *
++ * With redwood.kstage=N on the kernel command line, redwood_kstage(N)
++ * prints a message and powers the machine off (phone stays off = that
++ * point was reached). Without the parameter every call is a no-op.
++ */
++#include <linux/arm-smccc.h>
++#include <linux/init.h>
++#include <linux/kernel.h>
++#include <linux/pm.h>
++#include <linux/printk.h>
++#include <linux/reboot.h>
++#include <linux/redwood_kstage.h>
++#include <uapi/linux/psci.h>
++
++static int redwood_kstage_point;
++
++static int __init early_redwood_kstage(char *arg)
++{
++	int val;
++
++	if (!arg)
++		return -EINVAL;
++	if (kstrtoint(arg, 0, &val))
++		return -EINVAL;
++	redwood_kstage_point = val;
++	return 0;
++}
++early_param("redwood.kstage", early_redwood_kstage);
++
++void redwood_kstage(int n)
++{
++	struct arm_smccc_res res;
++
++	/* Feature off, or this is not the selected point. */
++	if (redwood_kstage_point != n)
++		return;
++
++	pr_emerg("redwood-kstage: point %d reached, powering off\n", n);
++
++	/*
++	 * Prefer machine_power_off(): local_irq_disable, smp_send_stop,
++	 * do_kernel_power_off() -> pm_power_off() (PSCI SYSTEM_OFF after
++	 * psci_dt_init() in setup_arch).
++	 *
++	 * do_kernel_power_off() registers a temporary sys-off handler and
++	 * therefore allocates memory. That is only safe after mm_core_init(),
++	 * i.e. from point 2 onwards. Point 1 sits right after setup_arch()
++	 * and must take the direct path below.
++	 */
++	if (n >= 2) {
++		machine_power_off();
++		/* Only reached if the power-off call chain did not run. */
++	}
++
++	if (pm_power_off) {
++		pm_power_off();
++	} else {
++		/* PSCI 0.2 SYSTEM_OFF (0x84000008) via SMC. */
++		arm_smccc_smc(PSCI_0_2_FN_SYSTEM_OFF, 0, 0, 0, 0, 0, 0, 0, &res);
++	}
++
++	/* Power-off failed: hang rather than fall back into the boot. */
++	for (;;)
++		cpu_relax();
++}
+-- 
+2.56.1
+

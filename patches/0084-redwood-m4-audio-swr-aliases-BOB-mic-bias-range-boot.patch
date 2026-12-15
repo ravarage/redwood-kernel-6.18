@@ -1,0 +1,42 @@
+From ecea79092a5775d1896f15dda6952dc7ed1c2f01 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 6 Nov 2026 20:33:06 +0300
+Subject: [PATCH 084/180] redwood m4-audio: swr aliases + BOB mic-bias range
+ (boot38)
+
+(cherry picked from commit 8b3f56c794fc79d42451cef4dca815e065807a09)
+---
+ .../qcom/sm7325-xiaomi-redwood-dlaudio.dts    | 20 +++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood-dlaudio.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood-dlaudio.dts
+index b0e067a7365fe..52c0c91ae06f0 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood-dlaudio.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood-dlaudio.dts
+@@ -46,3 +46,23 @@ qcom,msm-adsp-notify {
+ 		qcom,rproc-handle = <&remoteproc_adsp>;
+ 	};
+ };
++
++/* boot38: downstream soundwire numbers its masters from swrN aliases (stock rom-live.dts:261-263);
++ * without them rx and tx both ask for bus 0 and tx fails with -ENOSPC */
++/ {
++	aliases {
++		swr0 = "/soc/qcom,msm-audio-apr/qcom,q6core-audio/bolero-cdc/wsa-macro@3240000/wsa_swr_master";
++		swr1 = "/soc/qcom,msm-audio-apr/qcom,q6core-audio/bolero-cdc/rx-macro@3200000/rx_swr_master";
++		swr2 = "/soc/qcom,msm-audio-apr/qcom,q6core-audio/bolero-cdc/tx-macro@3220000/tx_swr_master";
++	};
++};
++
++/* boot38: mainline RPMh BOB has 32 mV steps from 3.0 V (3.288, 3.320 V): an exact 3.296 V request has no
++ * selector (-EINVAL, wcd938x "Cannot init wcd supplies"). Stock's downstream regulator rounded; give a range. */
++&{/soc/qcom,msm-audio-apr/qcom,q6core-audio/bolero-cdc/wcd938x-codec} {
++	qcom,cdc-vdd-mic-bias-voltage = <3296000 3320000>;
++};
++
++&{/soc/qcom,msm-audio-apr/qcom,q6core-audio/bolero-cdc/wcd937x-codec} {
++	qcom,cdc-vdd-mic-bias-voltage = <3296000 3320000>;
++};
+-- 
+2.56.1
+

@@ -1,0 +1,45 @@
+From 80281d55df6efcb38e0b34a7b6bd5cdfb553db31 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Thu, 29 Oct 2026 18:56:48 +0300
+Subject: [PATCH 039/180] redwood m3l: pmic_glink + qcom_battmgr (battery
+ readout), no UCSI
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit c7515c1f4c9e71d77612f9de3c72eee3e88478b4)
+---
+ arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts | 7 +++++++
+ arch/arm64/configs/redwood_m3l.fragment            | 4 ++++
+ 2 files changed, 11 insertions(+)
+ create mode 100644 arch/arm64/configs/redwood_m3l.fragment
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 28c6c7d27e394..a7920d8611910 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -45,6 +45,13 @@ aliases {
+ 
+ 	/* m3l: ADSP on (smp2p-adsp default) */
+ 
++	/* m3l: battery manager on the ADSP (qcom_battmgr); no USB-C connector/UCSI yet */
++	pmic-glink {
++		compatible = "qcom,qcm6490-pmic-glink", "qcom,pmic-glink";
++		#address-cells = <1>;
++		#size-cells = <0>;
++	};
++
+ 	smp2p-mpss {
+ 		status = "disabled";
+ 	};
+diff --git a/arch/arm64/configs/redwood_m3l.fragment b/arch/arm64/configs/redwood_m3l.fragment
+new file mode 100644
+index 0000000000000..4fc9428998de0
+--- /dev/null
++++ b/arch/arm64/configs/redwood_m3l.fragment
+@@ -0,0 +1,4 @@
++# m3l: battery readout over pmic_glink (ADSP battmgr). No UCSI: it could switch the USB role and drop adb.
++CONFIG_QCOM_PMIC_GLINK=m
++CONFIG_BATTERY_QCOM_BATTMGR=m
++# CONFIG_UCSI_PMIC_GLINK is not set
+-- 
+2.56.1
+

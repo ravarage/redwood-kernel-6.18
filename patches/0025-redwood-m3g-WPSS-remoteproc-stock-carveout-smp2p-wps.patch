@@ -1,0 +1,42 @@
+From f3ea3cee103a4e1f5df04b8128f02200b2c7412c Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Wed, 28 Oct 2026 20:50:05 +0300
+Subject: [PATCH 025/180] redwood m3g: WPSS remoteproc (stock carveout),
+ smp2p-wpss
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 4187ec5155b3b598f8284ced58930a009eba8bce)
+---
+ arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts | 8 +++-----
+ 1 file changed, 3 insertions(+), 5 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index d3797d7a9155b..ea2c7bce4f7e4 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -51,10 +51,6 @@ smp2p-mpss {
+ 		status = "disabled";
+ 	};
+ 
+-	smp2p-wpss {
+-		status = "disabled";
+-	};
+-
+ 	reboot-mode {
+ 		status = "disabled";
+ 	};
+@@ -576,8 +572,10 @@ &remoteproc_mpss {
+ 	status = "disabled";
+ };
+ 
++/* m3g: Wi-Fi subsystem, stock carveout (pil_wpss_mem 0x9ae00000, 0x1900000); started by init. */
+ &remoteproc_wpss {
+-	status = "disabled";
++	firmware-name = "wpss.mdt";
++	status = "okay";
+ };
+ 
+ &rng {
+-- 
+2.56.1
+

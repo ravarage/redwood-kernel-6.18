@@ -1,0 +1,188 @@
+From 182381392707c4a34d93da8ee36de58cd3fc580d Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 21 Nov 2026 21:28:57 +0300
+Subject: [PATCH 108/180] redwood: remoteproc pas: WPSS proxy hold
+ (wpss_proxy_hold_ms) + proxy votes across PAS shutdown (pas_shutdown_votes,
+ downstream PIL)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit a9b3a26ff08cab1c15483eec5b165da7bdd7312f)
+---
+ drivers/remoteproc/qcom_q6v5_pas.c | 110 ++++++++++++++++++++++++++++-
+ 1 file changed, 107 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/remoteproc/qcom_q6v5_pas.c b/drivers/remoteproc/qcom_q6v5_pas.c
+index 158bcd6cc85c5..58ae563b90f72 100644
+--- a/drivers/remoteproc/qcom_q6v5_pas.c
++++ b/drivers/remoteproc/qcom_q6v5_pas.c
+@@ -64,6 +64,9 @@ struct qcom_pas_data {
+ struct qcom_pas {
+ 	struct device *dev;
+ 	struct rproc *rproc;
++	/* Redwood: deferred WPSS proxy-vote release (wpss_proxy_hold_ms) */
++	struct delayed_work proxy_work;
++	bool proxy_held;
+ 
+ 	struct qcom_q6v5 q6v5;
+ 
+@@ -366,29 +369,125 @@ static int qcom_pas_start(struct rproc *rproc)
+ 	return ret;
+ }
+ 
++/*
++ * Redwood (2026-11-20, Wi-Fi low-power freeze ~1 per 12-15 WPSS cold boots, research reports/{codex,agy}-research-wifi-lp-20261120.md):
++ * upstream drops the CX/MX/XO proxy votes at the handover interrupt, while WLAN firmware still runs BDF download and
++ * calibration. Stock PIL keeps them for a 10 s proxy timeout. wpss_proxy_hold_ms > 0 defers the release for WPSS by
++ * that many ms (0 = upstream behaviour). Stop always releases a still-held vote first.
++ */
++static unsigned int wpss_proxy_hold_ms;
++module_param(wpss_proxy_hold_ms, uint, 0644);
++MODULE_PARM_DESC(wpss_proxy_hold_ms, "Redwood: keep WPSS proxy votes this many ms after handover (0 = upstream)");
++
++static void qcom_pas_proxy_release(struct qcom_pas *pas)
++{
++	if (pas->px_supply)
++		regulator_disable(pas->px_supply);
++	if (pas->cx_supply)
++		regulator_disable(pas->cx_supply);
++	clk_disable_unprepare(pas->aggre2_clk);
++	clk_disable_unprepare(pas->xo);
++	qcom_pas_pds_disable(pas, pas->proxy_pds, pas->proxy_pd_count);
++}
++
++static void qcom_pas_proxy_work(struct work_struct *work)
++{
++	struct qcom_pas *pas = container_of(to_delayed_work(work), struct qcom_pas, proxy_work);
++
++	if (pas->proxy_held) {
++		pas->proxy_held = false;
++		dev_info(pas->dev, "redwood: deferred proxy votes released\n");
++		qcom_pas_proxy_release(pas);
++	}
++}
++
+ static void qcom_pas_handover(struct qcom_q6v5 *q6v5)
+ {
+ 	struct qcom_pas *pas = container_of(q6v5, struct qcom_pas, q6v5);
++	unsigned int hold = READ_ONCE(wpss_proxy_hold_ms);
+ 
+-	if (pas->px_supply)
+-		regulator_disable(pas->px_supply);
++	if (hold && pas->info_name && !strcmp(pas->info_name, "wpss")) {
++		pas->proxy_held = true;
++		dev_info(pas->dev, "redwood: handover, proxy votes held %u ms\n", hold);
++		schedule_delayed_work(&pas->proxy_work, msecs_to_jiffies(hold));
++		return;
++	}
++	qcom_pas_proxy_release(pas);
++}
++
++/*
++ * Redwood 2026-11-21: downstream pil_shutdown_trusted() re-acquires the proxy votes (yupik ADSP: LPI CX/MX at
++ * turbo + XO) before the PAS shutdown SCM call and drops them afterwards. Upstream calls qcom_scm_pas_shutdown()
++ * with the startup votes already released, and an ADSP crash recovery on redwood resets the SoC ~19 ms into the
++ * stop (FINDINGS 2026-11-21 "ADSP recovery source comparison"). pas_shutdown_votes=0 restores upstream.
++ */
++static bool pas_shutdown_votes = true;
++module_param(pas_shutdown_votes, bool, 0644);
++MODULE_PARM_DESC(pas_shutdown_votes, "Redwood: hold proxy PDs/XO/CX/PX across the PAS shutdown call (downstream PIL)");
++
++static int qcom_pas_proxy_vote(struct qcom_pas *pas)
++{
++	int ret;
++
++	ret = qcom_pas_pds_enable(pas, pas->proxy_pds, pas->proxy_pd_count);
++	if (ret < 0)
++		return ret;
++	ret = clk_prepare_enable(pas->xo);
++	if (ret)
++		goto disable_pds;
++	ret = clk_prepare_enable(pas->aggre2_clk);
++	if (ret)
++		goto disable_xo;
++	if (pas->cx_supply) {
++		ret = regulator_enable(pas->cx_supply);
++		if (ret)
++			goto disable_aggre2;
++	}
++	if (pas->px_supply) {
++		ret = regulator_enable(pas->px_supply);
++		if (ret)
++			goto disable_cx;
++	}
++	return 0;
++
++disable_cx:
+ 	if (pas->cx_supply)
+ 		regulator_disable(pas->cx_supply);
++disable_aggre2:
+ 	clk_disable_unprepare(pas->aggre2_clk);
++disable_xo:
+ 	clk_disable_unprepare(pas->xo);
++disable_pds:
+ 	qcom_pas_pds_disable(pas, pas->proxy_pds, pas->proxy_pd_count);
++	return ret;
+ }
+ 
+ static int qcom_pas_stop(struct rproc *rproc)
+ {
+ 	struct qcom_pas *pas = rproc->priv;
++	bool stop_votes;
+ 	int handover;
+ 	int ret;
+ 
++	cancel_delayed_work_sync(&pas->proxy_work);
++	if (pas->proxy_held) {	/* stop before the hold ended: release now, balanced with the start votes */
++		pas->proxy_held = false;
++		qcom_pas_proxy_release(pas);
++	}
++
+ 	ret = qcom_q6v5_request_stop(&pas->q6v5, pas->sysmon);
+ 	if (ret == -ETIMEDOUT)
+ 		dev_err(pas->dev, "timed out on wait\n");
+ 
++	stop_votes = false;
++	if (READ_ONCE(pas_shutdown_votes)) {
++		ret = qcom_pas_proxy_vote(pas);
++		if (ret)
++			dev_warn(pas->dev, "redwood: shutdown proxy vote failed: %d (continuing)\n", ret);
++		else
++			stop_votes = true;
++	}
++
+ 	ret = qcom_scm_pas_shutdown(pas->pas_id);
+ 	if (ret && pas->decrypt_shutdown)
+ 		ret = qcom_pas_shutdown_poll_decrypt(pas);
+@@ -402,9 +501,12 @@ static int qcom_pas_stop(struct rproc *rproc)
+ 			dev_err(pas->dev, "failed to shutdown dtb: %d\n", ret);
+ 	}
+ 
++	if (stop_votes)
++		qcom_pas_proxy_release(pas);
++
+ 	handover = qcom_q6v5_unprepare(&pas->q6v5);
+ 	if (handover)
+-		qcom_pas_handover(&pas->q6v5);
++		qcom_pas_proxy_release(pas);	/* Redwood: never defer on the stop path */
+ 
+ 	if (pas->smem_host_id)
+ 		ret = qcom_smem_bust_hwspin_lock_by_host(pas->smem_host_id);
+@@ -721,6 +823,7 @@ static int qcom_pas_probe(struct platform_device *pdev)
+ 
+ 	pas = rproc->priv;
+ 	pas->dev = &pdev->dev;
++	INIT_DELAYED_WORK(&pas->proxy_work, qcom_pas_proxy_work);
+ 	pas->rproc = rproc;
+ 	pas->minidump_id = desc->minidump_id;
+ 	pas->pas_id = desc->pas_id;
+@@ -808,6 +911,7 @@ static void qcom_pas_remove(struct platform_device *pdev)
+ 	struct qcom_pas *pas = platform_get_drvdata(pdev);
+ 
+ 	rproc_del(pas->rproc);
++	cancel_delayed_work_sync(&pas->proxy_work);
+ 
+ 	qcom_q6v5_deinit(&pas->q6v5);
+ 	qcom_pas_unassign_memory_region(pas);
+-- 
+2.56.1
+

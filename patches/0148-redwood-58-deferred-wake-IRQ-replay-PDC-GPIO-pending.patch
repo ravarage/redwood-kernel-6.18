@@ -1,0 +1,319 @@
+From 1f21a048d63b2f4bb9f3cd7f8fa9b57544d31e94 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 11 Dec 2026 10:57:22 +0300
+Subject: [PATCH 148/180] redwood #58: deferred wake-IRQ replay, PDC GPIO
+ pending clear, WoW unicast wake, built-in PON log
+
+- kernel/irq/pm.c: edge IRQs latched while suspended are replayed after dpm_resume_end()
+  instead of a GIC hardware retrigger during resume_device_irqs() (redwood_defer_replay=1)
+- pinctrl-msm: clear the parent GIC pending bit before enabling a PDC GPIO (5.4 vendor code)
+- ath11k WoW: wake on unicast to the station address (ath11k.redwood_wow_unicast=1)
+- drivers/misc/redwood_ponlog.c: PMIC PON log dumped once per boot
+(build config: nowatchdog -> hardlockup_panic=1; shmbridge eSE fix embedded by build-58b.sh)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/misc/Makefile                 |  1 +
+ drivers/misc/redwood_ponlog.c         | 79 +++++++++++++++++++++++++++
+ drivers/net/wireless/ath/ath11k/wow.c | 33 ++++++++---
+ drivers/pinctrl/qcom/pinctrl-msm.c    |  8 ++-
+ include/linux/interrupt.h             |  1 +
+ kernel/irq/pm.c                       | 60 ++++++++++++++++++++
+ kernel/power/suspend.c                |  1 +
+ 7 files changed, 175 insertions(+), 8 deletions(-)
+ create mode 100644 drivers/misc/redwood_ponlog.c
+
+diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+index 5b3d45e364a40..8d9e57a0ceef4 100644
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -84,3 +84,4 @@ obj-$(CONFIG_REDWOOD_SOCINFO)	+= redwood_socinfo.o
+ obj-$(CONFIG_REDWOOD_QFPROM)	+= redwood_qfprom.o
+ obj-$(CONFIG_REDWOOD_AUDIO_CAL)	+= redwood-audio-cal.o
+ obj-$(CONFIG_REDWOOD_RTAC)	+= redwood-rtac.o
++obj-$(CONFIG_SPMI)		+= redwood_ponlog.o
+diff --git a/drivers/misc/redwood_ponlog.c b/drivers/misc/redwood_ponlog.c
+new file mode 100644
+index 0000000000000..26d761c3add1a
+--- /dev/null
++++ b/drivers/misc/redwood_ponlog.c
+@@ -0,0 +1,79 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * redwood_ponlog: read-only dump of the PMK8350 SDAM5 PMIC PON log (0x7400-0x74ff, SID0)
++ * through the SPMI arbiter. The stock yupik DT never enables qcom,pmic-pon-log, and Gen3 PON
++ * has no PON/POFF reason registers, so this FIFO is the only PMIC record of resets.
++ * Only spmi_ext_register_readl() is used: no writes, no MMIO. Built in, dumps once ~15 s after
++ * boot. Decode with tools/ponlog-decode.py.
++ */
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/spmi.h>
++#include <linux/printk.h>
++#include <linux/workqueue.h>
++#include <linux/slab.h>
++
++#define PONLOG_PMIC_PATH	"/soc/spmi@c440000/pmic@0"
++#define SDAM_BASE		0x7400
++#define SDAM_LEN		0x100
++
++static const char *pmic_path = PONLOG_PMIC_PATH;
++
++static int redwood_ponlog_dump(void)
++{
++	struct device_node *np;
++	struct spmi_device *sdev;
++	u8 *buf;
++	int off, ret = 0;
++
++	np = of_find_node_by_path(pmic_path);
++	if (!np) {
++		pr_err("redwood_ponlog: %s not found\n", pmic_path);
++		return -ENODEV;
++	}
++	sdev = spmi_find_device_by_of_node(np);
++	of_node_put(np);
++	if (IS_ERR_OR_NULL(sdev)) {
++		pr_err("redwood_ponlog: no spmi device for %s\n", pmic_path);
++		return -ENODEV;
++	}
++
++	buf = kzalloc(SDAM_LEN, GFP_KERNEL);
++	if (!buf) {
++		put_device(&sdev->dev);
++		return -ENOMEM;
++	}
++
++	for (off = 0; off < SDAM_LEN; off += 8) {
++		ret = spmi_ext_register_readl(sdev, SDAM_BASE + off, buf + off, 8);
++		if (ret) {
++			pr_err("redwood_ponlog: read 0x%04x failed: %d\n", SDAM_BASE + off, ret);
++			break;
++		}
++	}
++	if (!ret) {
++		pr_info("redwood_ponlog: usid=%u sdam=0x%04x push_ptr=0x%02x push_sdam=%u count=%u\n",
++			sdev->usid, SDAM_BASE, buf[0x46], buf[0x47], buf[0x45]);
++		for (off = 0; off < SDAM_LEN; off += 16)
++			pr_info("redwood_ponlog: %02x: %16ph\n", off, buf + off);
++	}
++
++	kfree(buf);
++	put_device(&sdev->dev);
++	return ret;
++}
++
++/* Built in: dump once per boot, after SPMI has probed, so every log carries the last reset reason. */
++static void redwood_ponlog_work_fn(struct work_struct *w)
++{
++	redwood_ponlog_dump();
++}
++static DECLARE_DELAYED_WORK(redwood_ponlog_work, redwood_ponlog_work_fn);
++
++static int __init redwood_ponlog_init(void)
++{
++	schedule_delayed_work(&redwood_ponlog_work, 15 * HZ);
++	return 0;
++}
++late_initcall_sync(redwood_ponlog_init);
++
+diff --git a/drivers/net/wireless/ath/ath11k/wow.c b/drivers/net/wireless/ath/ath11k/wow.c
+index b6f08755129fd..c446bce92224a 100644
+--- a/drivers/net/wireless/ath/ath11k/wow.c
++++ b/drivers/net/wireless/ath/ath11k/wow.c
+@@ -16,6 +16,10 @@
+ #include "wow.h"
+ #include "dp_rx.h"
+ 
++static bool ath11k_redwood_wow_unicast = true;
++module_param_named(redwood_wow_unicast, ath11k_redwood_wow_unicast, bool, 0644);
++MODULE_PARM_DESC(redwood_wow_unicast, "WoW: also wake on unicast frames to the station address");
++
+ static const struct wiphy_wowlan_support ath11k_wowlan_support = {
+ 	.flags = WIPHY_WOWLAN_DISCONNECT |
+ 		 WIPHY_WOWLAN_MAGIC_PKT |
+@@ -351,6 +355,19 @@ static int ath11k_vif_wow_set_wakeups(struct ath11k_vif *arvif,
+ 	struct ath11k *ar = arvif->ar;
+ 	const struct cfg80211_pkt_pattern *patterns = wowlan->patterns;
+ 	int pattern_id = 0;
++	/* Redwood: 5.4 qcacld woke the host for unicast frames to us; Android's supplicant only
++	 * asks for magic_pkt, so add "DA == own address" for a station vif (redwood_wow_unicast). */
++	u8 self_da[ETH_HLEN] = {}, self_mask[2] = { 0x3f, 0x00 };
++	struct cfg80211_pkt_pattern self_pat = {
++		.pattern = self_da, .mask = self_mask, .pattern_len = ETH_ALEN, .pkt_offset = 0,
++	};
++	int n_total = wowlan->n_patterns;
++
++	if (ath11k_redwood_wow_unicast && arvif->vdev_type == WMI_VDEV_TYPE_STA &&
++	    n_total < ar->wow.max_num_patterns) {
++		ether_addr_copy(self_da, arvif->vif->addr);
++		n_total++;
++	}
+ 
+ 	/* Setup requested WOW features */
+ 	switch (arvif->vdev_type) {
+@@ -401,30 +418,32 @@ static int ath11k_vif_wow_set_wakeups(struct ath11k_vif *arvif,
+ 		break;
+ 	}
+ 
+-	for (i = 0; i < wowlan->n_patterns; i++) {
++	for (i = 0; i < n_total; i++) {
++		const struct cfg80211_pkt_pattern *pat =
++			i < wowlan->n_patterns ? &patterns[i] : &self_pat;
+ 		u8 ath_pattern[WOW_MAX_PATTERN_SIZE] = {};
+ 		u8 ath_bitmask[WOW_MAX_PATTERN_SIZE] = {};
+ 		struct cfg80211_pkt_pattern new_pattern = {};
+ 
+ 		new_pattern.pattern = ath_pattern;
+ 		new_pattern.mask = ath_bitmask;
+-		if (patterns[i].pattern_len > WOW_MAX_PATTERN_SIZE)
++		if (pat->pattern_len > WOW_MAX_PATTERN_SIZE)
+ 			continue;
+ 
+ 		if (ar->wmi->wmi_ab->wlan_resource_config.rx_decap_mode ==
+ 		    ATH11K_HW_TXRX_NATIVE_WIFI) {
+-			if (patterns[i].pkt_offset < ETH_HLEN) {
++			if (pat->pkt_offset < ETH_HLEN) {
+ 				ath11k_wow_convert_8023_to_80211(&new_pattern,
+-								 &patterns[i]);
++								 pat);
+ 			} else {
+ 				int j;
+ 
+-				new_pattern = patterns[i];
++				new_pattern = *pat;
+ 				new_pattern.mask = ath_bitmask;
+ 
+ 				/* convert bitmask to bytemask */
+-				for (j = 0; j < patterns[i].pattern_len; j++)
+-					if (patterns[i].mask[j / 8] & BIT(j % 8))
++				for (j = 0; j < pat->pattern_len; j++)
++					if (pat->mask[j / 8] & BIT(j % 8))
+ 						ath_bitmask[j] = 0xff;
+ 
+ 				new_pattern.pkt_offset += WOW_HDR_LEN - ETH_HLEN;
+diff --git a/drivers/pinctrl/qcom/pinctrl-msm.c b/drivers/pinctrl/qcom/pinctrl-msm.c
+index e99871b90ab9c..f8d8d724f3d7f 100644
+--- a/drivers/pinctrl/qcom/pinctrl-msm.c
++++ b/drivers/pinctrl/qcom/pinctrl-msm.c
+@@ -903,8 +903,14 @@ static void msm_gpio_irq_enable(struct irq_data *d)
+ 
+ 	gpiochip_enable_irq(gc, d->hwirq);
+ 
+-	if (d->parent_data)
++	/*
++	 * Redwood (5.4 vendor behaviour): masking a PDC-routed GPIO at the PDC does not stop
++	 * the GIC from latching it, so clear a stale GIC pending bit before enabling the line.
++	 */
++	if (d->parent_data) {
++		irq_chip_set_parent_state(d, IRQCHIP_STATE_PENDING, false);
+ 		irq_chip_enable_parent(d);
++	}
+ 
+ 	if (!test_bit(d->hwirq, pctrl->skip_wake_irqs))
+ 		msm_gpio_irq_unmask(d);
+diff --git a/include/linux/interrupt.h b/include/linux/interrupt.h
+index a2cd4b238cac5..2a7fa8853353f 100644
+--- a/include/linux/interrupt.h
++++ b/include/linux/interrupt.h
+@@ -265,6 +265,7 @@ extern int irq_inject_interrupt(unsigned int irq);
+ extern void suspend_device_irqs(void);
+ extern void resume_device_irqs(void);
+ extern void rearm_wake_irq(unsigned int irq);
++extern void irq_pm_replay_deferred(void);
+ 
+ /**
+  * struct irq_affinity_notify - context for notification of IRQ affinity changes
+diff --git a/kernel/irq/pm.c b/kernel/irq/pm.c
+index 3ffc53e96af4b..8c0b77ec86502 100644
+--- a/kernel/irq/pm.c
++++ b/kernel/irq/pm.c
+@@ -143,6 +143,65 @@ void suspend_device_irqs(void)
+ 	}
+ }
+ 
++/*
++ * Redwood: an edge IRQ that latched while device IRQs were suspended is replayed by
++ * __enable_irq() through the GIC hardware retrigger, i.e. on the line's affinity CPU,
++ * while the PM thread is still between noirq and early resume (power back, clocks and
++ * ICC votes not yet).  5.4 replayed these later from a tasklet on the resuming CPU.
++ * Hold the replay until dpm_resume_end() so every driver has restored its clocks.
++ */
++static bool redwood_defer_replay = true;
++core_param(redwood_defer_replay, redwood_defer_replay, bool, 0644);
++
++#define REDWOOD_DEFER_MAX 32
++static unsigned int redwood_deferred[REDWOOD_DEFER_MAX];
++static unsigned int redwood_ndeferred;
++static DEFINE_RAW_SPINLOCK(redwood_defer_lock);
++
++/* desc->lock held */
++static void redwood_defer_replay_note(struct irq_desc *desc)
++{
++	if (!READ_ONCE(redwood_defer_replay) || !(desc->istate & IRQS_PENDING) ||
++	    irq_settings_is_level(desc))
++		return;
++
++	guard(raw_spinlock)(&redwood_defer_lock);
++	if (redwood_ndeferred >= REDWOOD_DEFER_MAX)
++		return;		/* replay now, the old way */
++	redwood_deferred[redwood_ndeferred++] = irq_desc_get_irq(desc);
++	desc->istate &= ~IRQS_PENDING;
++	pmring_log("DEFER irq=%u", irq_desc_get_irq(desc));
++}
++
++/**
++ * irq_pm_replay_deferred - replay edge IRQs held back by resume_device_irqs()
++ *
++ * Called after dpm_resume_end(), with every device fully resumed.
++ */
++void irq_pm_replay_deferred(void)
++{
++	unsigned int irqs[REDWOOD_DEFER_MAX], n, i;
++
++	scoped_guard(raw_spinlock_irqsave, &redwood_defer_lock) {
++		n = redwood_ndeferred;
++		memcpy(irqs, redwood_deferred, n * sizeof(irqs[0]));
++		redwood_ndeferred = 0;
++	}
++
++	for (i = 0; i < n; i++) {
++		struct irq_desc *desc = irq_to_desc(irqs[i]);
++
++		if (!desc)
++			continue;
++		guard(raw_spinlock_irqsave)(&desc->lock);
++		if (!desc->action || irqd_irq_disabled(&desc->irq_data))
++			continue;	/* re-latches at the GIC/PDC if still asserted */
++		desc->istate |= IRQS_PENDING;
++		pmring_log("REPLAY irq=%u", irqs[i]);
++		check_irq_resend(desc, false);
++	}
++}
++
+ static void resume_irq(struct irq_desc *desc)
+ {
+ 	struct irq_data *irqd = &desc->irq_data;
+@@ -172,6 +231,7 @@ static void resume_irq(struct irq_desc *desc)
+ 	irq_state_set_masked(desc);
+ resume:
+ 	desc->istate &= ~IRQS_SUSPENDED;
++	redwood_defer_replay_note(desc);
+ 	{
+ 		unsigned int irqn = irq_desc_get_irq(desc);
+ 		const char *act = (desc->action && desc->action->name) ?
+diff --git a/kernel/power/suspend.c b/kernel/power/suspend.c
+index d24db8630d9cc..6a6c438e3e2cc 100644
+--- a/kernel/power/suspend.c
++++ b/kernel/power/suspend.c
+@@ -558,6 +558,7 @@ int suspend_devices_and_enter(suspend_state_t state)
+ 	trace_android_vh_resume_begin(NULL);
+ 	suspend_test_start();
+ 	dpm_resume_end(PMSG_RESUME);
++	irq_pm_replay_deferred();	/* redwood: replays held by resume_device_irqs() */
+ 	suspend_test_finish("resume devices");
+ 	trace_suspend_resume(TPS("console_resume_all"), state, true);
+ 	console_resume_all();
+-- 
+2.56.1
+

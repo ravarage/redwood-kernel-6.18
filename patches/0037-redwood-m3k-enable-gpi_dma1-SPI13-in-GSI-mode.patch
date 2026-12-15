@@ -1,0 +1,30 @@
+From 2a75c4ccdf14b46032dd310bb5c8e5c26a990da6 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Thu, 29 Oct 2026 18:48:15 +0300
+Subject: [PATCH 037/180] redwood m3k: enable gpi_dma1 (SPI13 in GSI mode)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 08386963197efe45a65c7da81413832bc0b4289e)
+---
+ arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 8e7074ed56b9c..af41a3b04afc5 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -848,6 +848,11 @@ &gfx_1_tbu {
+ };
+ 
+ /* m3k: Goodix Berlin-D (GT9916) touch on QUP SPI13 (stock xiaomi_m20_touch@0, goodix,brl-d) */
++&gpi_dma1 {
++	/* SPI13 serial engine runs in GSI (GPI DMA) mode */
++	status = "okay";
++};
++
+ &qupv3_id_1 {
+ 	status = "okay";
+ };
+-- 
+2.56.1
+

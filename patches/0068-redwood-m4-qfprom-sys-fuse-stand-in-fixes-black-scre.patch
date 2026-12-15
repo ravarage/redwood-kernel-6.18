@@ -1,0 +1,194 @@
+From 278d4d7494b87fe52792f2fffc20e81c2bbc7a03 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 30 Oct 2026 20:35:37 +0300
+Subject: [PATCH 068/180] redwood m4: qfprom-sys fuse stand-in (fixes black
+ screen: display HAL cannot create primary display)
+
+The ROM display HAL (libdisplayskuutils.so) reads 4-byte binary fuse
+values from /sys/devices/platform/soc/soc:qfprom@0/feat_conf_m7 and
+feat_conf_m9 to pick the panel frame rate. Without them it logs
+'Unable to open fuse file' -> 'GetFrameRate: Failed to read fuse value'
+-> 'HWCDisplay::Init: Display create failed' and the screen stays black.
+
+Register a platform device named soc:qfprom@0 parented under the 'soc'
+platform device (path /sys/devices/platform/soc/soc:qfprom@0/) with
+read-only 4-byte binary sysfs files holding the stock values read live
+from the phone (feat_conf_m7 = 00 e0 00 27, feat_conf_m9 = 00 20 07 00).
+
+Covers exactly the files the HAL opens for soc id 475 (YUPIK): the
+constructor's jump table maps 475 to the common case that builds
+'feat_conf_m%d' names (m7 and m9), each expected to read 4 bytes.
+
+(cherry picked from commit 7201d0126e78cd68e4cbe79554186f1e479b8683)
+---
+ arch/arm64/configs/redwood_m4.fragment |   2 +
+ drivers/misc/Kconfig                   |   8 ++
+ drivers/misc/Makefile                  |   1 +
+ drivers/misc/redwood_qfprom.c          | 117 +++++++++++++++++++++++++
+ 4 files changed, 128 insertions(+)
+ create mode 100644 drivers/misc/redwood_qfprom.c
+
+diff --git a/arch/arm64/configs/redwood_m4.fragment b/arch/arm64/configs/redwood_m4.fragment
+index 1669d621e62dc..7e7ca8e32c673 100644
+--- a/arch/arm64/configs/redwood_m4.fragment
++++ b/arch/arm64/configs/redwood_m4.fragment
+@@ -29,3 +29,5 @@ CONFIG_NFC_QTI_I2C=y
+ CONFIG_AWINIC_VIBRATOR=y
+ # socinfo stand-in: /sys/devices/soc0 for the QTI audio HAL
+ CONFIG_REDWOOD_SOCINFO=y
++# qfprom fuse stand-in: soc:qfprom@0 for the display HAL frame-rate read
++CONFIG_REDWOOD_QFPROM=y
+diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+index b0708d1bfda99..ba5f4111fa78a 100644
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -688,6 +688,14 @@ config REDWOOD_SOCINFO
+ 	  Static socinfo (soc_id 475 = YUPIK from the stock name table) so the
+ 	  HALs that read /sys/devices/soc0/* come up on the test kernel.
+ 
++config REDWOOD_QFPROM
++	bool "redwood: soc:qfprom@0 fuse stand-in for the display HAL"
++	depends on SYSFS
++	help
++	  Static /sys/devices/platform/soc/soc:qfprom@0/ with the stock
++	  4-byte binary fuse files (feat_conf_m7, feat_conf_m9) so the ROM
++	  display HAL (libdisplayskuutils.so) can create the primary display.
++
+ source "drivers/misc/c2port/Kconfig"
+ source "drivers/misc/eeprom/Kconfig"
+ source "drivers/misc/cb710/Kconfig"
+diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+index abb33084a38c6..d18e2988a3371 100644
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -81,3 +81,4 @@ obj-$(CONFIG_PKVM_IOMMU_TEMPLATE)  += pkvm-iommu-temp/
+ obj-$(CONFIG_REDWOOD_ION)	+= redwood_ion.o
+ obj-$(CONFIG_REDWOOD_WLAN_CTRL)	+= redwood_wlan.o
+ obj-$(CONFIG_REDWOOD_SOCINFO)	+= redwood_socinfo.o
++obj-$(CONFIG_REDWOOD_QFPROM)	+= redwood_qfprom.o
+diff --git a/drivers/misc/redwood_qfprom.c b/drivers/misc/redwood_qfprom.c
+new file mode 100644
+index 0000000000000..ed55707e71815
+--- /dev/null
++++ b/drivers/misc/redwood_qfprom.c
+@@ -0,0 +1,117 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * redwood m4: /sys/devices/platform/soc/soc:qfprom@0/ stand-in for the
++ * stock "qcom,qfprom-sys" fuse files. The ROM display HAL
++ * (libdisplayskuutils.so, SDM) reads 4-byte binary fuse values to pick
++ * the panel frame rate: sku_utils::ReadFuse opens
++ *   /sys/devices/platform/soc/soc:qfprom@0/feat_conf_m7
++ *   /sys/devices/platform/soc/soc:qfprom@0/feat_conf_m9
++ * (format "feat_conf_m%d" chosen by soc id 475 = YUPIK) and fails with
++ * "Unable to open fuse file" -> "GetFrameRate: Failed to read fuse value"
++ * -> "HWCDisplay::Init: Display create failed" when they are absent,
++ * leaving a black screen. The stock driver (compatible "qcom,qfprom-sys",
++ * platform device soc:qfprom@0) exposes read-only 4-byte binary sysfs
++ * files; this module registers a static device with the same path and
++ * the values read live from the stock phone (see comment per file).
++ *
++ * The HAL's GetFuseValue() opens the file with fopen("r+") and reads
++ * exactly 4 bytes ("Cannot read data, len = %d, expected = %d").
++ */
++#include <linux/init.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++#include <linux/fs.h>
++#include <linux/sysfs.h>
++
++#define QFPROM_DEV_NAME		"soc:qfprom@0"
++
++/*
++ * Stock readout (live from the ROM, 2026-10):
++ *   /sys/devices/platform/soc/soc:qfprom@0/feat_conf_m7 = 00 e0 00 27
++ *   /sys/devices/platform/soc/soc:qfprom@0/feat_conf_m9 = 00 20 07 00
++ */
++static const u8 feat_conf_m7_data[4] = { 0x00, 0xe0, 0x00, 0x27 };
++static const u8 feat_conf_m9_data[4] = { 0x00, 0x20, 0x07, 0x00 };
++
++static ssize_t qfprom_bin_read(struct file *filp, struct kobject *kobj,
++			       struct bin_attribute *attr, char *buf,
++			       loff_t off, size_t count)
++{
++	if (off >= attr->size)
++		return 0;
++	if (off + count > attr->size)
++		count = attr->size - off;
++	memcpy(buf, (const u8 *)attr->private + off, count);
++	return count;
++}
++
++static struct bin_attribute bin_attr_feat_conf_m7 = {
++	.attr = { .name = "feat_conf_m7", .mode = 0444 },
++	.read = qfprom_bin_read,
++	.size = sizeof(feat_conf_m7_data),
++	.private = (void *)feat_conf_m7_data,
++};
++
++static struct bin_attribute bin_attr_feat_conf_m9 = {
++	.attr = { .name = "feat_conf_m9", .mode = 0444 },
++	.read = qfprom_bin_read,
++	.size = sizeof(feat_conf_m9_data),
++	.private = (void *)feat_conf_m9_data,
++};
++
++static struct bin_attribute *qfprom_bin_attrs[] = {
++	&bin_attr_feat_conf_m7,
++	&bin_attr_feat_conf_m9,
++	NULL,
++};
++
++static const struct attribute_group qfprom_attr_group = {
++	.bin_attrs = qfprom_bin_attrs,
++};
++
++static const struct attribute_group *qfprom_attr_groups[] = {
++	&qfprom_attr_group,
++	NULL,
++};
++
++static struct platform_device *qfprom_pdev;
++
++static int __init redwood_qfprom_init(void)
++{
++	struct device *soc_dev;
++
++	qfprom_pdev = platform_device_alloc(QFPROM_DEV_NAME, PLATFORM_DEVID_NONE);
++	if (!qfprom_pdev)
++		return -ENOMEM;
++
++	/* Override the default name.%d so the sysfs dir is exactly soc:qfprom@0 */
++	dev_set_name(&qfprom_pdev->dev, "%s", QFPROM_DEV_NAME);
++	qfprom_pdev->dev.groups = qfprom_attr_groups;
++
++	/* Parent under the platform "soc" device -> /sys/devices/platform/soc/ */
++	soc_dev = bus_find_device_by_name(&platform_bus_type, NULL, "soc");
++	if (soc_dev) {
++		qfprom_pdev->dev.parent = soc_dev;
++		put_device(soc_dev);
++	}
++
++	if (platform_device_add(qfprom_pdev)) {
++		platform_device_put(qfprom_pdev);
++		return -ENODEV;
++	}
++
++	pr_info("redwood qfprom: %s registered (feat_conf_m7=%*ph, feat_conf_m9=%*ph)\n",
++		QFPROM_DEV_NAME,
++		4, feat_conf_m7_data, 4, feat_conf_m9_data);
++	return 0;
++}
++module_init(redwood_qfprom_init);
++
++static void __exit redwood_qfprom_exit(void)
++{
++	platform_device_unregister(qfprom_pdev);
++}
++module_exit(redwood_qfprom_exit);
++
++MODULE_DESCRIPTION("redwood: static soc:qfprom@0 fuse stand-in for the display HAL");
++MODULE_LICENSE("GPL");
+-- 
+2.56.1
+

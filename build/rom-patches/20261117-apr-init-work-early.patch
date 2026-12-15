@@ -1,0 +1,25 @@
+diff --git a/ipc/apr.c b/ipc/apr.c
+index cd0f7dd..5688299 100644
+--- a/ipc/apr.c
++++ b/ipc/apr.c
+@@ -1205,6 +1205,12 @@ static int apr_probe(struct platform_device *pdev)
+ 	apr_priv->dev = &pdev->dev;
+ 	spin_lock_init(&apr_priv->apr_lock);
+ 	INIT_WORK(&apr_priv->add_chld_dev_work, apr_add_child_devices);
++	/*
++	 * redwood 6.18 (2026-11-17): must be ready before subsys_notif_register()
++	 * below; an ADSP that is already up calls apr_adsp_up() at once, which
++	 * cancels this work (WARN in __flush_work/enable_work when uninitialised).
++	 */
++	INIT_WORK(&apr_cb_work, state_notify_cb);
+ 
+ 	spin_lock(&apr_priv->apr_lock);
+ 	apr_priv->is_initial_boot = true;
+@@ -1276,7 +1282,6 @@ static int apr_probe(struct platform_device *pdev)
+ 			__func__, ret);
+ 		ret = 0;
+ 	}
+-	INIT_WORK(&apr_cb_work, state_notify_cb);
+ 	return apr_debug_init();
+ }
+ 

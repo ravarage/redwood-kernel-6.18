@@ -1,0 +1,59 @@
+From 2e23bea967c4ad5ab161334622d5ccf430f5ce0c Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sun, 13 Dec 2026 17:49:25 +0300
+Subject: [PATCH 170/180] redwood: ath11k: forget the interfaces when a restart
+ fails
+
+After a firmware crash at resume ath11k_mac_op_start() failed. mac80211 then
+drops all interfaces without calling remove_interface, and
+ath11k_core_post_reconfigure_recovery() skips a radio in state OFF, so
+ath11k_core_halt() never emptied ar->arvifs. The next open of wlan0 added the
+same vif again:
+
+  list_add corruption. next->prev should be prev (...), but was ffffff80d799e6a0. (next=ffffff80d799e6a0)
+  kernel BUG at lib/list_debug.c:31!
+  ath11k_mac_op_add_interface+0x8d0/0x8fc
+
+Remove the interfaces and their peers in the error path, without firmware
+commands. Commit 31e98e277ae4 (CVE-2025-38293) covers only ath11k_core_halt().
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/net/wireless/ath/ath11k/mac.c | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/drivers/net/wireless/ath/ath11k/mac.c b/drivers/net/wireless/ath/ath11k/mac.c
+index 1c977a8872331..2689e5c164828 100644
+--- a/drivers/net/wireless/ath/ath11k/mac.c
++++ b/drivers/net/wireless/ath/ath11k/mac.c
+@@ -6290,6 +6290,7 @@ static int ath11k_mac_op_start(struct ieee80211_hw *hw)
+ 	struct ath11k *ar = hw->priv;
+ 	struct ath11k_base *ab = ar->ab;
+ 	struct ath11k_pdev *pdev = ar->pdev;
++	struct ath11k_vif *arvif, *tmp;
+ 	int ret;
+ 
+ 	if (ath11k_ftm_mode) {
+@@ -6418,6 +6419,19 @@ static int ath11k_mac_op_start(struct ieee80211_hw *hw)
+ 
+ err:
+ 	ar->state = ATH11K_STATE_OFF;
++
++	/*
++	 * When this was a restart, mac80211 now forgets every interface
++	 * without removing it, and the firmware recovery skips a radio that is
++	 * off. Drop them here, or the next open adds the same vif twice.
++	 */
++	list_for_each_entry_safe(arvif, tmp, &ar->arvifs, list) {
++		cancel_delayed_work_sync(&arvif->connection_loss_work);
++		ath11k_peer_cleanup(ar, arvif->vdev_id);
++		spin_lock_bh(&ar->data_lock);
++		list_del_init(&arvif->list);
++		spin_unlock_bh(&ar->data_lock);
++	}
+ 	mutex_unlock(&ar->conf_mutex);
+ 
+ 	return ret;
+-- 
+2.56.1
+

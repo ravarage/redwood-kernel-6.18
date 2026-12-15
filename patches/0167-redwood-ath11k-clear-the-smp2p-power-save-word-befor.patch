@@ -1,0 +1,94 @@
+From ee57af0d9e1b8b8a657b373cde73f66d5fa8c061 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 12 Dec 2026 23:01:52 +0300
+Subject: [PATCH 167/180] redwood: ath11k: clear the smp2p power save word
+ before WPSS restarts
+
+icnss2 resets it when the WLAN service goes down; ath11k never did, so the new
+firmware sees the last ENTER/EXIT request of the crashed one.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/net/wireless/ath/ath11k/ahb.c | 31 +++++++++++++++++++++++++++
+ drivers/net/wireless/ath/ath11k/ahb.h |  2 ++
+ 2 files changed, 33 insertions(+)
+
+diff --git a/drivers/net/wireless/ath/ath11k/ahb.c b/drivers/net/wireless/ath/ath11k/ahb.c
+index f69ba5e48d6c3..8b8b9a32b830c 100644
+--- a/drivers/net/wireless/ath/ath11k/ahb.c
++++ b/drivers/net/wireless/ath/ath11k/ahb.c
+@@ -18,6 +18,7 @@
+ #include "hif.h"
+ #include "qmi.h"
+ #include <linux/remoteproc.h>
++#include <linux/remoteproc/qcom_rproc.h>
+ #include "pcic.h"
+ #include <linux/soc/qcom/smem.h>
+ #include <linux/soc/qcom/smem_state.h>
+@@ -972,6 +973,26 @@ static int ath11k_ahb_setup_msi_resources(struct ath11k_base *ab)
+ 	return 0;
+ }
+ 
++/*
++ * The power save word outlives a WPSS crash. Clear it before the next firmware
++ * boots, or that firmware acts on the old ENTER/EXIT request (icnss2 does the
++ * same when the WLAN service goes down).
++ */
++static int ath11k_ahb_ssr_notify(struct notifier_block *nb, unsigned long event,
++				 void *data)
++{
++	struct ath11k_ahb *ab_ahb = container_of(nb, struct ath11k_ahb,
++						 smp2p_info.ssr_nb);
++
++	if (event == QCOM_SSR_BEFORE_POWERUP) {
++		ab_ahb->smp2p_info.seq_no = 0;
++		qcom_smem_state_update_bits(ab_ahb->smp2p_info.smem_state,
++					    ATH11K_AHB_SMP2P_SMEM_VALUE_MASK, 0);
++	}
++
++	return NOTIFY_DONE;
++}
++
+ static int ath11k_ahb_setup_smp2p_handle(struct ath11k_base *ab)
+ {
+ 	struct ath11k_ahb *ab_ahb = ath11k_ahb_priv(ab);
+@@ -987,6 +1008,14 @@ static int ath11k_ahb_setup_smp2p_handle(struct ath11k_base *ab)
+ 		return PTR_ERR(ab_ahb->smp2p_info.smem_state);
+ 	}
+ 
++	ab_ahb->smp2p_info.ssr_nb.notifier_call = ath11k_ahb_ssr_notify;
++	ab_ahb->smp2p_info.ssr_handle =
++		qcom_register_ssr_notifier("wpss", &ab_ahb->smp2p_info.ssr_nb);
++	if (IS_ERR(ab_ahb->smp2p_info.ssr_handle)) {
++		qcom_smem_state_put(ab_ahb->smp2p_info.smem_state);
++		return PTR_ERR(ab_ahb->smp2p_info.ssr_handle);
++	}
++
+ 	return 0;
+ }
+ 
+@@ -997,6 +1026,8 @@ static void ath11k_ahb_release_smp2p_handle(struct ath11k_base *ab)
+ 	if (!ab->hw_params.smp2p_wow_exit)
+ 		return;
+ 
++	qcom_unregister_ssr_notifier(ab_ahb->smp2p_info.ssr_handle,
++				     &ab_ahb->smp2p_info.ssr_nb);
+ 	qcom_smem_state_put(ab_ahb->smp2p_info.smem_state);
+ }
+ 
+diff --git a/drivers/net/wireless/ath/ath11k/ahb.h b/drivers/net/wireless/ath/ath11k/ahb.h
+index 415ddfd266549..a8532941084e9 100644
+--- a/drivers/net/wireless/ath/ath11k/ahb.h
++++ b/drivers/net/wireless/ath/ath11k/ahb.h
+@@ -36,6 +36,8 @@ struct ath11k_ahb {
+ 		unsigned short seq_no;
+ 		unsigned int smem_bit;
+ 		struct qcom_smem_state *smem_state;
++		struct notifier_block ssr_nb;
++		void *ssr_handle;
+ 	} smp2p_info;
+ };
+ 
+-- 
+2.56.1
+

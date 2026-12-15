@@ -1,0 +1,5 @@
+# m4-audio (AUDIO_DL=1): the downstream QTI audio stack (src/audio-6.18) registers the real
+# /dev/msm_audio_cal, /dev/msm_rtac and the voice/CVD mixer controls: the m4-cal stand-ins must be off.
+# CONFIG_SND_SOC_REDWOOD_VOICE_STUB is not set
+# CONFIG_REDWOOD_AUDIO_CAL is not set
+# CONFIG_REDWOOD_RTAC is not set

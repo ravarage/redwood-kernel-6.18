@@ -1,0 +1,156 @@
+--- android_kernel_xiaomi_redwood-6.12/drivers/thermal/qcom/qmi_sensors.c	2026-10-31 17:10:07.802088637 +0300
++++ src/thermal-6.18/qmi_sensors.c	2026-11-14 07:41:39.097005064 +0300
+@@ -19,7 +19,6 @@
+ 
+ #include "thermal_sensor_service_v01.h"
+ #include "qmi_sensors.h"
+-#include "thermal_zone_internal.h"
+ 
+ #define QMI_SENS_DRIVER		"qmi-therm-sensors"
+ #define QMI_TS_RESP_TOUT	msecs_to_jiffies(100)
+@@ -173,7 +172,7 @@
+ 	}
+ }
+ 
+-void qmi_ts_ind_cb(struct qmi_handle *qmi, struct sockaddr_qrtr *sq,
++static void qmi_ts_ind_cb(struct qmi_handle *qmi, struct sockaddr_qrtr *sq,
+ 				   struct qmi_txn *txn, const void *decoded)
+ {
+ 	const struct ts_temp_report_ind_msg_v01 *ind_msg = decoded;
+@@ -275,7 +274,7 @@
+ 
+ static int qmi_sensor_read(struct thermal_zone_device *tz, int *temp)
+ {
+-	struct qmi_sensor *qmi_sens = (struct qmi_sensor *)tz->devdata;
++	struct qmi_sensor *qmi_sens = thermal_zone_device_priv(tz);
+ 
+ 	if (qmi_sens->connection_active && !atomic_read(&in_suspend))
+ 		qmi_ts_request(qmi_sens, true);
+@@ -286,7 +285,7 @@
+ 
+ static int qmi_sensor_set_trips(struct thermal_zone_device *tz, int low, int high)
+ {
+-	struct qmi_sensor *qmi_sens = (struct qmi_sensor *)tz->devdata;
++	struct qmi_sensor *qmi_sens = thermal_zone_device_priv(tz);
+ 	int ret = 0;
+ 
+ 	if (qmi_sens->high_thresh == high &&
+@@ -475,7 +474,7 @@
+ 		ret = qmi_ts_request(qmi_sens, false);
+ 		if (ret)
+ 			pr_err("Sensor:%s set high trip:%d low trip:%d err%d\n",
+-				qmi_sens->tz_dev->type,
++				thermal_zone_device_type(qmi_sens->tz_dev),
+ 				qmi_sens->high_thresh,
+ 				qmi_sens->low_thresh,
+ 				ret);
+--- src/qcom-6.12/drivers/thermal/qcom/qti_bcl_pmic5.c	2026-10-16 19:08:27.144100236 +0300
++++ src/thermal-6.18/qti_bcl_pmic5.c	2026-11-14 07:53:17.007543612 +0300
+@@ -17,7 +17,6 @@
+ #include <linux/slab.h>
+ #include <linux/nvmem-consumer.h>
+ #include <linux/ipc_logging.h>
+-#include "thermal_zone_internal.h"
+ #include "qti_bcl_common.h"
+ 
+ #define BCL_DRIVER_NAME       "bcl_pmic5"
+@@ -380,7 +379,7 @@
+ 	int8_t val = 0;
+ 	int16_t addr;
+ 	struct bcl_peripheral_data *bat_data =
+-		(struct bcl_peripheral_data *)tz->devdata;
++		thermal_zone_device_priv(tz);
+ 
+ 	if (bat_data->irq_freed)
+ 		return 0;
+@@ -473,7 +472,7 @@
+ 	int ret = 0;
+ 	unsigned int val = 0;
+ 	struct bcl_peripheral_data *bat_data =
+-		(struct bcl_peripheral_data *)tz->devdata;
++		thermal_zone_device_priv(tz);
+ 	struct bcl_device *bcl_perph = (struct bcl_device *)bat_data->dev;
+ 
+ 	*adc_value = val;
+@@ -539,7 +538,7 @@
+ 	int ret = 0;
+ 	unsigned int val = 0;
+ 	struct bcl_peripheral_data *bat_data =
+-		(struct bcl_peripheral_data *)tzd->devdata;
++		thermal_zone_device_priv(tzd);
+ 	struct bcl_device *bcl_perph = bat_data->dev;
+ 
+ 	if (bcl_perph->vph_dynamic_thresh) {
+@@ -634,14 +633,35 @@
+ 	return ret;
+ }
+ 
++/* redwood 6.18: trip index without the thermal core's private structures */
++struct bcl_trip_find {
++	const struct thermal_trip *want;
++	int idx;
++};
++
++static int bcl_trip_find_cb(struct thermal_trip *trip, void *arg)
++{
++	struct bcl_trip_find *f = arg;
++
++	if (trip == f->want)
++		return 1;
++	f->idx++;
++	return 0;
++}
++
+ static int bcl_write_vbat_tz(struct thermal_zone_device *tzd,
+ 					const struct thermal_trip *trip, int temp)
+ {
+ 	int ret = 0, val = 0, trip_id = 0;
+ 	struct bcl_peripheral_data *bat_data =
+-		(struct bcl_peripheral_data *)tzd->devdata;
++		thermal_zone_device_priv(tzd);
+ 
+-	trip_id = trip_to_trip_desc(trip) - tzd->trips;
++	struct bcl_trip_find find = { .want = trip };
++
++	/* set_trip_temp runs with the zone lock held, as this iterator needs */
++	if (for_each_thermal_trip(tzd, bcl_trip_find_cb, &find) != 1)
++		return -EINVAL;
++	trip_id = find.idx;
+ 
+ 	mutex_lock(&bat_data->state_trans_lock);
+ 	ret = bcl_set_adc_value(bat_data->dev, trip_id, temp, &val);
+@@ -669,7 +689,7 @@
+ 			enum thermal_trend *trend)
+ {
+ 	struct bcl_peripheral_data *bat_data =
+-		(struct bcl_peripheral_data *)tz->devdata;
++		thermal_zone_device_priv(tz);
+ 
+ 	mutex_lock(&bat_data->state_trans_lock);
+ 	if (!bat_data->last_val)
+@@ -685,7 +705,7 @@
+ {
+ 	uint32_t bcl_lvl = 0;
+ 	struct bcl_peripheral_data *bat_data =
+-		(struct bcl_peripheral_data *)tz->devdata;
++		thermal_zone_device_priv(tz);
+ 	struct bcl_device *bcl_perph = bat_data->dev;
+ 
+ 	mutex_lock(&bat_data->state_trans_lock);
+@@ -735,7 +755,7 @@
+ 	int ibat = 0, vbat = 0;
+ 	unsigned int val = 0;
+ 	struct bcl_peripheral_data *bat_data =
+-		(struct bcl_peripheral_data *)tz->devdata;
++		thermal_zone_device_priv(tz);
+ 	struct bcl_device *bcl_perph = bat_data->dev;
+ 
+ 	*adc_value = val;
+@@ -1164,7 +1184,6 @@
+ 	lbat->ops.get_temp = bcl_read_lbat;
+ 	lbat->ops.set_trips = bcl_set_lbat;
+ 	lbat->ops.get_trend = bcl_get_trend;
+-	lbat->ops.change_mode = qti_tz_change_mode;
+ 
+ 	lbat->tz_dev = devm_thermal_of_zone_register(&pdev->dev,
+ 				type, lbat, &lbat->ops);

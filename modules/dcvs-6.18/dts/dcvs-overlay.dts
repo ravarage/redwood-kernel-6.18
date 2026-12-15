@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: GPL-2.0
+// redwood 6.18: DCVS + memlat (DDR and LLCC only) from Vajra-Neo 6.12 yupik.dtsi.
+// L3 is left out: upstream epss_l3 ICC already votes it from the CPU OPP tables.
+// DDRQOS is left out: needs vendor PERF_MODE support in icc-rpmh.
+/dts-v1/;
+/plugin/;
+#include <dt-bindings/interconnect/qcom,sc7280.h>
+
+&{/soc} {
+	llcc_pmu: llcc-pmu@9095000 {
+		compatible = "qcom,llcc-pmu-ver2";
+		reg = <0x0 0x09095000 0x0 0x300>;
+		reg-names = "lagg-base";
+	};
+};
+
+&{/} {
+	qcom_pmu: qcom,pmu {
+		compatible = "qcom,pmu";
+		qcom,pmu-events-tbl =
+			< 0x0008 0xFF 0xFF 0xFF >,
+			< 0x0011 0xFF 0xFF 0xFF >,
+			< 0x0017 0xFF 0xFF 0xFF >,
+			< 0x002A 0xFF 0xFF 0xFF >,
+			< 0x1000 0xFF 0xFF 0xFF >;
+	};
+
+	llcc_freq_table: llcc-freq-table {
+		qcom,freq-tbl =
+			< 150000 >,
+			< 300000 >,
+			< 466000 >,
+			< 600000 >,
+			< 806000 >,
+			< 933000 >,
+			< 1066000 >;
+	};
+
+	ddr_freq_table: ddr-freq-table {
+		ddr4 {
+			qcom,ddr-type = <7>;
+			qcom,freq-tbl =
+				<  200000 >,
+				<  451000 >,
+				<  547000 >,
+				<  681000 >,
+				<  768000 >,
+				< 1017000 >,
+				< 1353000 >,
+				< 1555000 >,
+				< 1708000 >,
+				< 2092000 >;
+		};
+
+		ddr5 {
+			qcom,ddr-type = <8>;
+			qcom,freq-tbl =
+				<  200000 >,
+				<  451000 >,
+				<  547000 >,
+				<  681000 >,
+				<  768000 >,
+				< 1555000 >,
+				< 1708000 >,
+				< 2092000 >,
+				< 2736000 >,
+				< 3196000 >;
+		};
+	};
+
+	qcom_dcvs: qcom,dcvs {
+		compatible = "qcom,dcvs";
+		qcom_ddr_dcvs_hw: ddr {
+			compatible = "qcom,dcvs-hw";
+			qcom,dcvs-hw-type = <0>;
+			qcom,bus-width = <4>;
+			qcom,freq-tbl = <&ddr_freq_table>;
+
+			ddr_dcvs_sp: sp {
+				compatible = "qcom,dcvs-path";
+				qcom,dcvs-path-type = <0>;
+				interconnects = <&mc_virt MASTER_LLCC 0
+						 &mc_virt SLAVE_EBI1 0>;
+			};
+		};
+		qcom_llcc_dcvs_hw: llcc {
+			compatible = "qcom,dcvs-hw";
+			qcom,dcvs-hw-type = <1>;
+			qcom,bus-width = <16>;
+			qcom,freq-tbl = <&llcc_freq_table>;
+
+			llcc_dcvs_sp: sp {
+				compatible = "qcom,dcvs-path";
+				qcom,dcvs-path-type = <0>;
+				interconnects = <&gem_noc MASTER_APPSS_PROC 0
+						 &gem_noc SLAVE_LLCC 0>;
+			};
+		};
+	};
+
+	qcom_memlat: qcom,memlat {
+		compatible = "qcom,memlat";
+
+		ddr {
+			compatible = "qcom,memlat-grp";
+			qcom,target-dev = <&qcom_ddr_dcvs_hw>;
+			qcom,sampling-path = <&ddr_dcvs_sp>;
+			qcom,miss-ev = <0x1000>;
+
+			silver {
+				compatible = "qcom,memlat-mon";
+				qcom,cpulist = <&cpu0 &cpu1 &cpu2 &cpu3>;
+				qcom,sampling-enabled;
+				ddr4-tbl {
+					qcom,ddr-type = <7>;
+					qcom,cpufreq-memfreq-tbl =
+						<  940800  451000 >,
+						< 1152000  547000 >,
+						< 1516800  768000 >,
+						< 1804800 1017000 >;
+				};
+
+				ddr5-tbl {
+					qcom,ddr-type = <8>;
+					qcom,cpufreq-memfreq-tbl =
+						<  940800  451000 >,
+						< 1152000  547000 >,
+						< 1516800  768000 >,
+						< 1804800 1555000 >;
+				};
+			};
+
+			gold {
+				compatible = "qcom,memlat-mon";
+				qcom,cpulist = <&cpu4 &cpu5 &cpu6 &cpu7>;
+				qcom,sampling-enabled;
+				ddr4-tbl {
+					qcom,ddr-type = <7>;
+					qcom,cpufreq-memfreq-tbl =
+						<  691200  451000 >,
+						<  940800  547000 >,
+						< 1228800 1017000 >,
+						< 1651200 1555000 >,
+						< 2380800 1708000 >,
+						< 2707200 2092000 >;
+				};
+
+				ddr5-tbl {
+					qcom,ddr-type = <8>;
+					qcom,cpufreq-memfreq-tbl =
+						<  691200  451000 >,
+						<  940800  547000 >,
+						< 1228800  768000 >,
+						< 1651200 1555000 >,
+						< 1900800 1708000 >,
+						< 2380800 2092000 >,
+						< 2707200 3196000 >;
+				};
+			};
+
+			silver-compute {
+				compatible = "qcom,memlat-mon";
+				qcom,cpulist = <&cpu0 &cpu1 &cpu2 &cpu3>;
+				qcom,cpufreq-memfreq-tbl =
+					< 1152000 451000 >,
+					< 1516800 547000 >,
+					< 1804800 768000 >;
+				qcom,sampling-enabled;
+				qcom,compute-mon;
+			};
+
+			gold-compute {
+				compatible = "qcom,memlat-mon";
+				qcom,cpulist = <&cpu4 &cpu5 &cpu6>;
+				qcom,sampling-enabled;
+				qcom,compute-mon;
+				ddr4-tbl {
+					qcom,ddr-type = <7>;
+					qcom,cpufreq-memfreq-tbl =
+						<  691200  451000 >,
+						< 1228800  547000 >,
+						< 1516800  768000 >,
+						< 1651200 1017000 >,
+						< 1900800 1555000 >,
+						< 2400000 1708000 >,
+						< 2707200 2092000 >;
+				};
+
+				ddr5-tbl {
+					qcom,ddr-type = <8>;
+					qcom,cpufreq-memfreq-tbl =
+						<  691200  451000 >,
+						< 1228800  547000 >,
+						< 1516800  768000 >,
+						< 1651200 1555000 >,
+						< 1900800 1708000 >,
+						< 2400000 2092000 >,
+						< 2707200 3196000 >;
+				};
+			};
+
+			prime-compute {
+				compatible = "qcom,memlat-mon";
+				qcom,cpulist = <&cpu7>;
+				qcom,sampling-enabled;
+				qcom,compute-mon;
+
+				ddr4-tbl {
+					qcom,ddr-type = <7>;
+					qcom,cpufreq-memfreq-tbl =
+						< 2380800  451000 >,
+						< 2707200 2092000 >;
+				};
+
+				ddr5-tbl {
+					qcom,ddr-type = <8>;
+					qcom,cpufreq-memfreq-tbl =
+						< 2380800  451000 >,
+						< 2707200 3196000 >;
+				};
+			};
+		};
+
+		llcc {
+			compatible = "qcom,memlat-grp";
+			qcom,target-dev = <&qcom_llcc_dcvs_hw>;
+			qcom,sampling-path = <&llcc_dcvs_sp>;
+			qcom,miss-ev = <0x2A>;
+
+			silver {
+				compatible = "qcom,memlat-mon";
+				qcom,cpulist = <&cpu0 &cpu1 &cpu2 &cpu3>;
+				qcom,cpufreq-memfreq-tbl =
+					< 1152000 300000 >,
+					< 1516800 466000 >,
+					< 1804800 600000 >;
+				qcom,sampling-enabled;
+			};
+
+			gold {
+				compatible = "qcom,memlat-mon";
+				qcom,cpulist = <&cpu4 &cpu5 &cpu6 &cpu7>;
+				qcom,cpufreq-memfreq-tbl =
+					<  691200   300000 >,
+					<  940800   466000 >,
+					< 1228800   600000 >,
+					< 1651200   806000 >,
+					< 2400000   933000 >,
+					< 2707200  1066000 >;
+				qcom,sampling-enabled;
+			};
+
+			gold-compute {
+				compatible = "qcom,memlat-mon";
+				qcom,cpulist = <&cpu4 &cpu5 &cpu6 &cpu7>;
+				qcom,cpufreq-memfreq-tbl =
+					< 1900800  150000 >,
+					< 2707200  600000 >;
+				qcom,sampling-enabled;
+				qcom,compute-mon;
+			};
+		};
+
+	};
+};

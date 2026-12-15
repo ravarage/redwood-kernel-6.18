@@ -1,0 +1,44 @@
+diff --git a/drivers/net/wireless/ath/ath11k/core.c b/drivers/net/wireless/ath/ath11k/core.c
+index 9e7011252..d392f6adc 100644
+--- a/drivers/net/wireless/ath/ath11k/core.c
++++ b/drivers/net/wireless/ath/ath11k/core.c
+@@ -2460,6 +2460,23 @@ int ath11k_core_lowpower_exit(struct ath11k_base *ab)
+ 		return ret;
+ 	}
+ 	ath11k_info(ab, "low power: WPSS back, mission mode\n");
++
++	/* The cold-booted firmware starts at its board default country; the mac
++	 * state goes OFF -> ON here (not RESTARTED), so reconfig_complete does not
++	 * send the user's country again. Do it here.
++	 */
++	if (ab->hw_params.current_cc_support) {
++		struct ath11k *ar = ab->pdevs[0].ar;
++
++		if (ar && ar->alpha2[0] != 0 && ar->alpha2[1] != 0) {
++			ret = ath11k_reg_set_cc(ar);
++			if (ret)
++				ath11k_warn(ab, "low power: failed to set country code: %d\n", ret);
++			else
++				ath11k_info(ab, "low power: country %c%c sent again\n",
++					    ar->alpha2[0], ar->alpha2[1]);
++		}
++	}
+ 	return 0;
+ }
+ 
+diff --git a/drivers/net/wireless/ath/ath11k/reg.c b/drivers/net/wireless/ath/ath11k/reg.c
+index 49b796487..2433103da 100644
+--- a/drivers/net/wireless/ath/ath11k/reg.c
++++ b/drivers/net/wireless/ath/ath11k/reg.c
+@@ -902,6 +902,11 @@ int ath11k_reg_handle_chan_list(struct ath11k_base *ab,
+ 	if (test_bit(ATH11K_FLAG_RECOVERY, &ab->dev_flags) &&
+ 	    ab->default_regd[pdev_idx]) {
+ 		spin_unlock_bh(&ab->base_lock);
++		/* Redwood: the planned WPSS cold boot of the low-power mode keeps the
++		 * default regd; the country code is sent again after the restart.
++		 */
++		if (ab->lowpower_restarting)
++			return 0;
+ 		goto retfail;
+ 	}
+ 	spin_unlock_bh(&ab->base_lock);

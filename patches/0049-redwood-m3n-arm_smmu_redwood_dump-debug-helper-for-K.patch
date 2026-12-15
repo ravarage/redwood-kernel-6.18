@@ -1,0 +1,56 @@
+From 5e07c97e71911b37c5248c067a57f51c2cd32013 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 30 Oct 2026 11:12:25 +0300
+Subject: [PATCH 049/180] redwood m3n: arm_smmu_redwood_dump() debug helper for
+ KGSL
+
+(cherry picked from commit 9d89fc3c264d1f9ac25619d0dce8635ff182a64d)
+---
+ drivers/iommu/arm/arm-smmu/arm-smmu.c | 31 +++++++++++++++++++++++++++
+ 1 file changed, 31 insertions(+)
+
+diff --git a/drivers/iommu/arm/arm-smmu/arm-smmu.c b/drivers/iommu/arm/arm-smmu/arm-smmu.c
+index 488632b8eeab6..a186adf8761f5 100644
+--- a/drivers/iommu/arm/arm-smmu/arm-smmu.c
++++ b/drivers/iommu/arm/arm-smmu/arm-smmu.c
+@@ -938,6 +938,37 @@ static struct iommu_domain *arm_smmu_domain_alloc_paging(struct device *dev)
+ 	return &smmu_domain->domain;
+ }
+ 
++/* redwood m3n: dump the hardware stream mapping and context bank of a domain (KGSL debug) */
++void arm_smmu_redwood_dump(struct iommu_domain *domain)
++{
++	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
++	struct arm_smmu_device *smmu = smmu_domain->smmu;
++	int i, cb = smmu_domain->cfg.cbndx;
++
++	if (!smmu || arm_smmu_rpm_get(smmu) < 0)
++		return;
++	pr_emerg("rwsmmu %pa: domain type %u stage %d cbndx %d asid %u\n", &smmu->ioaddr,
++		 domain->type, smmu_domain->stage, cb, smmu_domain->cfg.asid);
++	for (i = 0; i < smmu->num_mapping_groups; i++) {
++		u32 smr = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_SMR(i));
++		u32 s2cr = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_S2CR(i));
++
++		if (smr || s2cr != 0x20000)
++			pr_emerg("rwsmmu  smr[%d]=%08x s2cr=%08x (type %lu cb %lu)\n", i, smr, s2cr,
++				 FIELD_GET(ARM_SMMU_S2CR_TYPE, s2cr), FIELD_GET(ARM_SMMU_S2CR_CBNDX, s2cr));
++	}
++	for (i = 0; i < smmu->num_context_banks && i < 4; i++)
++		pr_emerg("rwsmmu  cb%d sctlr %08x tcr %08x tcr2 %08x ttbr0 %016llx ttbr1 %016llx fsr %08x\n", i,
++			 arm_smmu_cb_read(smmu, i, ARM_SMMU_CB_SCTLR),
++			 arm_smmu_cb_read(smmu, i, ARM_SMMU_CB_TCR),
++			 arm_smmu_cb_read(smmu, i, ARM_SMMU_CB_TCR2),
++			 arm_smmu_cb_readq(smmu, i, ARM_SMMU_CB_TTBR0),
++			 arm_smmu_cb_readq(smmu, i, ARM_SMMU_CB_TTBR1),
++			 arm_smmu_cb_read(smmu, i, ARM_SMMU_CB_FSR));
++	arm_smmu_rpm_put(smmu);
++}
++EXPORT_SYMBOL_GPL(arm_smmu_redwood_dump);
++
+ static void arm_smmu_domain_free(struct iommu_domain *domain)
+ {
+ 	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
+-- 
+2.56.1
+

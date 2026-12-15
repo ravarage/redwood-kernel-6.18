@@ -1,0 +1,40 @@
+diff --git a/combo/qcom-ngd-ctrl.c b/combo/qcom-ngd-ctrl.c
+index 24f4a8f..c39306d 100644
+--- a/combo/qcom-ngd-ctrl.c
++++ b/combo/qcom-ngd-ctrl.c
+@@ -1450,13 +1450,15 @@ static void qcom_slim_ngd_down(struct qcom_slim_ngd_ctrl *ctrl)
+ static void qcom_slim_ngd_up_worker(struct work_struct *work)
+ {
+ 	struct qcom_slim_ngd_ctrl *ctrl;
++	long ret;
+ 
+ 	ctrl = container_of(work, struct qcom_slim_ngd_ctrl, ngd_up_work);
+ 
+-	/* Make sure qmi service is up before continuing */
+-	if (!wait_for_completion_interruptible_timeout(&ctrl->qmi_up,
+-						       msecs_to_jiffies(MSEC_PER_SEC))) {
+-		dev_err(ctrl->dev, "QMI wait timeout\n");
++	/* Do not enable the controller if the wait timed out or was interrupted. */
++	ret = wait_for_completion_interruptible_timeout(&ctrl->qmi_up,
++							msecs_to_jiffies(MSEC_PER_SEC));
++	if (ret <= 0) {
++		dev_err(ctrl->dev, "QMI service wait failed: %ld\n", ret);
+ 		return;
+ 	}
+ 
+@@ -1471,6 +1473,7 @@ static int qcom_slim_ngd_ssr_pdr_notify(struct qcom_slim_ngd_ctrl *ctrl,
+ 	switch (action) {
+ 	case QCOM_SSR_BEFORE_SHUTDOWN:
+ 	case SERVREG_SERVICE_STATE_DOWN:
++		cancel_work_sync(&ctrl->ngd_up_work);
+ 		if (ctrl->state != QCOM_SLIM_NGD_CTRL_DOWN) {
+ 			pm_runtime_get_noresume(ctrl->ctrl.dev);
+ 			ctrl->state = QCOM_SLIM_NGD_CTRL_DOWN;
+@@ -1692,6 +1695,7 @@ static void qcom_slim_ngd_ctrl_remove(struct platform_device *pdev)
+ 
+ 	pdr_handle_release(ctrl->pdr);
+ 	qcom_unregister_ssr_notifier(ctrl->notifier, &ctrl->nb);
++	cancel_work_sync(&ctrl->ngd_up_work);
+ 
+ 	qcom_slim_ngd_unregister(ctrl);
+ 

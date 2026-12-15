@@ -1,0 +1,94 @@
+From 28043b4dbc8eb2a32d4d2679b71221d79d8024ea Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 16 Oct 2026 19:35:15 +0300
+Subject: [PATCH 002/180] arm64: configs: add redwood_m1.fragment for milestone
+ 1 boot
+
+Fragment merged on top of gki_defconfig to enable builtin (=y)
+drivers needed for early redwood boot: SC7280 GCC and TLMM pinctrl,
+RPMH clocks, power domains, command DB, interconnect, SCM firmware,
+RPMH regulators, SPMI arbiter, DWC3 USB controller and SNPS/QMP PHYs,
+USB gadget configfs (ACM, NCM), pstore/ramoops, simpledrm/simplefb,
+devtmpfs automount, and printk time.
+
+(cherry picked from commit 2fecf5bc4f29cfa05496c440870245abbf59a82b)
+---
+ arch/arm64/configs/redwood_m1.fragment | 66 ++++++++++++++++++++++++++
+ 1 file changed, 66 insertions(+)
+ create mode 100644 arch/arm64/configs/redwood_m1.fragment
+
+diff --git a/arch/arm64/configs/redwood_m1.fragment b/arch/arm64/configs/redwood_m1.fragment
+new file mode 100644
+index 0000000000000..4560c7aeb0927
+--- /dev/null
++++ b/arch/arm64/configs/redwood_m1.fragment
+@@ -0,0 +1,66 @@
++# Core Subsystem Dependencies
++CONFIG_COMMON_CLK_QCOM=y
++CONFIG_PINCTRL_MSM=y
++CONFIG_QCOM_SCM=y
++
++# SC7280 Core Clocks, Power Domains, and Pin Controller
++CONFIG_PINCTRL_SC7280=y
++CONFIG_SC_GCC_7280=y
++CONFIG_QCOM_COMMAND_DB=y
++CONFIG_QCOM_RPMH=y
++CONFIG_QCOM_RPMHPD=y
++CONFIG_QCOM_CLK_RPMH=y
++
++# Interconnect
++CONFIG_INTERCONNECT=y
++CONFIG_INTERCONNECT_QCOM=y
++CONFIG_INTERCONNECT_QCOM_RPMH=y
++CONFIG_INTERCONNECT_QCOM_BCM_VOTER=y
++CONFIG_INTERCONNECT_QCOM_SC7280=y
++
++# PMIC & RPMH Regulators
++CONFIG_SPMI=y
++CONFIG_SPMI_MSM_PMIC_ARB=y
++CONFIG_MFD_SPMI_PMIC=y
++CONFIG_REGULATOR_QCOM_RPMH=y
++
++# USB Controller & PHYs
++CONFIG_USB_SUPPORT=y
++CONFIG_USB=y
++CONFIG_USB_DWC3=y
++CONFIG_USB_DWC3_QCOM=y
++CONFIG_GENERIC_PHY=y
++CONFIG_PHY_QCOM_USB_SNPS_FEMTO_V2=y
++CONFIG_PHY_QCOM_QMP=y
++CONFIG_PHY_QCOM_QMP_COMBO=y
++CONFIG_PHY_QCOM_QUSB2=y
++
++# USB Gadget & Configfs (ACM, NCM)
++CONFIG_USB_GADGET=y
++CONFIG_CONFIGFS_FS=y
++CONFIG_USB_CONFIGFS=y
++CONFIG_USB_CONFIGFS_SERIAL=y
++CONFIG_USB_CONFIGFS_ACM=y
++CONFIG_USB_CONFIGFS_NCM=y
++CONFIG_USB_F_ACM=y
++CONFIG_USB_U_SERIAL=y
++CONFIG_USB_F_NCM=y
++CONFIG_USB_U_ETHER=y
++
++# Pstore & Ramoops
++CONFIG_PSTORE=y
++CONFIG_PSTORE_RAM=y
++CONFIG_PSTORE_CONSOLE=y
++CONFIG_PSTORE_PMSG=y
++
++# SimpleFB / SimpleDRM Display
++CONFIG_DRM=y
++CONFIG_DRM_SIMPLEDRM=y
++CONFIG_SYSFB_SIMPLEFB=y
++
++# Devtmpfs & Auto-mount
++CONFIG_DEVTMPFS=y
++CONFIG_DEVTMPFS_MOUNT=y
++
++# Printk & Logging
++CONFIG_PRINTK_TIME=y
+-- 
+2.56.1
+

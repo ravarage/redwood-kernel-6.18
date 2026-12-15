@@ -1,0 +1,43 @@
+From d22d8511c82e91f50367f09a6476adbf5284c033 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 6 Nov 2026 19:29:11 +0300
+Subject: [PATCH 079/180] redwood m4-ipa: enable mainline IPA, APPS loads
+ yupik_ipa_fws into ipa_gsi (as stock)
+
+(cherry picked from commit b7e09b60072e663e1a281eefdceb69945b2ddf7d)
+---
+ arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts | 10 ++++++++++
+ arch/arm64/configs/redwood_m4.fragment             |  2 ++
+ 2 files changed, 12 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index e008a84433b3e..822f5d0a97f9d 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -1494,3 +1494,13 @@ awinic_gpio_int: awinic-gpio-int-state {
+ /* m3n: Qualcomm KGSL GPU (out-of-tree module src/gfx-16.0) */
+ #include "sm7325-redwood-kgsl.dtsi"
+ #include "sm7325-redwood-sde.dtsi"
++
++/* m4-ipa: modem LTE L2 DL (enl2_dl) crashed without IPA (boot33, 129 s, CAUSE 0x7103).
++ * Stock rom-live.dts:8093 qcom,ipa_fws: APPS loads "yupik_ipa_fws" (PAS 0xf) into
++ * ipa_gsi@8b710000 (0xa000) -> mainline gsi-loader "self" with the same region + name. */
++&ipa {
++	qcom,gsi-loader = "self";
++	memory-region = <&ipa_gsi_mem>;
++	firmware-name = "yupik_ipa_fws.mdt";
++	status = "okay";
++};
+diff --git a/arch/arm64/configs/redwood_m4.fragment b/arch/arm64/configs/redwood_m4.fragment
+index ec4c9ae87a3ed..d2f63408ff281 100644
+--- a/arch/arm64/configs/redwood_m4.fragment
++++ b/arch/arm64/configs/redwood_m4.fragment
+@@ -45,3 +45,5 @@ CONFIG_REDWOOD_RTAC=y
+ CONFIG_UIO_MSM_SHAREDMEM=y
+ # m4 SIM: QTI netmgr (qcrild/netmgrd/dataqti) opens AF_TIPC sockets; =m was never loaded -> netmgr_tipc_init fails -> qcrild aborts (boot30)
+ CONFIG_TIPC=y
++# m4-ipa: mainline sc7280 IPA v4.11 (modem data path; modem crashes in enl2_dl without it)
++CONFIG_QCOM_IPA=y
+-- 
+2.56.1
+

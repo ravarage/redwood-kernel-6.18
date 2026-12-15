@@ -1,0 +1,265 @@
+From e8bf142e02068e571417a3ff10239f1fa11263f9 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Thu, 29 Oct 2026 19:59:46 +0300
+Subject: [PATCH 044/180] redwood m3m: WCD938x mics via LPASS macros +
+ SoundWire on the ADSP
+
+lpass_audiocc in qcm6490 reset-only mode for the SoundWire CGCR resets.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit c5ada462fee592942efe7288cfe93a88ea370614)
+---
+ .../boot/dts/qcom/sm7325-xiaomi-redwood.dts   | 208 ++++++++++++++++++
+ arch/arm64/configs/redwood_m3m.fragment       |   9 +
+ 2 files changed, 217 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 7d6fc9ddcd367..ae00e9787f6c3 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -45,6 +45,34 @@ aliases {
+ 		serial0 = &uart5;
+ 	};
+ 
++	/* m3m: WCD938x codec (stock wcd938x-codec: reset gpio83, L18/L17/BOB, micbias 2750 mV) */
++	wcd938x: audio-codec {
++		compatible = "qcom,wcd9380-codec";
++		pinctrl-0 = <&wcd_reset_n>;
++		pinctrl-names = "default";
++
++		reset-gpios = <&tlmm 83 GPIO_ACTIVE_LOW>;
++
++		qcom,rx-device = <&wcd_rx>;
++		qcom,tx-device = <&wcd_tx>;
++
++		vdd-rxtx-supply = <&vreg_l18b_1p8>;
++		vdd-io-supply = <&vreg_l18b_1p8>;
++		vdd-buck-supply = <&vreg_l17b_1p8>;
++		vdd-mic-bias-supply = <&vreg_bob>;
++
++		qcom,micbias1-microvolt = <2750000>;
++		qcom,micbias2-microvolt = <2750000>;
++		qcom,micbias3-microvolt = <2750000>;
++		qcom,micbias4-microvolt = <2750000>;
++
++		qcom,mbhc-buttons-vthreshold-microvolt = <75000 150000 237000 500000 500000
++							  500000 500000 500000>;
++		qcom,mbhc-headset-vthreshold-microvolt = <1700000>;
++		qcom,mbhc-headphone-vthreshold-microvolt = <50000>;
++		#sound-dai-cells = <1>;
++	};
++
+ 	/* m3l: ADSP on (smp2p-adsp default) */
+ 
+ 	/* m3l: battery manager on the ADSP (qcom_battmgr); no USB-C connector/UCSI yet */
+@@ -217,6 +245,22 @@ vreg_l2b_3p072: ldo2 {
+ 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+ 		};
+ 
++		/* m3m: WCD938x vdd-buck (stock pm7325_l17 1.7-1.9 V) */
++		vreg_l17b_1p8: ldo17 {
++			regulator-name = "vreg_l17b_1p8";
++			regulator-min-microvolt = <1700000>;
++			regulator-max-microvolt = <1900000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++		};
++
++		/* m3m: WCD938x vdd-rxtx / vdd-io (stock pm7325_l18 1.8-2.0 V) */
++		vreg_l18b_1p8: ldo18 {
++			regulator-name = "vreg_l18b_1p8";
++			regulator-min-microvolt = <1800000>;
++			regulator-max-microvolt = <2000000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++		};
++
+ 		/* m3j: DSI vdda (stock L6B 1.2 V) */
+ 		vreg_l6b_1p2: ldo6 {
+ 			regulator-name = "vreg_l6b_1p2";
+@@ -1001,3 +1045,167 @@ mi2s0-ws-pins {
+ 		};
+ 	};
+ };
++
++/*
++ * m3m: WCD938x path (mics, headset). LPASS rx/tx/va macros are owned by the ADSP (APR): clocks are q6afecc votes
++ * like sm8250, with the stock bolero clock ids (rx 0x30e/0x30f, tx 0x30c/0x30d, va 0x30b), no LPASS GDSCs.
++ */
++&lpass_va_macro {
++	/delete-property/ power-domains;
++	/delete-property/ power-domain-names;
++	clocks = <&q6afecc LPASS_CLK_ID_VA_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
++		 <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
++		 <&q6afecc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
++	clock-names = "mclk", "macro", "dcodec";
++	clock-output-names = "fsgen";
++	status = "okay";
++};
++
++&lpass_rx_macro {
++	/delete-property/ power-domains;
++	/delete-property/ power-domain-names;
++	clocks = <&q6afecc LPASS_CLK_ID_RX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
++		 <&q6afecc LPASS_CLK_ID_RX_CORE_NPL_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
++		 <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
++		 <&q6afecc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
++		 <&lpass_va_macro>;
++	clock-names = "mclk", "npl", "macro", "dcodec", "fsgen";
++	clock-output-names = "mclk";
++	status = "okay";
++};
++
++&lpass_tx_macro {
++	/delete-property/ power-domains;
++	/delete-property/ power-domain-names;
++	clocks = <&q6afecc LPASS_CLK_ID_TX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
++		 <&q6afecc LPASS_CLK_ID_TX_CORE_NPL_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
++		 <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
++		 <&q6afecc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
++		 <&lpass_va_macro>;
++	clock-names = "mclk", "npl", "macro", "dcodec", "fsgen";
++	clock-output-names = "mclk";
++	status = "okay";
++};
++
++/* SoundWire CGCR resets only (qcs6490-rb3gen2): the ADSP owns the LPASS audio clocks */
++&lpass_audiocc {
++	compatible = "qcom,qcm6490-lpassaudiocc";
++	/delete-property/ power-domains;
++	status = "okay";
++};
++
++&lpass_tlmm {
++	clocks = <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
++		 <&q6afecc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
++	clock-names = "core", "audio";
++	status = "okay";
++};
++
++/* same LPI soundwire pin settings as the sc7280 boards (herobrine) */
++&lpass_rx_swr_clk {
++	drive-strength = <2>;
++	slew-rate = <1>;
++	bias-disable;
++};
++
++&lpass_rx_swr_data {
++	drive-strength = <2>;
++	slew-rate = <1>;
++	bias-bus-hold;
++};
++
++&lpass_tx_swr_clk {
++	drive-strength = <2>;
++	slew-rate = <1>;
++	bias-disable;
++};
++
++&lpass_tx_swr_data {
++	drive-strength = <2>;
++	slew-rate = <1>;
++	bias-bus-hold;
++};
++
++/* stock wcd938x-rx-slave 0x0d 0x1170224 / tx-slave 0x0d 0x1170223 */
++&swr0 {
++	status = "okay";
++
++	wcd_rx: codec@0,4 {
++		compatible = "sdw20217010d00";
++		reg = <0 4>;
++		qcom,rx-port-mapping = <1 2 3 4 5>;
++	};
++};
++
++&swr1 {
++	status = "okay";
++
++	wcd_tx: codec@0,3 {
++		compatible = "sdw20217010d00";
++		reg = <0 3>;
++		qcom,tx-port-mapping = <1 2 3 4>;
++	};
++};
++
++&sound {
++	/* stock yupik_snd routing (Analog MicN -> MIC BIASn) */
++	audio-routing = "AMIC1", "MIC BIAS1",
++			"AMIC2", "MIC BIAS2",
++			"AMIC3", "MIC BIAS3",
++			"AMIC4", "MIC BIAS3",
++			"AMIC5", "MIC BIAS4",
++			"IN1_HPHL", "HPHL_OUT",
++			"IN2_HPHR", "HPHR_OUT",
++			"TX SWR_ADC0", "ADC1_OUTPUT",
++			"TX SWR_ADC1", "ADC2_OUTPUT",
++			"TX SWR_ADC2", "ADC3_OUTPUT",
++			"TX SWR_ADC3", "ADC4_OUTPUT";
++
++	mm2-dai-link {
++		link-name = "MultiMedia2";
++
++		cpu {
++			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA2>;
++		};
++	};
++
++	wcd-playback-dai-link {
++		link-name = "WCD Playback";
++
++		codec {
++			sound-dai = <&wcd938x 0>, <&swr0 0>, <&lpass_rx_macro 0>;
++		};
++
++		cpu {
++			sound-dai = <&q6afedai RX_CODEC_DMA_RX_0>;
++		};
++
++		platform {
++			sound-dai = <&q6routing>;
++		};
++	};
++
++	wcd-capture-dai-link {
++		link-name = "WCD Capture";
++
++		codec {
++			sound-dai = <&wcd938x 1>, <&swr1 0>, <&lpass_tx_macro 0>;
++		};
++
++		cpu {
++			sound-dai = <&q6afedai TX_CODEC_DMA_TX_3>;
++		};
++
++		platform {
++			sound-dai = <&q6routing>;
++		};
++	};
++};
++
++&tlmm {
++	wcd_reset_n: wcd-reset-n-state {
++		pins = "gpio83";
++		function = "gpio";
++		drive-strength = <8>;
++	};
++};
+diff --git a/arch/arm64/configs/redwood_m3m.fragment b/arch/arm64/configs/redwood_m3m.fragment
+index 5a0696dd51e01..63bb102e7ae75 100644
+--- a/arch/arm64/configs/redwood_m3m.fragment
++++ b/arch/arm64/configs/redwood_m3m.fragment
+@@ -5,3 +5,12 @@ CONFIG_SOUNDWIRE=m
+ CONFIG_SND_SOC_QCOM=m
+ CONFIG_SND_SOC_SM8250=m
+ CONFIG_SND_SOC_AW88261=m
++# m3m: WCD938x (mics/headset) behind the LPASS rx/tx/va macros and SoundWire
++CONFIG_PINCTRL_LPASS_LPI=m
++CONFIG_PINCTRL_SC7280_LPASS_LPI=m
++CONFIG_SOUNDWIRE_QCOM=m
++CONFIG_SND_SOC_LPASS_RX_MACRO=m
++CONFIG_SND_SOC_LPASS_TX_MACRO=m
++CONFIG_SND_SOC_LPASS_VA_MACRO=m
++CONFIG_SND_SOC_WCD938X_SDW=m
++CONFIG_SC_LPASS_CORECC_7280=m
+-- 
+2.56.1
+

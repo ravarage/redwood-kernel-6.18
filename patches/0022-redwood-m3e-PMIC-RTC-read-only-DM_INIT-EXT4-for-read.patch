@@ -1,0 +1,45 @@
+From 4058f783711cc22a31f5adcf84e2eaaa694b53f5 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Wed, 28 Oct 2026 20:40:47 +0300
+Subject: [PATCH 022/180] redwood m3e: PMIC RTC (read-only), DM_INIT + EXT4 for
+ read-only Android partitions
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 7c509f20dc01e5699b1affc72d9a42f0960d8e37)
+---
+ arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts | 5 +++++
+ arch/arm64/configs/redwood_m3b.fragment            | 5 +++++
+ 2 files changed, 10 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 41b6f2e3ad584..46eaf97946de4 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -517,6 +517,11 @@ &pon_resin {
+ 	status = "okay";
+ };
+ 
++/* m3e: PMIC RTC, read-only (no allow-set-time). */
++&pmk8350_rtc {
++	status = "okay";
++};
++
+ &pmk8350_sdam_1 {
+ 	status = "disabled";
+ };
+diff --git a/arch/arm64/configs/redwood_m3b.fragment b/arch/arm64/configs/redwood_m3b.fragment
+index c6e7530f1fbc7..17dfbba5c6655 100644
+--- a/arch/arm64/configs/redwood_m3b.fragment
++++ b/arch/arm64/configs/redwood_m3b.fragment
+@@ -20,3 +20,8 @@ CONFIG_POWER_RESET_QCOM_PON=y
+ 
+ # m3d: UFS host (no supplies, no ICE in the DT); volume up is gpio-keys (KEYBOARD_GPIO=y in GKI)
+ CONFIG_SCSI_UFS_QCOM=y
++
++# m3e: read-only Android partitions (dm-mod.create, ext4) and the PMIC RTC
++CONFIG_DM_INIT=y
++CONFIG_EXT4_FS=y
++CONFIG_RTC_DRV_PM8XXX=y
+-- 
+2.56.1
+

@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * redwood m4-data: dlaudio-frpc board + the downstream data stack (QTI IPA3 + rmnet_core, src/data-6.18) for mobile
+ * data with the stock netmgrd/ipacm/dataqti. Replaces the mainline IPA (boot34: modem needs an IPA for LTE downlink).
+ */
+#include "sm7325-xiaomi-redwood-dlaudio-frpc.dts"
+#include "sm7325-redwood-ipa-dl.dtsi"
+
+&ipa {
+	status = "disabled";
+};

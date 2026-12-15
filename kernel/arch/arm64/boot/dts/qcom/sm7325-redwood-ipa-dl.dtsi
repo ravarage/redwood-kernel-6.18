@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * redwood m4-data: downstream QTI IPA3 + rmnet (src/data-6.18 = Vajra-Neo 6.12 techpack/dataipa, datarmnet) for the
+ * stock data daemons (netmgrd, ipacm, dataqti). Node values from ref/vajra-neo-6.12/neo.dts (/soc/qcom,ipa@1e00000,
+ * /soc/qcom,rmnet-ipa), translated to this tree: 2-cell /soc addresses, mainline labels for the clock (rpmhcc), AOSS
+ * QMP, modem smp2p "ipa" entries, apps_smmu and the interconnect providers (same dt-binding IDs as neo).
+ * The mainline IPA node (compatible qcom,sc7280-ipa, same hardware) is disabled by the board file.
+ */
+#include <dt-bindings/interconnect/qcom,sc7280.h>
+
+&soc {
+	/* gsim.ko allocates the shared GSI context only when this platform
+	 * device probes. Present in both stock and Neo; IPA consumes it later.
+	 */
+	qcom,msm_gsi {
+		compatible = "qcom,msm_gsi";
+	};
+
+	ipa_dl: qcom,ipa@1e00000 {
+		compatible = "qcom,ipa";
+		reg = <0x0 0x01e00000 0x0 0x84000>,
+		      <0x0 0x01e04000 0x0 0x23000>;
+		reg-names = "ipa-base", "gsi-base";
+		interrupts = <GIC_SPI 654 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 432 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "ipa-irq", "gsi-irq";
+		pas-ids = <0xf>;
+		qcom,use-gsi-ipa-fw = "yupik_ipa_fws";
+		firmware-names = "yupik_ipa_fws";
+		memory-regions = <&ipa_gsi_mem>;
+		qcom,ipa-hw-ver = <0x14>;	/* IPA 4.11 */
+		qcom,ipa-hw-mode = <0>;
+		qcom,platform-type = <1>;	/* MSM */
+		qcom,ee = <0>;
+		qcom,use-ipa-tethering-bridge;
+		qcom,modem-cfg-emb-pipe-flt;
+		qcom,ipa-wdi3-over-gsi;
+		qcom,arm-smmu;
+		qcom,use-64-bit-dma-mask;
+		qcom,ipa-endp-delay-wa-v2;
+		qcom,lan-rx-napi;
+		qcom,tx-napi;
+		qcom,wan-use-skb-page;
+		qcom,rmnet-ctl-enable;
+		qcom,tx-wrapper-cache-max-size = <400>;
+		qcom,ipa-gpi-event-rp-ddr;
+		qcom,max_num_smmu_cb = <3>;
+		qcom,qmp = <&aoss_qmp>;
+		clocks = <&rpmhcc RPMH_IPA_CLK>;
+		clock-names = "core_clk";
+
+		qcom,interconnect,num-cases = <5>;
+		qcom,interconnect,num-paths = <3>;
+		interconnects = <&aggre2_noc MASTER_IPA 0 &gem_noc SLAVE_LLCC 0>,
+				<&mc_virt MASTER_LLCC 0 &mc_virt SLAVE_EBI1 0>,
+				<&gem_noc MASTER_APPSS_PROC 0 &cnoc2 SLAVE_IPA_CFG 0>;
+		interconnect-names = "ipa_to_llcc", "llcc_to_ebi1", "appss_to_ipa";
+		/* ab ib per path (KBps), stock/neo values */
+		qcom,no-vote = <0 0 0 0 0 0>;
+		qcom,svs2 = <150000 600000 150000 1804000 0 74000>;
+		qcom,svs = <625000 1200000 625000 3072000 0 150000>;
+		qcom,nominal = <1250000 2400000 1250000 6220800 0 400000>;
+		qcom,turbo = <2000000 3500000 2000000 7219200 0 400000>;
+		qcom,throughput-threshold = <600 2500 5000>;
+		qcom,scaling-exceptions;
+
+		#address-cells = <2>;
+		#size-cells = <2>;
+
+		qcom,smp2p_map_ipa_1_out {
+			compatible = "qcom,smp2p-map-ipa-1-out";
+			qcom,smem-states = <&ipa_smp2p_out 0>;
+			qcom,smem-state-names = "ipa-smp2p-out";
+		};
+
+		qcom,smp2p_map_ipa_1_in {
+			compatible = "qcom,smp2p-map-ipa-1-in";
+			interrupts-extended = <&ipa_smp2p_in 0 0>;
+			interrupt-names = "ipa-smp2p-in";
+		};
+
+		/* IOVA windows outside the IPA DMA pool [0x20000000, 0x40000000) (neo binding; parent has 2/2 cells) */
+		ipa_smmu_ap_partition: ipa_smmu_ap_partition {
+			iommu-addresses = <&ipa_smmu_ap 0x0 0x0 0x0 0x20000000>,
+					  <&ipa_smmu_ap 0x0 0x40000000 0xffffffff 0xc0000000>;
+		};
+
+		ipa_smmu_uc_partition: ipa_smmu_uc_partition {
+			iommu-addresses = <&ipa_smmu_uc 0x0 0x0 0x0 0x20000000>,
+					  <&ipa_smmu_uc 0x0 0x40000000 0xffffffff 0xc0000000>;
+		};
+
+		ipa_smmu_ap: ipa_smmu_ap {
+			compatible = "qcom,ipa-smmu-ap-cb";
+			iommus = <&apps_smmu 0x480 0x0>;
+			qcom,ipa-dma-addr-pool = <0x20000000 0x20000000>;
+			memory-region = <&ipa_smmu_ap_partition>;
+			qcom,additional-mapping = <0x146a8000 0x146a8000 0x2000>;	/* IMEM for Q6 */
+			qcom,iommu-dma = "atomic";
+			qcom,ipa-q6-smem-size = <0x9000>;
+			dma-coherent;
+		};
+
+		ipa_smmu_wlan: ipa_smmu_wlan {
+			compatible = "qcom,ipa-smmu-wlan-cb";
+			iommus = <&apps_smmu 0x481 0x0>;
+			qcom,iommu-dma = "atomic";
+			dma-coherent;
+		};
+
+		ipa_smmu_uc: ipa_smmu_uc {
+			compatible = "qcom,ipa-smmu-uc-cb";
+			iommus = <&apps_smmu 0x482 0x0>;
+			qcom,ipa-dma-addr-pool = <0x20000000 0x20000000>;
+			memory-region = <&ipa_smmu_uc_partition>;
+			qcom,iommu-dma = "atomic";
+		};
+	};
+
+	qcom,rmnet-ipa {
+		compatible = "qcom,rmnet-ipa3";
+		qcom,rmnet-ipa-ssr;
+		qcom,ipa-advertise-sg-support;
+		qcom,ipa-napi-enable;
+	};
+};

@@ -1,0 +1,286 @@
+From 37af9aff49907a766753b064035bf969ba295473 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 31 Oct 2026 09:09:02 +0300
+Subject: [PATCH 073/180] redwood m4-cal: /dev/msm_rtac stub (ioctls 'a'
+ 207-218) for the QTI audio HAL
+
+libacdbrtac.so opens /dev/msm_rtac for real-time calibration and logs
+'Cannot open /dev/msm_rtac' without it (RTAC init/exit errors of
+audio.service reference the same path). Mirror of the audio_cal stub:
+misc device with the stock rtac compat table (audio.service is 32-bit),
+GET_RTAC_ADM_INFO/VOICE_INFO copy out zeroed info structs (no devices),
+the cal round-trips 209-218 accept and ignore payloads and return 0.
+
+Struct mirrors from stock rtac.h/rtac.c carry only u32/u16 fields;
+verified ABI-identical for 32/64-bit via the same -m32/-m64 offsetof
+compile check (rtac_adm=1864, rtac_voice=76). Stock returns sizeof()
+from the info ioctls; 0 kept per brief - one-line follow-up if a
+consumer checks the byte count (GUESS: none does at boot).
+
+(cherry picked from commit 4b3b195978b63647a7ff18585dd85bc2c755a627)
+---
+ arch/arm64/configs/redwood_m4.fragment |   3 +
+ drivers/misc/Kconfig                   |   7 +
+ drivers/misc/Makefile                  |   1 +
+ drivers/misc/redwood-rtac.c            | 211 +++++++++++++++++++++++++
+ 4 files changed, 222 insertions(+)
+ create mode 100644 drivers/misc/redwood-rtac.c
+
+diff --git a/arch/arm64/configs/redwood_m4.fragment b/arch/arm64/configs/redwood_m4.fragment
+index fd73f7b5a6e5e..c8fe0a30634eb 100644
+--- a/arch/arm64/configs/redwood_m4.fragment
++++ b/arch/arm64/configs/redwood_m4.fragment
+@@ -37,3 +37,6 @@ CONFIG_SND_SOC_REDWOOD_VOICE_STUB=y
+ # audio calibration stand-in: /dev/msm_audio_cal for libacdbloader's init
+ # (see drivers/misc/redwood-audio-cal.c)
+ CONFIG_REDWOOD_AUDIO_CAL=y
++# real-time audio calibration stub: /dev/msm_rtac for libacdbrtac.so
++# (see drivers/misc/redwood-rtac.c)
++CONFIG_REDWOOD_RTAC=y
+diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+index e17976d7c3ed6..40799e90bf235 100644
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -705,6 +705,13 @@ config REDWOOD_AUDIO_CAL
+ 	  acdb_loader_init_v4 completes and audio.service stops SEGV-looping
+ 	  at boot. Cal blocks never reach the ADSP.
+ 
++config REDWOOD_RTAC
++	bool "redwood: /dev/msm_rtac stand-in for the QTI audio HAL"
++	help
++	  Real-Time Audio Calibration char device stub: ioctls 'a' 207-218
++	  return 0 and the ADM/voice info ioctls copy out zeroed structs, so
++	  libacdbrtac.so finds the node instead of logging open failures.
++
+ source "drivers/misc/c2port/Kconfig"
+ source "drivers/misc/eeprom/Kconfig"
+ source "drivers/misc/cb710/Kconfig"
+diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+index 2d96b91f5bd2f..5b3d45e364a40 100644
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -83,3 +83,4 @@ obj-$(CONFIG_REDWOOD_WLAN_CTRL)	+= redwood_wlan.o
+ obj-$(CONFIG_REDWOOD_SOCINFO)	+= redwood_socinfo.o
+ obj-$(CONFIG_REDWOOD_QFPROM)	+= redwood_qfprom.o
+ obj-$(CONFIG_REDWOOD_AUDIO_CAL)	+= redwood-audio-cal.o
++obj-$(CONFIG_REDWOOD_RTAC)	+= redwood-rtac.o
+diff --git a/drivers/misc/redwood-rtac.c b/drivers/misc/redwood-rtac.c
+new file mode 100644
+index 0000000000000..d7bf607240ead
+--- /dev/null
++++ b/drivers/misc/redwood-rtac.c
+@@ -0,0 +1,211 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * redwood m4-cal: /dev/msm_rtac stand-in for the QTI audio HAL
++ *
++ * libacdbrtac.so opens /dev/msm_rtac for Real-Time Audio Calibration
++ * (tuning-tool path) and logs "Cannot open /dev/msm_rtac" without the
++ * node; the RTAC init/exit errors of audio.service reference it too
++ * (reports/audio-kernel-ifaces.md 5.7). Stock reference:
++ * src/audio-6.0/dsp/rtac.c (miscdev msm_rtac, rtac_ioctl_shared switch
++ * on ioctls 'a' 207-218, compat table with the *_32 commands).
++ *
++ * Stub behaviour (phase 1): every ioctl returns 0; the two info ioctls
++ * copy out a zeroed info struct ("no devices connected") instead of
++ * stock's live ADM/voice tables. The cal round-trips (209-218) accept
++ * and ignore their payloads - nothing reaches the ADSP. Stock returns
++ * sizeof() from the info ioctls; 0 is kept per the brief and is a
++ * follow-up tweak if a consumer turns out to check the byte count.
++ *
++ * The rtac info structs carry only u32/u16 fields (stock include/dsp/
++ * rtac.h + dsp/rtac.c rtac_voice_data_t), so the zeroed copies are
++ * layout-identical for the 32-bit HAL and this 64-bit kernel (verified
++ * with -m32/-m64 sizeof/offsetof compiles: rtac_adm 1864, rtac_voice 76).
++ * The compat table handles the ioctl encoding difference (sizeof(void *)
++ * 4 vs 8) exactly like the stock driver and redwood-audio-cal.c.
++ */
++#include <linux/module.h>
++#include <linux/miscdevice.h>
++#include <linux/uaccess.h>
++#include <linux/compat.h>
++
++#include "redwood-audio-cal-uapi.h"
++
++/* stock include/dsp/rtac.h and dsp/rtac.c (rtac_voice_data_t) */
++#define RTAC_MAX_ACTIVE_DEVICES		15
++#define RTAC_MAX_ACTIVE_POPP		8
++#define RTAC_MAX_ACTIVE_VOICE_COMBOS	2
++
++struct rtac_popp_data {
++	u32 popp;
++	u32 popp_topology;
++	u32 app_type;
++};
++
++struct rtac_adm_data {
++	u32 topology_id;
++	u32 afe_topology;
++	u32 afe_port;
++	u32 copp;
++	u32 num_of_popp;
++	u32 app_type;
++	u32 acdb_dev_id;
++	struct rtac_popp_data popp[RTAC_MAX_ACTIVE_POPP];
++};
++
++struct rtac_adm {
++	u32 num_of_dev;
++	struct rtac_adm_data device[RTAC_MAX_ACTIVE_DEVICES];
++};
++
++struct rtac_voice_data_t {
++	u32 tx_topology_id;
++	u32 rx_topology_id;
++	u32 tx_afe_topology;
++	u32 rx_afe_topology;
++	u32 tx_afe_port;
++	u32 rx_afe_port;
++	u16 cvs_handle;
++	u16 cvp_handle;
++	u32 tx_acdb_id;
++	u32 rx_acdb_id;
++};
++
++struct rtac_voice {
++	u32 num_of_voice_combos;
++	struct rtac_voice_data_t voice[RTAC_MAX_ACTIVE_VOICE_COMBOS];
++};
++
++static long rtac_ioctl_shared(struct file *f, unsigned int cmd, void __user *arg)
++{
++	if (!arg) {
++		pr_err("%s: no data sent to driver\n", __func__);
++		return -EFAULT;
++	}
++
++	switch (cmd) {
++	case AUDIO_GET_RTAC_ADM_INFO:
++		/* zeroed: no ADM devices connected */
++		if (clear_user(arg, sizeof(struct rtac_adm)))
++			return -EFAULT;
++		return 0;
++	case AUDIO_GET_RTAC_VOICE_INFO:
++		/* zeroed: no voice combos connected */
++		if (clear_user(arg, sizeof(struct rtac_voice)))
++			return -EFAULT;
++		return 0;
++	case AUDIO_GET_RTAC_ADM_CAL:
++	case AUDIO_SET_RTAC_ADM_CAL:
++	case AUDIO_GET_RTAC_ASM_CAL:
++	case AUDIO_SET_RTAC_ASM_CAL:
++	case AUDIO_GET_RTAC_CVS_CAL:
++	case AUDIO_SET_RTAC_CVS_CAL:
++	case AUDIO_GET_RTAC_CVP_CAL:
++	case AUDIO_SET_RTAC_CVP_CAL:
++	case AUDIO_GET_RTAC_AFE_CAL:
++	case AUDIO_SET_RTAC_AFE_CAL:
++		/* phase 1: accept and ignore the payload */
++		return 0;
++	default:
++		pr_err("%s: invalid ioctl %u\n", __func__, cmd);
++		return -EINVAL;
++	}
++}
++
++static long rtac_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
++{
++	return rtac_ioctl_shared(f, cmd, (void __user *)arg);
++}
++
++#ifdef CONFIG_COMPAT
++/* stock compat table: the 32-bit process encodes sizeof(void *) = 4 */
++#define AUDIO_GET_RTAC_ADM_INFO_32	_IOR(CAL_IOCTL_MAGIC, 207, compat_uptr_t)
++#define AUDIO_GET_RTAC_VOICE_INFO_32	_IOR(CAL_IOCTL_MAGIC, 208, compat_uptr_t)
++#define AUDIO_GET_RTAC_ADM_CAL_32	_IOWR(CAL_IOCTL_MAGIC, 209, compat_uptr_t)
++#define AUDIO_SET_RTAC_ADM_CAL_32	_IOWR(CAL_IOCTL_MAGIC, 210, compat_uptr_t)
++#define AUDIO_GET_RTAC_ASM_CAL_32	_IOWR(CAL_IOCTL_MAGIC, 211, compat_uptr_t)
++#define AUDIO_SET_RTAC_ASM_CAL_32	_IOWR(CAL_IOCTL_MAGIC, 212, compat_uptr_t)
++#define AUDIO_GET_RTAC_CVS_CAL_32	_IOWR(CAL_IOCTL_MAGIC, 213, compat_uptr_t)
++#define AUDIO_SET_RTAC_CVS_CAL_32	_IOWR(CAL_IOCTL_MAGIC, 214, compat_uptr_t)
++#define AUDIO_GET_RTAC_CVP_CAL_32	_IOWR(CAL_IOCTL_MAGIC, 215, compat_uptr_t)
++#define AUDIO_SET_RTAC_CVP_CAL_32	_IOWR(CAL_IOCTL_MAGIC, 216, compat_uptr_t)
++#define AUDIO_GET_RTAC_AFE_CAL_32	_IOWR(CAL_IOCTL_MAGIC, 217, compat_uptr_t)
++#define AUDIO_SET_RTAC_AFE_CAL_32	_IOWR(CAL_IOCTL_MAGIC, 218, compat_uptr_t)
++
++static long rtac_compat_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
++{
++	unsigned int cmd64;
++
++	switch (cmd) {
++	case AUDIO_GET_RTAC_ADM_INFO_32:
++		cmd64 = AUDIO_GET_RTAC_ADM_INFO;
++		break;
++	case AUDIO_GET_RTAC_VOICE_INFO_32:
++		cmd64 = AUDIO_GET_RTAC_VOICE_INFO;
++		break;
++	case AUDIO_GET_RTAC_ADM_CAL_32:
++		cmd64 = AUDIO_GET_RTAC_ADM_CAL;
++		break;
++	case AUDIO_SET_RTAC_ADM_CAL_32:
++		cmd64 = AUDIO_SET_RTAC_ADM_CAL;
++		break;
++	case AUDIO_GET_RTAC_ASM_CAL_32:
++		cmd64 = AUDIO_GET_RTAC_ASM_CAL;
++		break;
++	case AUDIO_SET_RTAC_ASM_CAL_32:
++		cmd64 = AUDIO_SET_RTAC_ASM_CAL;
++		break;
++	case AUDIO_GET_RTAC_CVS_CAL_32:
++		cmd64 = AUDIO_GET_RTAC_CVS_CAL;
++		break;
++	case AUDIO_SET_RTAC_CVS_CAL_32:
++		cmd64 = AUDIO_SET_RTAC_CVS_CAL;
++		break;
++	case AUDIO_GET_RTAC_CVP_CAL_32:
++		cmd64 = AUDIO_GET_RTAC_CVP_CAL;
++		break;
++	case AUDIO_SET_RTAC_CVP_CAL_32:
++		cmd64 = AUDIO_SET_RTAC_CVP_CAL;
++		break;
++	case AUDIO_GET_RTAC_AFE_CAL_32:
++		cmd64 = AUDIO_GET_RTAC_AFE_CAL;
++		break;
++	case AUDIO_SET_RTAC_AFE_CAL_32:
++		cmd64 = AUDIO_SET_RTAC_AFE_CAL;
++		break;
++	default:
++		pr_err("%s: invalid ioctl %u\n", __func__, cmd);
++		return -EINVAL;
++	}
++
++	return rtac_ioctl_shared(f, cmd64, compat_ptr(arg));
++}
++#endif
++
++static const struct file_operations rtac_fops = {
++	.owner = THIS_MODULE,
++	.unlocked_ioctl = rtac_ioctl,
++#ifdef CONFIG_COMPAT
++	.compat_ioctl = rtac_compat_ioctl,
++#endif
++};
++
++static struct miscdevice rtac_misc = {
++	.minor = MISC_DYNAMIC_MINOR,
++	.name = "msm_rtac",
++	.fops = &rtac_fops,
++};
++
++static int __init redwood_rtac_init(void)
++{
++	return misc_register(&rtac_misc);
++}
++module_init(redwood_rtac_init);
++
++static void __exit redwood_rtac_exit(void)
++{
++	misc_deregister(&rtac_misc);
++}
++module_exit(redwood_rtac_exit);
++
++MODULE_DESCRIPTION("redwood: /dev/msm_rtac stand-in for the QTI audio HAL");
++MODULE_LICENSE("GPL");
+-- 
+2.56.1
+

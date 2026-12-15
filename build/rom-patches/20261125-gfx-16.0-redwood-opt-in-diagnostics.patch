@@ -1,0 +1,40 @@
+diff --git a/kgsl.c b/kgsl.c
+--- a/kgsl.c
++++ b/kgsl.c
+@@ -16,6 +16,7 @@
+ #include <linux/mem-buf.h>
+ #include <linux/mman.h>
+ #include <linux/mm_types.h>
++#include <linux/moduleparam.h>
+ #include <linux/msm_kgsl.h>
+ #include <linux/msm_sysstats.h>
+ #include <linux/of.h>
+@@ -42,6 +43,10 @@
+ #include "kgsl_trace.h"
+ #include "kgsl_util.h"
+ /* Instantiate tracepoints */
++static bool redwood_kgsl_diag;
++module_param_named(redwood_kgsl_diag, redwood_kgsl_diag, bool, 0644);
++MODULE_PARM_DESC(redwood_kgsl_diag, "Enable Redwood GPU dma-buf import diagnostics");
++
+ #define CREATE_TRACE_POINTS
+ #include "kgsl_power_trace.h"
+ 
+@@ -3218,7 +3223,7 @@
+ 		entry->memdesc.flags |= KGSL_MEMFLAGS_IOCOHERENT;
+ 
+ 	/* KGSLDIAG (temporary): exporter and coherency of large (scanout-sized) imports */
+-	if (dmabuf->size >= SZ_8M)
++	if (READ_ONCE(redwood_kgsl_diag) && dmabuf->size >= SZ_8M)
+ 		pr_info_ratelimited("KGSLDIAG import %s exp=%s size=%zu iocoh_req=%d iocoh=%d flags=%#llx\n",
+ 			current->comm, dmabuf->exp_name ? dmabuf->exp_name : "?", dmabuf->size, iocoherent,
+ 			!!(entry->memdesc.flags & KGSL_MEMFLAGS_IOCOHERENT), entry->memdesc.flags);
+@@ -3377,7 +3382,7 @@
+ 		return ret ? ret : -EINVAL;
+ 	}
+ 	/* KGSLDIAG (temporary): legacy map path */
+-	if (dmabuf->size >= SZ_8M)
++	if (READ_ONCE(redwood_kgsl_diag) && dmabuf->size >= SZ_8M)
+ 		pr_info_ratelimited("KGSLDIAG mapuser %s exp=%s size=%zu flags=%#llx\n", current->comm,
+ 			dmabuf->exp_name ? dmabuf->exp_name : "?", dmabuf->size, entry->memdesc.flags);
+ 	ret = kgsl_setup_dma_buf(device, pagetable, entry, dmabuf);

@@ -1,0 +1,28 @@
+From f3666c45306ea23901134b9f2d9ff09d9c6bd67c Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Thu, 29 Oct 2026 17:53:39 +0300
+Subject: [PATCH 028/180] redwood m3j: ubwc_config: match qcom,yupik
+ (ABL-accepted root compatible)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit de8de39297710ed2d5d8dca14ef2485251f0f9ee)
+---
+ drivers/soc/qcom/ubwc_config.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/drivers/soc/qcom/ubwc_config.c b/drivers/soc/qcom/ubwc_config.c
+index 15d373bff231d..d9ecd36ef7b36 100644
+--- a/drivers/soc/qcom/ubwc_config.c
++++ b/drivers/soc/qcom/ubwc_config.c
+@@ -263,6 +263,8 @@ static const struct of_device_id qcom_ubwc_configs[] __maybe_unused = {
+ 	{ .compatible = "qcom,sm7150", .data = &sm7150_data, },
+ 	{ .compatible = "qcom,sm7225", .data = &sm6350_data, },
+ 	{ .compatible = "qcom,sm7325", .data = &sc7280_data, },
++	/* redwood: ABL needs the stock root compatible "qcom,yupik-idp", "qcom,yupik" */
++	{ .compatible = "qcom,yupik", .data = &sc7280_data, },
+ 	{ .compatible = "qcom,sm8150", .data = &sm8150_data, },
+ 	{ .compatible = "qcom,sm8250", .data = &sm8250_data, },
+ 	{ .compatible = "qcom,sm8350", .data = &sm8350_data, },
+-- 
+2.56.1
+

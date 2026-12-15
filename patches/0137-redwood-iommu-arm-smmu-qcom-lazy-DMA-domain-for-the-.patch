@@ -1,0 +1,34 @@
+From d75c9f8358ca51f8a77dd59f1367bcd2e9b1decc Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 28 Nov 2026 21:54:05 +0300
+Subject: [PATCH 137/180] redwood: iommu/arm-smmu-qcom: lazy DMA domain for the
+ UFS controller at probe
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c b/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c
+index ff1539781a762..8188d0c1f91e7 100644
+--- a/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c
++++ b/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c
+@@ -707,6 +707,15 @@ static int qcom_smmu_def_domain_type(struct device *dev)
+ 	const struct of_device_id *match =
+ 		of_match_device(qcom_smmu_client_of_match, dev);
+ 
++	/*
++	 * redwood: lazy (flush queue) DMA domain for the UFS controller, which is alone in its IOMMU group. In the
++	 * strict default every UFS completion waits about 1 ms for a TLB sync in the interrupt handler (reads 3.4 ms
++	 * instead of 0.5 ms). Unmapped IOVAs stay reserved until the flush, and dma-iommu falls back to strict if the
++	 * flush queue cannot be set up. Doing this at runtime through sysfs needs CAP_SYS_RAWIO.
++	 */
++	if (!match && of_device_is_compatible(dev->of_node, "qcom,sc7280-ufshc"))
++		return IOMMU_DOMAIN_DMA_FQ;
++
+ 	return match ? IOMMU_DOMAIN_IDENTITY : 0;
+ }
+ 
+-- 
+2.56.1
+

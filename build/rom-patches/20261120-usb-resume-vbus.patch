@@ -1,0 +1,33 @@
+diff --git a/drivers/usb/dwc3/dwc3-qcom.c b/drivers/usb/dwc3/dwc3-qcom.c
+index a23c3ebf0..280ed3094 100644
+--- a/drivers/usb/dwc3/dwc3-qcom.c
++++ b/drivers/usb/dwc3/dwc3-qcom.c
+@@ -857,6 +857,16 @@ static int dwc3_qcom_pm_suspend(struct device *dev)
+ 	return 0;
+ }
+ 
++/*
++ * redwood 2026-11-20 (item 5, boot 22:00): after a PLUGGED s2idle the UDC stayed "not attached" although the Type-C
++ * partner was still there; only a replug (role DEVICE -> NONE -> DEVICE: "vbus override on" + re-init) brought
++ * adb back. The QSCRATCH VBUS-valid override does not survive the power collapse: set it again on resume while the
++ * cable is in (role DEVICE).
++ */
++static bool redwood_resume_vbus = true;
++module_param(redwood_resume_vbus, bool, 0644);
++MODULE_PARM_DESC(redwood_resume_vbus, "Re-assert VBUS valid after system resume in the device role (default Y)");
++
+ static int dwc3_qcom_pm_resume(struct device *dev)
+ {
+ 	struct dwc3 *dwc = dev_get_drvdata(dev);
+@@ -868,6 +878,11 @@ static int dwc3_qcom_pm_resume(struct device *dev)
+ 	if (ret)
+ 		return ret;
+ 
++	if (redwood_resume_vbus && qcom->current_role == USB_ROLE_DEVICE) {
++		dwc3_qcom_vbus_override_enable(qcom, true);
++		dev_info(dev, "redwood: system resume in device role, vbus override re-asserted\n");
++	}
++
+ 	qcom->pm_suspended = false;
+ 
+ 	ret = dwc3_pm_resume(&qcom->dwc);

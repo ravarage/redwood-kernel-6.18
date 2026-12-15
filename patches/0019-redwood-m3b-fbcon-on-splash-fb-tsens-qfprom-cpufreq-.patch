@@ -1,0 +1,104 @@
+From 6828dff71bef2e9f881a0b39ee23d580de89be41 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Wed, 28 Oct 2026 20:24:10 +0300
+Subject: [PATCH 019/180] redwood m3b: fbcon on splash fb, tsens, qfprom,
+ cpufreq-hw, PON keys
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 16f9746e13b8a5acfeb367d1f5aeb0d62e94552c)
+---
+ .../boot/dts/qcom/sm7325-xiaomi-redwood.dts   | 27 ++++++-------------
+ arch/arm64/configs/redwood_m3b.fragment       | 15 +++++++++++
+ 2 files changed, 23 insertions(+), 19 deletions(-)
+ create mode 100644 arch/arm64/configs/redwood_m3b.fragment
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 15746cd81479c..4285a84d29889 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -78,7 +78,6 @@ framebuffer0: framebuffer@e1000000 {
+ 			height = <2400>;
+ 			stride = <4320>;
+ 			format = "a8r8g8b8";
+-			status = "disabled";
+ 		};
+ 	};
+ 
+@@ -378,10 +377,6 @@ &camss {
+ 	status = "disabled";
+ };
+ 
+-&cpufreq_hw {
+-	status = "disabled";
+-};
+-
+ &crypto {
+ 	status = "disabled";
+ };
+@@ -479,8 +474,14 @@ &pm8350c_temp_alarm {
+ 	status = "disabled";
+ };
+ 
+-&pmk8350_pon {
+-	status = "disabled";
++/* m3b: power key and volume down (resin) on the PMK8350 PON. */
++&pon_pwrkey {
++	status = "okay";
++};
++
++&pon_resin {
++	linux,code = <KEY_VOLUMEDOWN>;
++	status = "okay";
+ };
+ 
+ &pmk8350_sdam_1 {
+@@ -527,10 +528,6 @@ &pmk8350_vadc {
+ 	status = "disabled";
+ };
+ 
+-&qfprom {
+-	status = "disabled";
+-};
+-
+ &remoteproc_adsp {
+ 	status = "disabled";
+ };
+@@ -592,14 +589,6 @@ sram@c3f0000 {
+ 	};
+ };
+ 
+-&tsens0 {
+-	status = "disabled";
+-};
+-
+-&tsens1 {
+-	status = "disabled";
+-};
+-
+ &ufs_mem_hc {
+ 	status = "disabled";
+ };
+diff --git a/arch/arm64/configs/redwood_m3b.fragment b/arch/arm64/configs/redwood_m3b.fragment
+new file mode 100644
+index 0000000000000..eb6e0fdd5c723
+--- /dev/null
++++ b/arch/arm64/configs/redwood_m3b.fragment
+@@ -0,0 +1,15 @@
++# m3a: kernel console on the ABL splash framebuffer (simpledrm)
++CONFIG_TTY=y
++CONFIG_VT=y
++CONFIG_VT_CONSOLE=y
++CONFIG_FB=y
++CONFIG_DRM_FBDEV_EMULATION=y
++CONFIG_DRM_SIMPLEDRM=y
++CONFIG_FRAMEBUFFER_CONSOLE=y
++CONFIG_FRAMEBUFFER_CONSOLE_DETECT_PRIMARY=y
++
++# m3b: temperature sensors, CPU frequency scaling, power/volume-down keys
++CONFIG_NVMEM_QCOM_QFPROM=y
++CONFIG_QCOM_TSENS=y
++CONFIG_ARM_QCOM_CPUFREQ_HW=y
++CONFIG_INPUT_PM8941_PWRKEY=y
+-- 
+2.56.1
+

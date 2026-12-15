@@ -1,0 +1,36 @@
+From 4ef1388df56666c6c12f502fa0d49dfe3a558ce7 Mon Sep 17 00:00:00 2001
+From: ravarage <noreply@local>
+Date: Fri, 20 Nov 2026 09:25:46 +0300
+Subject: [PATCH 107/180] scsi_bsg: Redwood allowlist replaces scsi_cmd_allowed
+ when the RPMB guard is on
+
+redwood_block_scsi_passthrough makes scsi_cmd_allowed() refuse everything, which also blocked
+librpmb's REQUEST SENSE on the RPMB W-LUN (boot 2026-11-20 09:23, rpmb_init failed, EPERM). Block
+device SG_IO keeps that switch; BSG uses the strict read-only allowlist instead.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 5625557b90eaeb8de53251976fa5e5031ca004a9)
+---
+ drivers/scsi/scsi_bsg.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/scsi/scsi_bsg.c b/drivers/scsi/scsi_bsg.c
+index 0c8c2a295c18c..fa9cb4f4ae8a5 100644
+--- a/drivers/scsi/scsi_bsg.c
++++ b/drivers/scsi/scsi_bsg.c
+@@ -88,7 +88,11 @@ static int scsi_bsg_sg_io_fn(struct request_queue *q, struct sg_io_v4 *hdr,
+ 	if (copy_from_user(scmd->cmnd, uptr64(hdr->request), scmd->cmd_len))
+ 		goto out_put_request;
+ 	ret = -EPERM;
+-	if (!scsi_cmd_allowed(scmd->cmnd, open_for_write))
++	/* With the Redwood guard on, the strict allowlist below replaces scsi_cmd_allowed(): the
++	 * redwood_block_scsi_passthrough switch in it refuses every command (it stays in force for
++	 * SG_IO on block device nodes, where it protects the read-only block lock).
++	 */
++	if (!redwood_rpmb_readonly && !scsi_cmd_allowed(scmd->cmnd, open_for_write))
+ 		goto out_put_request;
+ 
+ 	if (redwood_rpmb_readonly) {
+-- 
+2.56.1
+

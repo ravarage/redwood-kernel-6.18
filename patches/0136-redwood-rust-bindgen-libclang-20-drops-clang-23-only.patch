@@ -1,0 +1,36 @@
+From b7c1eea4ec41a6b28f677a4a24a9a1a8fe30ef39 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 28 Nov 2026 19:34:06 +0300
+Subject: [PATCH 136/180] redwood: rust: bindgen (libclang 20) drops
+ clang-23-only warning options
+
+The kernel is built with clang 23; bindgen links AOSP libclang 20, which does not know -Wno-default-const-init-unsafe
+and -Wno-unterminated-string-initialization (added via cc-option in scripts/Makefile.extrawarn), and
+-Werror=unknown-warning-option makes them fatal. Filter them for bindgen (clang branch). Needed when the bindings are
+regenerated (backported mm/arm64 headers).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 3039d59f638e119533dcc541b88c984c21eae9ea)
+---
+ rust/Makefile | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/rust/Makefile b/rust/Makefile
+index b08a5b21d7df6..8cd608ce903c9 100644
+--- a/rust/Makefile
++++ b/rust/Makefile
+@@ -281,7 +281,10 @@ ifdef CONFIG_CC_IS_CLANG
+ # redwood: the kernel is built with clang 23 but bindgen links libclang 20, which rejects the per-task
+ # stack protector's -mstack-protector-guard-reg=tpidrro_el0 (ANDROID: arm64: stackprotector: Re-enable
+ # per-task stackprotector). Those flags only change function prologues, not type layouts.
+-bindgen_c_flags = $(filter-out -mstack-protector-guard%, $(c_flags))
++# redwood: bindgen uses AOSP libclang 20; clang 23 adds -Wno-* options it does not know (cc-option) and
++# -Werror=unknown-warning-option would make them fatal there.
++bindgen_c_flags = $(filter-out -mstack-protector-guard% -Werror=unknown-warning-option \
++	-Wno-default-const-init-unsafe -Wno-unterminated-string-initialization, $(c_flags))
+ else
+ # bindgen relies on libclang to parse C. Ideally, bindgen would support a GCC
+ # plugin backend and/or the Clang driver would be perfectly compatible with GCC.
+-- 
+2.56.1
+

@@ -1,0 +1,107 @@
+From 096bb0f034c986f29eb51a5393d2d0535b10c7c2 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Tue, 15 Dec 2026 18:48:48 +0300
+Subject: [PATCH 180/180] redwood: goodix-berlin: edge filter reports a
+ released pull at its start point
+
+SystemUI only opens the shade for a pull whose down event is in the status
+bar; the held contact first showed up 100 px lower, so pull-downs went to
+the app. Report the released contact at its start point, and release after
+60 px (no ghost with 5+ frames travelled more than 51 px).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../input/touchscreen/goodix_berlin_core.c    | 32 +++++++++++++------
+ 1 file changed, 23 insertions(+), 9 deletions(-)
+
+diff --git a/drivers/input/touchscreen/goodix_berlin_core.c b/drivers/input/touchscreen/goodix_berlin_core.c
+index cab981ecd2384..799a3494ff8e0 100644
+--- a/drivers/input/touchscreen/goodix_berlin_core.c
++++ b/drivers/input/touchscreen/goodix_berlin_core.c
+@@ -193,6 +193,7 @@ struct goodix_berlin_core {
+ 	const struct goodix_berlin_ic_data *ic_data;
+ 
+ 	/* redwood: contacts held back because they began in the top edge strip */
++	u16 edge_x0[GOODIX_BERLIN_MAX_TOUCH];
+ 	u16 edge_y0[GOODIX_BERLIN_MAX_TOUCH];
+ 	u8 edge_frames[GOODIX_BERLIN_MAX_TOUCH];
+ 	unsigned long edge_held;
+@@ -487,20 +488,26 @@ static int goodix_berlin_get_remaining_contacts(struct goodix_berlin_core *cd,
+  * redwood: with a charger in, the chip reports ghost contacts on the top sensor
+  * row (y 40-52 px, mostly beside the camera hole). They stay on that row or
+  * jump down within 4 frames; a real pull-down keeps moving. A contact that
+- * starts in the top strip is reported only after 5 frames and 100 px of
+- * downward travel. Nothing on the panel's top 6 mm takes taps in portrait.
++ * starts in the top strip is reported only after 5 frames and 60 px of
++ * downward travel, first at its start point so SystemUI sees a status bar
++ * pull. Nothing on the panel's top 6 mm takes taps in portrait.
+  */
+ #define GOODIX_BERLIN_EDGE_Y		600	/* 60 px, raw units are 0.1 px */
+-#define GOODIX_BERLIN_EDGE_TRAVEL	1000
++#define GOODIX_BERLIN_EDGE_TRAVEL	600
+ #define GOODIX_BERLIN_EDGE_FRAMES	5
+ 
+-static bool goodix_berlin_edge_hold(struct goodix_berlin_core *cd, u8 id, u16 y)
++/* true: hold the contact back; *start: report it at its start point */
++static bool goodix_berlin_edge_hold(struct goodix_berlin_core *cd, u8 id,
++				    u16 x, u16 y, bool *start)
+ {
++	*start = false;
++
+ 	if (!test_bit(id, &cd->edge_seen)) {
+ 		/* new contact */
+ 		if (y >= GOODIX_BERLIN_EDGE_Y)
+ 			return false;
+ 		__set_bit(id, &cd->edge_held);
++		cd->edge_x0[id] = x;
+ 		cd->edge_y0[id] = y;
+ 		cd->edge_frames[id] = 0;
+ 	}
+@@ -513,6 +520,7 @@ static bool goodix_berlin_edge_hold(struct goodix_berlin_core *cd, u8 id, u16 y)
+ 	if (cd->edge_frames[id] >= GOODIX_BERLIN_EDGE_FRAMES &&
+ 	    y >= cd->edge_y0[id] + GOODIX_BERLIN_EDGE_TRAVEL) {
+ 		__clear_bit(id, &cd->edge_held);
++		*start = true;
+ 		return false;
+ 	}
+ 
+@@ -522,7 +530,7 @@ static bool goodix_berlin_edge_hold(struct goodix_berlin_core *cd, u8 id, u16 y)
+ static void goodix_berlin_report_state(struct goodix_berlin_core *cd, int n)
+ {
+ 	unsigned long seen = 0;
+-	bool held;
++	bool held, start;
+ 	struct goodix_berlin_touch *touch_data =
+ 			(struct goodix_berlin_touch *)cd->event.data;
+ 	struct goodix_berlin_touch *t;
+@@ -546,7 +554,8 @@ static void goodix_berlin_report_state(struct goodix_berlin_core *cd, int n)
+ 		}
+ 
+ 		__set_bit(id, &seen);
+-		held = goodix_berlin_edge_hold(cd, id, __le16_to_cpu(t->y));
++		held = goodix_berlin_edge_hold(cd, id, __le16_to_cpu(t->x),
++					       __le16_to_cpu(t->y), &start);
+ 		__set_bit(id, &cd->edge_seen);
+ 		if (held)
+ 			continue;
+@@ -554,9 +563,14 @@ static void goodix_berlin_report_state(struct goodix_berlin_core *cd, int n)
+ 		input_mt_slot(cd->input_dev, id);
+ 		input_mt_report_slot_state(cd->input_dev, MT_TOOL_FINGER, true);
+ 
+-		touchscreen_report_pos(cd->input_dev, &cd->props,
+-				       __le16_to_cpu(t->x), __le16_to_cpu(t->y),
+-				       true);
++		if (start)
++			touchscreen_report_pos(cd->input_dev, &cd->props,
++					       cd->edge_x0[id], cd->edge_y0[id],
++					       true);
++		else
++			touchscreen_report_pos(cd->input_dev, &cd->props,
++					       __le16_to_cpu(t->x),
++					       __le16_to_cpu(t->y), true);
+ 		input_report_abs(cd->input_dev, ABS_MT_TOUCH_MAJOR,
+ 				 __le16_to_cpu(t->w));
+ 	}
+-- 
+2.56.1
+

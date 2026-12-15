@@ -1,0 +1,157 @@
+diff --git a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
+index 8ef59758d..6c3f70b43 100644
+--- a/drivers/firmware/qcom/qcom_scm.c
++++ b/drivers/firmware/qcom/qcom_scm.c
+@@ -2215,6 +2215,125 @@ int qcom_scm_qtee_callback_response(phys_addr_t buf, size_t buf_size,
+ }
+ EXPORT_SYMBOL(qcom_scm_qtee_callback_response);
+ 
++/*
++ * redwood: entry points used by the downstream securemsm modules (SMCInvoke,
++ * QSEECom). Same SMC ids and argument layout as the Qualcomm 6.12 vendor
++ * kernel. Difference: qcom_scm_call() here retries QCOM_SCM_V2_EBUSY itself
++ * (the vendor "noretry" variant does not exist in mainline), and the SMC
++ * lock is always taken (no multicall).
++ */
++static int redwood_scm_smcinvoke(u32 cmd, u32 nargs, phys_addr_t in_buf,
++				 size_t in_buf_size, phys_addr_t out_buf,
++				 size_t out_buf_size, int32_t *result,
++				 u64 *response_type, unsigned int *data)
++{
++	struct qcom_scm_desc desc = {
++		.svc = QCOM_SCM_SVC_SMCINVOKE,
++		.cmd = cmd,
++		.owner = ARM_SMCCC_OWNER_TRUSTED_OS,
++	};
++	struct qcom_scm_res res = {};
++	int ret;
++
++	if (!__scm)
++		return -ENODEV;
++
++	if (nargs == 4) {
++		desc.args[0] = in_buf;
++		desc.args[1] = in_buf_size;
++		desc.args[2] = out_buf;
++		desc.args[3] = out_buf_size;
++		desc.arginfo = QCOM_SCM_ARGS(4, QCOM_SCM_RW, QCOM_SCM_VAL,
++					     QCOM_SCM_RW, QCOM_SCM_VAL);
++	} else {
++		desc.args[0] = out_buf;
++		desc.args[1] = out_buf_size;
++		desc.arginfo = QCOM_SCM_ARGS(2, QCOM_SCM_RW, QCOM_SCM_VAL);
++	}
++
++	ret = qcom_scm_call(__scm->dev, &desc, &res);
++
++	if (result)
++		*result = res.result[1];
++	if (response_type)
++		*response_type = res.result[0];
++	if (data)
++		*data = res.result[2];
++
++	return ret;
++}
++
++int qcom_scm_invoke_smc_legacy(phys_addr_t in_buf, size_t in_buf_size,
++			       phys_addr_t out_buf, size_t out_buf_size,
++			       int32_t *result, u64 *response_type,
++			       unsigned int *data)
++{
++	return redwood_scm_smcinvoke(QCOM_SCM_SMCINVOKE_INVOKE_LEGACY, 4,
++				     in_buf, in_buf_size, out_buf,
++				     out_buf_size, result, response_type,
++				     data);
++}
++EXPORT_SYMBOL_GPL(qcom_scm_invoke_smc_legacy);
++
++int qcom_scm_invoke_smc(phys_addr_t in_buf, size_t in_buf_size,
++			phys_addr_t out_buf, size_t out_buf_size,
++			int32_t *result, u64 *response_type,
++			unsigned int *data)
++{
++	return redwood_scm_smcinvoke(QCOM_SCM_SMCINVOKE_INVOKE, 4, in_buf,
++				     in_buf_size, out_buf, out_buf_size,
++				     result, response_type, data);
++}
++EXPORT_SYMBOL_GPL(qcom_scm_invoke_smc);
++
++int qcom_scm_invoke_callback_response(phys_addr_t out_buf,
++				      size_t out_buf_size, int32_t *result,
++				      u64 *response_type, unsigned int *data)
++{
++	return redwood_scm_smcinvoke(QCOM_SCM_SMCINVOKE_CB_RSP, 2, 0, 0,
++				     out_buf, out_buf_size, result,
++				     response_type, data);
++}
++EXPORT_SYMBOL_GPL(qcom_scm_invoke_callback_response);
++
++/* Layout must match struct qseecom_scm_desc in soc/qcom/qseecom_scm.h. */
++struct qseecom_scm_desc {
++	u32 arginfo;
++	u64 args[MAX_QCOM_SCM_ARGS];
++	u64 ret[MAX_QCOM_SCM_RETS];
++};
++
++/*
++ * @retry is accepted for source compatibility; see the comment above about
++ * the EBUSY retry in qcom_scm_call().
++ */
++int qcom_scm_qseecom_call(u32 cmd_id, struct qseecom_scm_desc *desc,
++			  bool retry)
++{
++	struct qcom_scm_desc _desc = {
++		.svc = (cmd_id & 0xff00) >> 8,
++		.cmd = cmd_id & 0xff,
++		.owner = (cmd_id & 0x3f000000) >> 24,
++		.arginfo = desc->arginfo,
++	};
++	struct qcom_scm_res res = {};
++	int ret, i;
++
++	if (!__scm)
++		return -ENODEV;
++
++	for (i = 0; i < MAX_QCOM_SCM_ARGS; i++)
++		_desc.args[i] = desc->args[i];
++
++	ret = qcom_scm_call(__scm->dev, &_desc, &res);
++
++	for (i = 0; i < MAX_QCOM_SCM_RETS; i++)
++		desc->ret[i] = res.result[i];
++
++	return ret;
++}
++EXPORT_SYMBOL_GPL(qcom_scm_qseecom_call);
++
+ static void qcom_scm_qtee_free(void *data)
+ {
+ 	struct platform_device *qtee_dev = data;
+diff --git a/include/linux/firmware/qcom/qcom_scm.h b/include/linux/firmware/qcom/qcom_scm.h
+index 991b3f25e..19693ae6d 100644
+--- a/include/linux/firmware/qcom/qcom_scm.h
++++ b/include/linux/firmware/qcom/qcom_scm.h
+@@ -183,4 +183,22 @@ int qcom_scm_qtee_invoke_smc(phys_addr_t inbuf, size_t inbuf_size,
+ int qcom_scm_qtee_callback_response(phys_addr_t buf, size_t buf_size,
+ 				    u64 *result, u64 *response_type);
+ 
++/* redwood: downstream securemsm (SMCInvoke) entry points */
++int qcom_scm_invoke_smc_legacy(phys_addr_t in_buf, size_t in_buf_size,
++			       phys_addr_t out_buf, size_t out_buf_size,
++			       int32_t *result, u64 *response_type,
++			       unsigned int *data);
++int qcom_scm_invoke_smc(phys_addr_t in_buf, size_t in_buf_size,
++			phys_addr_t out_buf, size_t out_buf_size,
++			int32_t *result, u64 *response_type,
++			unsigned int *data);
++int qcom_scm_invoke_callback_response(phys_addr_t out_buf,
++				      size_t out_buf_size, int32_t *result,
++				      u64 *response_type, unsigned int *data);
++
++/* redwood: downstream QSEECom call; struct is in soc/qcom/qseecom_scm.h */
++struct qseecom_scm_desc;
++int qcom_scm_qseecom_call(u32 cmd_id, struct qseecom_scm_desc *desc,
++			  bool retry);
++
+ #endif

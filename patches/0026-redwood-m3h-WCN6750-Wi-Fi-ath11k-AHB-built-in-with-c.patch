@@ -1,0 +1,50 @@
+From 948fa092efa792e3c8af8b1f5554746a3fa48e7b Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Wed, 28 Oct 2026 21:01:57 +0300
+Subject: [PATCH 026/180] redwood m3h: WCN6750 Wi-Fi (ath11k AHB, built in with
+ cfg80211/mac80211/rfkill)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 423e18f5c6a1bf6fad2ab978d140b0acb6f1c204)
+---
+ arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts |  5 +++++
+ arch/arm64/configs/redwood_m3b.fragment            | 10 ++++++++++
+ 2 files changed, 15 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index ea2c7bce4f7e4..8c800a195a558 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -258,6 +258,11 @@ vol_up_n: vol-up-n-state {
+ 	};
+ };
+ 
++/* m3h: WCN6750 Wi-Fi (ath11k_ahb) on top of WPSS; board data from the initramfs. */
++&wifi {
++	status = "okay";
++};
++
+ &uart5 {
+ 	status = "okay";
+ };
+diff --git a/arch/arm64/configs/redwood_m3b.fragment b/arch/arm64/configs/redwood_m3b.fragment
+index 3d1061cfeb6a4..5802bfd0bbc21 100644
+--- a/arch/arm64/configs/redwood_m3b.fragment
++++ b/arch/arm64/configs/redwood_m3b.fragment
+@@ -35,3 +35,13 @@ CONFIG_QCOM_Q6V5_PAS=y
+ # m3f: sysmon/SSR need QMI over QRTR (AF_QIPCRTR) or the PAS probe fails "failed to initialize qmi handle"
+ CONFIG_QRTR=y
+ CONFIG_QRTR_SMD=y
++
++# m3h: Wi-Fi (WCN6750 via ath11k AHB)
++CONFIG_RFKILL=y
++CONFIG_CRYPTO_MICHAEL_MIC=y
++CONFIG_WLAN=y
++CONFIG_CFG80211=y
++CONFIG_MAC80211=y
++CONFIG_WLAN_VENDOR_ATH=y
++CONFIG_ATH11K=y
++CONFIG_ATH11K_AHB=y
+-- 
+2.56.1
+

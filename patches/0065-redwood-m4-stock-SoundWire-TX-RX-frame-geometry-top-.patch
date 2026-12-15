@@ -1,0 +1,53 @@
+From 7b0a05cc077cf740ed3b9568f944cba849412393 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 30 Oct 2026 19:04:44 +0300
+Subject: [PATCH 065/180] redwood m4: stock SoundWire TX/RX frame geometry (top
+ mic + headphones)
+
+Mainline sc7280.dtsi SWR masters use mainline frame geometry (TX si 1/3/3),
+stock Xiaomi uses lahaina-port-config.h tx_frame_params_default (Xiaomi
+variant): si 7/7/7, off1 1/0/5. The m3m swap tests proved the mic and WCD are
+fine and only master ports 2/3 carry no data, so the geometry was the missing
+piece: master port 3 needs the stock slot si7/off1=5 where ADC4 (top mic,
+AMIC5) lives on WCD DP2. qcom,tx-port-mapping becomes <1 3 2 4> to pair DP2
+with master port 3. RX gets stock rx_frame_params_default si {3,31,31,7,0}
+(headphone path candidate fix).
+
+(cherry picked from commit 9266769aec48cad0c858a1a123920bd1854b3b8a)
+---
+ arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 6b71328d395ad..4030d27343c46 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -1275,6 +1275,8 @@ &lpass_tx_swr_data {
+ /* stock wcd938x-rx-slave 0x0d 0x1170224 / tx-slave 0x0d 0x1170223 */
+ &swr0 {
+ 	status = "okay";
++	/* m4: stock rx_frame_params_default si {3,31,31,7,0}, lahaina-port-config.h */
++	qcom,ports-sinterval-low = /bits/ 8 <0x03 0x1f 0x1f 0x07 0x00>;
+ 
+ 	wcd_rx: codec@0,4 {
+ 		compatible = "sdw20217010d00";
+@@ -1285,11 +1287,15 @@ wcd_rx: codec@0,4 {
+ 
+ &swr1 {
+ 	status = "okay";
++	/* m4: stock tx_frame_params_default (Xiaomi) si/off1, lahaina-port-config.h */
++	qcom,ports-sinterval-low = /bits/ 8 <0x07 0x07 0x07>;
++	qcom,ports-offset1 = /bits/ 8 <0x01 0x00 0x05>;
+ 
+ 	wcd_tx: codec@0,3 {
+ 		compatible = "sdw20217010d00";
+ 		reg = <0 3>;
+-		qcom,tx-port-mapping = <1 2 3 4>;
++		/* m4: stock pairing: ADC4 on WCD DP2 -> master port 3 (si7/off1=5) */
++		qcom,tx-port-mapping = <1 3 2 4>;
+ 	};
+ };
+ 
+-- 
+2.56.1
+

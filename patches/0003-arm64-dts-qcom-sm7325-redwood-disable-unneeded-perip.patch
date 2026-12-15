@@ -1,0 +1,299 @@
+From cbc1f5a0416651df86c121c398108c3a3bea3d90 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 16 Oct 2026 20:04:40 +0300
+Subject: [PATCH 003/180] arm64: dts: qcom: sm7325-redwood: disable unneeded
+ peripherals for milestone 1
+
+Explicitly disable non-essential hardware subsystems to keep the Device
+Tree minimal and prevent driver probe attempts against hardware/firmware:
+- Remoteprocs and SMP2P nodes (ADSP, CDSP, MPSS, WPSS)
+- Audio / LPASS subsystems including lpasscc@3000000
+- GPU, GMU, Adreno SMMU, and GPU clock controller
+- Display (MDSS/MDP), video (Venus), and camera (CAMSS) controllers
+- Storage (UFS, SDHC) and crypto engines
+- BWMON, CPUFreq HW, CoreSight debug, thermal sensors, and AOSS reset
+- Non-essential PMIC subnodes (PON, VADC, SDAM nvram, temp alarm)
+
+(cherry picked from commit 1bcbe264972f92d6fd36a91b29259b986eb93285)
+---
+ .../boot/dts/qcom/sm7325-xiaomi-redwood.dts   | 260 ++++++++++++++++++
+ 1 file changed, 260 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 9979d8648685b..8a1c61e923241 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -34,6 +34,26 @@ aliases {
+ 		serial0 = &uart5;
+ 	};
+ 
++	smp2p-adsp {
++		status = "disabled";
++	};
++
++	smp2p-cdsp {
++		status = "disabled";
++	};
++
++	smp2p-mpss {
++		status = "disabled";
++	};
++
++	smp2p-wpss {
++		status = "disabled";
++	};
++
++	reboot-mode {
++		status = "disabled";
++	};
++
+ 	chosen {
+ 		#address-cells = <2>;
+ 		#size-cells = <2>;
+@@ -445,3 +465,243 @@ &usb_1_hsphy {
+ 	vdda33-supply = <&vdd_a_usbhs_3p1>;
+ 	status = "okay";
+ };
++
++/* Keep unneeded subsystems disabled for milestone-1 */
++&adreno_smmu {
++	status = "disabled";
++};
++
++&aoss_reset {
++	status = "disabled";
++};
++
++&camcc {
++	status = "disabled";
++};
++
++&camss {
++	status = "disabled";
++};
++
++&cpufreq_hw {
++	status = "disabled";
++};
++
++&crypto {
++	status = "disabled";
++};
++
++&cryptobam {
++	status = "disabled";
++};
++
++&dispcc {
++	status = "disabled";
++};
++
++&epss_l3 {
++	status = "disabled";
++};
++
++&gmu {
++	status = "disabled";
++};
++
++&gpu {
++	status = "disabled";
++};
++
++&gpucc {
++	status = "disabled";
++};
++
++&ice {
++	status = "disabled";
++};
++
++&lpass_ag_noc {
++	status = "disabled";
++};
++
++&lpass_aon {
++	status = "disabled";
++};
++
++&lpass_audiocc {
++	status = "disabled";
++};
++
++&lpass_core {
++	status = "disabled";
++};
++
++&lpass_hm {
++	status = "disabled";
++};
++
++&lpass_rx_macro {
++	status = "disabled";
++};
++
++&lpass_tlmm {
++	status = "disabled";
++};
++
++&lpass_tx_macro {
++	status = "disabled";
++};
++
++&lpass_va_macro {
++	status = "disabled";
++};
++
++&lpass_wsa_macro {
++	status = "disabled";
++};
++
++&lpasscc {
++	/* Low Power Audio Subsystem clock controller / remoteproc@3000000 */
++	status = "disabled";
++};
++
++&mdss {
++	status = "disabled";
++};
++
++&mdss_mdp {
++	status = "disabled";
++};
++
++&pm7325_temp_alarm {
++	status = "disabled";
++};
++
++&pm8350b_temp_alarm {
++	status = "disabled";
++};
++
++&pm8350c_temp_alarm {
++	status = "disabled";
++};
++
++&pmk8350_pon {
++	status = "disabled";
++};
++
++&pmk8350_sdam_1 {
++	status = "disabled";
++};
++
++&pmk8350_sdam_2 {
++	status = "disabled";
++};
++
++&pmk8350_sdam_5 {
++	status = "disabled";
++};
++
++&pmk8350_sdam_13 {
++	status = "disabled";
++};
++
++&pmk8350_sdam_14 {
++	status = "disabled";
++};
++
++&pmk8350_sdam_21 {
++	status = "disabled";
++};
++
++&pmk8350_sdam_22 {
++	status = "disabled";
++};
++
++&pmk8350_sdam_23 {
++	status = "disabled";
++};
++
++&pmk8350_sdam_41 {
++	status = "disabled";
++};
++
++&pmk8350_sdam_46 {
++	status = "disabled";
++};
++
++&pmk8350_vadc {
++	status = "disabled";
++};
++
++&qfprom {
++	status = "disabled";
++};
++
++&remoteproc_adsp {
++	status = "disabled";
++};
++
++&remoteproc_cdsp {
++	status = "disabled";
++};
++
++&remoteproc_mpss {
++	status = "disabled";
++};
++
++&remoteproc_wpss {
++	status = "disabled";
++};
++
++&rng {
++	status = "disabled";
++};
++
++&sdhc_1 {
++	status = "disabled";
++};
++
++&sdhc_2 {
++	status = "disabled";
++};
++
++&soc {
++	dma@117f000 {
++		status = "disabled";
++	};
++
++	pmu@9091000 {
++		status = "disabled";
++	};
++
++	pmu@90b6400 {
++		status = "disabled";
++	};
++
++	sram@c3f0000 {
++		status = "disabled";
++	};
++};
++
++&tsens0 {
++	status = "disabled";
++};
++
++&tsens1 {
++	status = "disabled";
++};
++
++&ufs_mem_hc {
++	status = "disabled";
++};
++
++&ufs_mem_phy {
++	status = "disabled";
++};
++
++&venus {
++	status = "disabled";
++};
++
++&videocc {
++	status = "disabled";
++};
+-- 
+2.56.1
+

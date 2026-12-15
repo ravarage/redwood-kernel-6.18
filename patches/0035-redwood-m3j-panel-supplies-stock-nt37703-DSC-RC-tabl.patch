@@ -1,0 +1,85 @@
+From cd82f39ec43d1d044c52065834ab1a319ba7cee1 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Thu, 29 Oct 2026 18:37:29 +0300
+Subject: [PATCH 035/180] redwood m3j: panel supplies stock nt37703 DSC RC
+ table, msm keeps panel RC tables
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 5ab717f0431d37ed60f568ac48b230e65263a4d5)
+---
+ drivers/gpu/drm/msm/dsi/dsi_host.c               | 10 ++++++++++
+ drivers/gpu/drm/panel/panel-xiaomi-redwood-m20.c | 16 ++++++++++++++++
+ 2 files changed, 26 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
+index 2634777fd016d..f7ea95454c2aa 100644
+--- a/drivers/gpu/drm/msm/dsi/dsi_host.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
+@@ -1861,6 +1861,7 @@ static int dsi_host_parse_lane_data(struct msm_dsi_host *msm_host,
+ 
+ static int dsi_populate_dsc_params(struct msm_dsi_host *msm_host, struct drm_dsc_config *dsc)
+ {
++	struct drm_dsc_rc_range_parameters panel_rc[DSC_NUM_BUF_RANGES];
+ 	int ret;
+ 
+ 	if (dsc->bits_per_pixel & 0xf) {
+@@ -1892,6 +1893,12 @@ static int dsi_populate_dsc_params(struct msm_dsi_host *msm_host, struct drm_dsc
+ 	drm_dsc_set_const_params(dsc);
+ 	drm_dsc_set_rc_buf_thresh(dsc);
+ 
++	/*
++	 * redwood m3j: a panel may supply its own RC range table (downstream
++	 * per-panel tables, e.g. Xiaomi nt37703); keep it over the generic one.
++	 */
++	memcpy(panel_rc, dsc->rc_range_params, sizeof(panel_rc));
++
+ 	/* DPU supports only pre-SCR panels */
+ 	ret = drm_dsc_setup_rc_params(dsc, DRM_DSC_1_1_PRE_SCR);
+ 	if (ret) {
+@@ -1899,6 +1906,9 @@ static int dsi_populate_dsc_params(struct msm_dsi_host *msm_host, struct drm_dsc
+ 		return ret;
+ 	}
+ 
++	if (panel_rc[DSC_NUM_BUF_RANGES - 1].range_max_qp)
++		memcpy(dsc->rc_range_params, panel_rc, sizeof(panel_rc));
++
+ 	/*
+ 	 * redwood m3j: DSC 1.2 first_line_bpg_offset (spec E.5 / downstream SDE):
+ 	 * 12 + floor(0.09 * min(34, slice_height - 8)). The 1.1 table gives 12; the
+diff --git a/drivers/gpu/drm/panel/panel-xiaomi-redwood-m20.c b/drivers/gpu/drm/panel/panel-xiaomi-redwood-m20.c
+index 40ac5ffc041be..1c13991dfbee3 100644
+--- a/drivers/gpu/drm/panel/panel-xiaomi-redwood-m20.c
++++ b/drivers/gpu/drm/panel/panel-xiaomi-redwood-m20.c
+@@ -39,6 +39,17 @@ static const struct regulator_bulk_data xiaomi_m20_supplies[] = {
+ 	{ .supply = "vdd" },
+ };
+ 
++/*
++ * Downstream sde_dsc_helper.c uses Novatek nt37703 RC tables for panel id
++ * 0x4D3230003602 (this panel); row DSC_V12_444_10BPC_8BPP.
++ */
++static const u8 xiaomi_m20_rc_min_qp[DSC_NUM_BUF_RANGES] = {
++	0, 4, 5, 5, 7, 7, 7, 7, 7, 8, 9, 9, 9, 12, 16 };
++static const u8 xiaomi_m20_rc_max_qp[DSC_NUM_BUF_RANGES] = {
++	8, 8, 9, 10, 11, 11, 11, 12, 13, 14, 14, 15, 15, 16, 17 };
++static const s8 xiaomi_m20_rc_bpg[DSC_NUM_BUF_RANGES] = {
++	2, 0, 0, -2, -4, -6, -8, -8, -8, -10, -10, -10, -12, -12, -12 };
++
+ static inline struct xiaomi_m20 *to_xiaomi_m20(struct drm_panel *panel)
+ {
+ 	return container_of(panel, struct xiaomi_m20, panel);
+@@ -324,6 +335,11 @@ static int xiaomi_m20_probe(struct mipi_dsi_device *dsi)
+ 	ctx->dsc.bits_per_component = 10;
+ 	ctx->dsc.bits_per_pixel = 8 << 4; /* 4 fractional bits */
+ 	ctx->dsc.block_pred_enable = true;
++	for (int i = 0; i < DSC_NUM_BUF_RANGES; i++) {
++		ctx->dsc.rc_range_params[i].range_min_qp = xiaomi_m20_rc_min_qp[i];
++		ctx->dsc.rc_range_params[i].range_max_qp = xiaomi_m20_rc_max_qp[i];
++		ctx->dsc.rc_range_params[i].range_bpg_offset = xiaomi_m20_rc_bpg[i] & 0x3f;
++	}
+ 
+ 	ret = mipi_dsi_attach(dsi);
+ 	if (ret < 0) {
+-- 
+2.56.1
+

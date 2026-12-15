@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+#include <dt-bindings/clock/qcom,rpmh.h>
+
+&soc {
+	hwkm@10c0000 {
+		compatible = "qcom,hwkm";
+		reg = <0 0x010c0000 0 0x9000>;
+		reg-names = "km_master";
+		clocks = <&rpmhcc RPMH_HWKM_CLK>;
+		clock-names = "km_clk_src";
+		qcom,enable-hwkm-clk;
+		qcom,op-freq-hz = <75000000>;
+	};
+};

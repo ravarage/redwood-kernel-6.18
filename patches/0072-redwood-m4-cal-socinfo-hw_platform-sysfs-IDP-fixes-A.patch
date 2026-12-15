@@ -1,0 +1,60 @@
+From af40b512ea705b123a6642636e623117b96aee16 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 31 Oct 2026 09:07:00 +0300
+Subject: [PATCH 072/180] redwood m4-cal: socinfo hw_platform sysfs = IDP
+ (fixes ACDB loader board_type)
+
+libacdbloader reads /sys/devices/soc0/hw_platform to pick
+/vendor/etc/acdbdata/<board_type>/ and logs 'Couldn't open hw_platform'
+without it, failing acdb_loader_init_v4 into the audio.service SEGV loop.
+Export the stock attribute name with the stock value IDP
+(vajra-5.4 socinfo.c hw_platform[HW_PLATFORM_IDP] = "IDP").
+
+Value verified against the stock ROM file layout (not guessed): the
+acdbdata platform dirs are CDP/Forte/HDK/IDP/QRD and redwood's cal files
+are IDP/lahaina-yupikidp-snd-card/IDP_Yupik_*.acdb (card
+lahaina-yupikidp-snd-card); stock DT root compatible is
+"qcom,yupik-idp","qcom,idp" (ref/dts-5.4/redwood-sm7325-overlay.dts:8).
+No stock boot log in logs/ prints the value directly; the MTP fallback
+was not needed.
+
+(cherry picked from commit a386c5037904051e6e86c5ab8ac46338c97210f2)
+---
+ drivers/misc/redwood_socinfo.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/drivers/misc/redwood_socinfo.c b/drivers/misc/redwood_socinfo.c
+index 74628f12375b3..49aa8fef73969 100644
+--- a/drivers/misc/redwood_socinfo.c
++++ b/drivers/misc/redwood_socinfo.c
+@@ -23,6 +23,11 @@
+ #define REDWOOD_HW_PLAT_SUBTYPE	"0"
+ #define REDWOOD_SOC_VENDOR	"Qualcomm"
+ #define REDWOOD_SOC_FOUNDRY	"TSMC"
++/* stock vajra socinfo.c hw_platform[HW_PLATFORM_IDP]: libacdbloader picks
++ * /vendor/etc/acdbdata/<value>/ (stock fs has IDP/lahaina-yupikidp-snd-card
++ * with IDP_Yupik_*.acdb for our lahaina-yupikidp-snd-card; stock DT root
++ * compatible is "qcom,yupik-idp","qcom,idp") */
++#define REDWOOD_HW_PLATFORM	"IDP"
+ 
+ /* sysfs attributes that soc_device_register() does not create itself */
+ #define SOCINFO_ATTR(param, value)					\
+@@ -40,6 +45,7 @@ SOCINFO_ATTR(hw_plat_subtype, REDWOOD_HW_PLAT_SUBTYPE);
+ SOCINFO_ATTR(vendor, REDWOOD_SOC_VENDOR);
+ SOCINFO_ATTR(foundry, REDWOOD_SOC_FOUNDRY);
+ SOCINFO_ATTR(machine_name, REDWOOD_SOC_MACHINE);
++SOCINFO_ATTR(hw_platform, REDWOOD_HW_PLATFORM);
+ 
+ static struct attribute *redwood_soc_attrs[] = {
+ 	&dev_attr_soc_family.attr,
+@@ -48,6 +54,7 @@ static struct attribute *redwood_soc_attrs[] = {
+ 	&dev_attr_vendor.attr,
+ 	&dev_attr_foundry.attr,
+ 	&dev_attr_machine_name.attr,
++	&dev_attr_hw_platform.attr,
+ 	NULL,
+ };
+ 
+-- 
+2.56.1
+

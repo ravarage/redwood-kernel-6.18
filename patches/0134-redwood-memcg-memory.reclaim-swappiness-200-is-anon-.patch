@@ -1,0 +1,54 @@
+From 54be8ed03b6a0da03ddeb32434debfad5eb15235 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 28 Nov 2026 16:31:04 +0300
+Subject: [PATCH 134/180] redwood: memcg memory.reclaim swappiness=200 is
+ anon-only (Android app compaction kept evicting app page cache)
+
+Android 17 CachedAppOptimizer (use_memcg_for_compaction) writes "<memory.current> swappiness=200"
+meaning anon-only; 6.18 needs "max". Measured on final6: Chrome reopen 2178/1556 ms vs 261/285 ms.
+Switch: /sys/module/vmscan/parameters/redwood_memcg_200_anon_only (default 1).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ mm/vmscan.c | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/mm/vmscan.c b/mm/vmscan.c
+index 07023c149719b..82ac0016f87f4 100644
+--- a/mm/vmscan.c
++++ b/mm/vmscan.c
+@@ -8151,6 +8151,20 @@ static const match_table_t tokens = {
+ 	{ MEMORY_RECLAIM_NULL, NULL },
+ };
+ 
++/*
++ * redwood 2026-11-28: Android 17 app compaction (CachedAppOptimizer with use_memcg_for_compaction, ROM release
++ * cp2a) writes "<memory.current> swappiness=200" to the app's memory.reclaim and means anon-only
++ * (system/core/libprocessgroup/task_profiles.cpp: Type::ANON). This kernel only treats "swappiness=max" as
++ * anon-only; 200 still reclaims file folios, so every frozen cached app also lost its own page cache
++ * (base.apk/odex/so) and the next open re-read it from /data. Measured on final6 (logs/swapab-chrome-20261128.txt):
++ * Chrome reopen 2178/1556 ms with 200 vs 261/285 ms with max, file cache 150 MB -> 5 MB vs kept.
++ * With this switch on (default), memcg reclaim with swappiness=200 is anon-only like "max" (5.4 parity: there
++ * the fallback process_madvise path pages out private anon only). Node reclaim is unchanged.
++ * /sys/module/vmscan/parameters/redwood_memcg_200_anon_only = 0 restores upstream behaviour.
++ */
++static bool redwood_memcg_200_anon_only __read_mostly = true;
++module_param(redwood_memcg_200_anon_only, bool, 0644);
++
+ int user_proactive_reclaim(char *buf,
+ 			   struct mem_cgroup *memcg, pg_data_t *pgdat)
+ {
+@@ -8183,6 +8197,10 @@ int user_proactive_reclaim(char *buf,
+ 			if (swappiness < MIN_SWAPPINESS ||
+ 			    swappiness > MAX_SWAPPINESS)
+ 				return -EINVAL;
++			/* redwood: Android's anon compaction asks for 200, see redwood_memcg_200_anon_only */
++			if (memcg && swappiness == MAX_SWAPPINESS &&
++			    READ_ONCE(redwood_memcg_200_anon_only))
++				swappiness = SWAPPINESS_ANON_ONLY;
+ 			break;
+ 		case MEMORY_RECLAIM_SWAPPINESS_MAX:
+ 			swappiness = SWAPPINESS_ANON_ONLY;
+-- 
+2.56.1
+

@@ -1,0 +1,63 @@
+From a89f85445add1848f3490d2423942c66dff82704 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Tue, 17 Nov 2026 20:39:12 +0300
+Subject: [PATCH 101/180] arm64: dts: redwood: touch node also matches the
+ FocalTech FT3680 panel
+
+redwood ships with a Goodix gt9916 or a FocalTech FT3680 touch panel. As on stock 5.4 the single
+SPI touch node carries both compatibles; goodix_berlin fails its ID read on FT3680 units and
+focaltech_touch.ko binds. Stock FT3680 values; no focaltech,avdd-gpio (tlmm 107 is ts_avdd,
+which the driver takes as its "avdd" regulator) and no qcom,display-panels (msm_drm registers
+no drm_panel, the lookup would defer forever). iovdd-supply = vreg_l2c_1p8 as stock.
+Verified on a Goodix unit (boot251): goodix-berlin-spi binds, fts_ts idle, touch works.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit cf751851a2fb38deb0421c5ec4a28c85c5531450)
+---
+ .../boot/dts/qcom/sm7325-xiaomi-redwood.dts   | 22 ++++++++++++++++++-
+ 1 file changed, 21 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index d98df60c6c9aa..416db931bc908 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -1056,8 +1056,17 @@ &apps_smmu {
+ &spi13 {
+ 	status = "okay";
+ 
++	/*
++	 * 2026-11-17: redwood ships with either a Goodix (gt9916, brl-d) or a FocalTech FT3680 panel.
++	 * Stock 5.4 uses one node with both compatibles ("goodix,brl-d", "focaltech,3680-spi");
++	 * whichever driver can talk to the chip binds. goodix_berlin fails its ID read on FT3680
++	 * hardware and focaltech_touch.ko (src/touch-6.18) binds instead. FT3680 values are stock
++	 * (ref/audio/rom-live.dts xiaomi_m20_touch@0). No focaltech,avdd-gpio: tlmm 107 belongs to
++	 * ts_avdd, which the FTS driver gets as its "avdd" regulator. No qcom,display-panels: our
++	 * msm_drm does not register drm_panels, so the lookup would defer the probe forever.
++	 */
+ 	touchscreen@0 {
+-		compatible = "goodix,gt9916";
++		compatible = "goodix,gt9916", "focaltech,3680-spi";
+ 		reg = <0>;
+ 		spi-max-frequency = <5000000>;
+ 
+@@ -1075,6 +1084,17 @@ touchscreen@0 {
+ 
+ 		/* stock: keep powered in suspend, sleep command + reset on resume */
+ 		goodix,sleep-enable;
++
++		/* FocalTech FT3680 (focaltech_touch.ko), stock values */
++		iovdd-supply = <&vreg_l2c_1p8>;
++		focaltech,irq-gpio = <&tlmm 81 0>;
++		focaltech,reset-gpio = <&tlmm 105 0>;
++		focaltech,max-touch-number = <10>;
++		focaltech,display-coords = <0 0 10800 24000>;
++		focaltech,super-resolution-factors = <10>;
++		focaltech,touch-range-array = <1 5 10 15 20>;
++		focaltech,touch-def-array = <4 3 3 3>;
++		focaltech,touch-expert-array = <10 15 10 10 20 15 15 10 15 15 20 10>;
+ 	};
+ };
+ 
+-- 
+2.56.1
+

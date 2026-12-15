@@ -1,0 +1,64 @@
+--- a/heaps/qcom_dynamic_page_pool.h
++++ b/heaps/qcom_dynamic_page_pool.h
+@@ -91,7 +91,18 @@
+ 	struct list_head list;
+ 	int vmid;
+ 	prerelease_callback prerelease_callback;
++	/* redwood: jiffies of the last alloc/free through a secure (vmid != 0) pool */
++	unsigned long redwood_last_use;
+ };
++
++/* redwood: keep recently used secure pools away from the shrinker (re-assign costs 6-24 ms/buffer) */
++#define REDWOOD_SECURE_POOL_KEEP_MS 60000
++static inline void redwood_pool_touch(struct dynamic_page_pool *pool)
++{
++	if (pool->vmid)
++		WRITE_ONCE(pool->redwood_last_use, jiffies);
++}
++
+ struct dynamic_page_pool **dynamic_page_pool_create_pools(int vmid,
+ 							  prerelease_callback callback);
+ void dynamic_page_pool_release_pools(struct dynamic_page_pool **pool_list);
+--- a/heaps/qcom_dynamic_page_pool.c
++++ b/heaps/qcom_dynamic_page_pool.c
+@@ -71,6 +71,7 @@
+ {
+ 	BUG_ON(pool->order != compound_order(page));
+ 
++	redwood_pool_touch(pool);
+ 	dynamic_page_pool_add(pool, page);
+ }
+ 
+@@ -96,6 +97,7 @@
+ 	INIT_LIST_HEAD(&pool->high_items);
+ 	pool->gfp_mask = gfp_mask | __GFP_COMP;
+ 	pool->order = order;
++	pool->redwood_last_use = jiffies - msecs_to_jiffies(REDWOOD_SECURE_POOL_KEEP_MS) - 1;
+ 	spin_lock_init(&pool->lock);
+ 
+ 	mutex_lock(&pool_list_lock);
+@@ -229,6 +231,14 @@
+ 
+ 	mutex_lock(&pool_list_lock);
+ 	list_for_each_entry(pool, &pool_list, list) {
++		/*
++		 * redwood: a secure pool used in the last minute belongs to a live protected
++		 * playback; draining it makes the next resolution switch re-assign every
++		 * buffer in TZ (6-24 ms each, visible hitch). Idle secure pools still shrink.
++		 */
++		if (pool->vmid && time_before(jiffies, READ_ONCE(pool->redwood_last_use) +
++					      msecs_to_jiffies(REDWOOD_SECURE_POOL_KEEP_MS)))
++			continue;
+ 		if (only_scan) {
+ 			nr_total += dynamic_page_pool_do_shrink(pool,
+ 								gfp_mask,
+--- a/heaps/qcom_secure_system_heap.c
++++ b/heaps/qcom_secure_system_heap.c
+@@ -240,6 +240,7 @@
+ 			else if (pools[i]->low_count)
+ 				page = dynamic_page_pool_remove(pools[i], false);
+ 			spin_unlock_irqrestore(&pools[i]->lock, flags);
++			redwood_pool_touch(pools[i]);
+ 
+ 			if (!page)
+ 				continue;

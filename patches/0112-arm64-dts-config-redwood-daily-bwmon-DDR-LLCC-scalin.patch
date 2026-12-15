@@ -1,0 +1,84 @@
+From 47d38c6a4dd2aea3f69bfa6a94fb50a8e7f51de2 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Mon, 23 Nov 2026 21:52:12 +0300
+Subject: [PATCH 112/180] arm64: dts/config: redwood daily: bwmon (DDR/LLCC
+ scaling), PMIC temp alarms, HW RNG
+
+Milestone-1 disables found by the daily audit (reports/daily-618-early-workaround-audit-20261123.md).
+libperfmgr's 5.4 bus boosts (cpu-llcc-ddr-bw, cpu-cpu-llcc-bw devfreq) do not exist on 6.18; the
+upstream equivalent is the icc bandwidth monitor on pmu@9091000/pmu@90b6400.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit ac99a14d9b44ce56adedbbca19b32bae69ca9d2f)
+---
+ .../boot/dts/qcom/sm7325-xiaomi-redwood.dts    | 18 ++++++++++++------
+ arch/arm64/configs/redwood_m1.fragment         |  4 ++++
+ 2 files changed, 16 insertions(+), 6 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index e82ca49122fcf..8d0a7309addc0 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -808,15 +808,18 @@ &mdss_dsi_phy {
+ };
+ 
+ &pm7325_temp_alarm {
+-	status = "disabled";
++	/* daily 2026-11-23: PMIC over-temperature protection (stock 5.4 has it); was a milestone-1 disable */
++	status = "okay";
+ };
+ 
+ &pm8350b_temp_alarm {
+-	status = "disabled";
++	/* daily 2026-11-23: PMIC over-temperature protection (stock 5.4 has it); was a milestone-1 disable */
++	status = "okay";
+ };
+ 
+ &pm8350c_temp_alarm {
+-	status = "disabled";
++	/* daily 2026-11-23: PMIC over-temperature protection (stock 5.4 has it); was a milestone-1 disable */
++	status = "okay";
+ };
+ 
+ /* m3b: power key and volume down (resin) on the PMK8350 PON. */
+@@ -906,7 +909,8 @@ &remoteproc_wpss {
+ };
+ 
+ &rng {
+-	status = "disabled";
++	/* daily 2026-11-23: hardware RNG; was a milestone-1 disable */
++	status = "okay";
+ };
+ 
+ &sdhc_1 {
+@@ -938,11 +942,13 @@ dma@117f000 {
+ 	};
+ 
+ 	pmu@9091000 {
+-		status = "disabled";
++		/* daily 2026-11-23: bandwidth monitor -> DDR/LLCC scaling by memory traffic (5.4: bw_hwmon devfreq) */
++		status = "okay";
+ 	};
+ 
+ 	pmu@90b6400 {
+-		status = "disabled";
++		/* daily 2026-11-23: bandwidth monitor -> DDR/LLCC scaling by memory traffic (5.4: bw_hwmon devfreq) */
++		status = "okay";
+ 	};
+ 
+ 	/* RPMh sleep stats (aosd/cxsd/ddr): proves real SoC sleep, read-only */
+diff --git a/arch/arm64/configs/redwood_m1.fragment b/arch/arm64/configs/redwood_m1.fragment
+index b31669ea4032f..9cd9ddd07fd77 100644
+--- a/arch/arm64/configs/redwood_m1.fragment
++++ b/arch/arm64/configs/redwood_m1.fragment
+@@ -106,3 +106,7 @@ CONFIG_QCOM_STATS=y
+ # daily 2026-11-23: reboot reasons (reboot-mode -> PMK8350 SDAM), as stock 5.4
+ CONFIG_NVMEM_SPMI_SDAM=y
+ CONFIG_NVMEM_REBOOT_MODE=y
++# daily 2026-11-23: memory-bus bandwidth monitors and PMIC temperature alarms (milestone-1 leftovers)
++CONFIG_QCOM_ICC_BWMON=y
++CONFIG_QCOM_SPMI_TEMP_ALARM=y
++CONFIG_CRYPTO_DEV_QCOM_RNG=y
+-- 
+2.56.1
+

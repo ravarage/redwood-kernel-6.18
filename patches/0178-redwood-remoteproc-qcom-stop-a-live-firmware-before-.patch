@@ -1,0 +1,56 @@
+From 46178dd0efc9e8e532accd9efbcc3a15780b8a2e Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sun, 13 Dec 2026 23:01:43 +0300
+Subject: [PATCH 178/180] redwood: remoteproc: qcom: stop a live firmware
+ before cutting its power
+
+ath11k (resume timeout) and debugfs report a crash while WPSS still runs.
+The recovery then skipped the stop handshake and went straight to the PAS
+shutdown. The next start timed out (-110) or reset the SoC. Downstream
+subsys_shutdown() sends the stop bit unless the firmware itself crashed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/remoteproc/qcom_q6v5.c | 16 ++++++++++++++--
+ 1 file changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/remoteproc/qcom_q6v5.c b/drivers/remoteproc/qcom_q6v5.c
+index 58d5b85e58cda..0760182ac23de 100644
+--- a/drivers/remoteproc/qcom_q6v5.c
++++ b/drivers/remoteproc/qcom_q6v5.c
+@@ -197,18 +197,30 @@ static irqreturn_t q6v5_stop_interrupt(int irq, void *data)
+  */
+ int qcom_q6v5_request_stop(struct qcom_q6v5 *q6v5, struct qcom_sysmon *sysmon)
+ {
++	unsigned long timeout = 5 * HZ;
++	/*
++	 * A crash that the remote did not report itself (requested by a driver
++	 * or debugfs): it is still running and has to be stopped before its
++	 * power is cut, as the downstream PIL does, with the same 1 s timeout.
++	 */
++	bool alive = q6v5->running && q6v5->rproc->state == RPROC_CRASHED;
+ 	int ret;
+ 
+ 	q6v5->running = false;
+ 
+ 	/* Don't perform SMP2P dance if remote isn't running */
+-	if (q6v5->rproc->state != RPROC_RUNNING || qcom_sysmon_shutdown_acked(sysmon))
++	if ((q6v5->rproc->state != RPROC_RUNNING && !alive) || qcom_sysmon_shutdown_acked(sysmon))
+ 		return 0;
+ 
++	if (alive)
++		timeout = HZ;
++
+ 	qcom_smem_state_update_bits(q6v5->state,
+ 				    BIT(q6v5->stop_bit), BIT(q6v5->stop_bit));
+ 
+-	ret = wait_for_completion_timeout(&q6v5->stop_done, 5 * HZ);
++	ret = wait_for_completion_timeout(&q6v5->stop_done, timeout);
++	if (alive)
++		dev_info(q6v5->dev, "redwood: live firmware %s\n", ret ? "stopped" : "did not stop");
+ 
+ 	qcom_smem_state_update_bits(q6v5->state, BIT(q6v5->stop_bit), 0);
+ 
+-- 
+2.56.1
+

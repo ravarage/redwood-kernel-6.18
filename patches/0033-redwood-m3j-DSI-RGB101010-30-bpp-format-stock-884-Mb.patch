@@ -1,0 +1,74 @@
+From 74fdb70446cae5193a570db3e988010416ccce6f Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Thu, 29 Oct 2026 18:22:51 +0300
+Subject: [PATCH 033/180] redwood m3j: DSI RGB101010 (30 bpp) format: stock 884
+ Mbps link, DST_FORMAT 4
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 96a9c1d48e2ba0183ea2c09d145b5452518ad622)
+---
+ drivers/gpu/drm/msm/dsi/dsi_host.c               | 6 ++++++
+ drivers/gpu/drm/panel/panel-xiaomi-redwood-m20.c | 7 ++++++-
+ include/drm/drm_mipi_dsi.h                       | 4 ++++
+ 3 files changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
+index 3c4a00050a146..9e081d2f5deac 100644
+--- a/drivers/gpu/drm/msm/dsi/dsi_host.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
+@@ -816,6 +816,12 @@ static void dsi_ctrl_enable(struct msm_dsi_host *msm_host,
+ 			DSI_VID_CFG0_BLLP_POWER_STOP;
+ 		data |= DSI_VID_CFG0_TRAFFIC_MODE(dsi_get_traffic_mode(flags));
+ 		data |= DSI_VID_CFG0_DST_FORMAT(dsi_get_vid_fmt(mipi_fmt));
++		/*
++		 * redwood m3j: RGB101010 is DST_FORMAT 4 (3-bit field, bits 4-6) in
++		 * downstream video_mode_format_map; the 2-bit field here cannot hold it.
++		 */
++		if (mipi_fmt == MIPI_DSI_FMT_RGB101010)
++			data = (data & ~(0x7 << 4)) | (0x4 << 4);
+ 		data |= DSI_VID_CFG0_VIRT_CHANNEL(msm_host->channel);
+ 		if (msm_dsi_host_is_wide_bus_enabled(&msm_host->base))
+ 			data |= DSI_VID_CFG0_DATABUS_WIDEN;
+diff --git a/drivers/gpu/drm/panel/panel-xiaomi-redwood-m20.c b/drivers/gpu/drm/panel/panel-xiaomi-redwood-m20.c
+index f7ed7c0a84234..40ac5ffc041be 100644
+--- a/drivers/gpu/drm/panel/panel-xiaomi-redwood-m20.c
++++ b/drivers/gpu/drm/panel/panel-xiaomi-redwood-m20.c
+@@ -295,7 +295,12 @@ static int xiaomi_m20_probe(struct mipi_dsi_device *dsi)
+ 	mipi_dsi_set_drvdata(dsi, ctx);
+ 
+ 	dsi->lanes = 4;
+-	dsi->format = MIPI_DSI_FMT_RGB888;
++	/*
++	 * qcom,mdss-dsi-bpp = <30>: downstream sizes the link for 30 bpp
++	 * (bit clock = h_total_dce * v_total * fps * 30 / lanes = 884 Mbps).
++	 * RGB888 gives only 707 Mbps and the DSI video FIFO overflows.
++	 */
++	dsi->format = MIPI_DSI_FMT_RGB101010;
+ 	/* burst_mode, tx-eot-append (EoT sent), clock lane may drop to LP */
+ 	dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_BURST;
+ 	if (!clk_cont)
+diff --git a/include/drm/drm_mipi_dsi.h b/include/drm/drm_mipi_dsi.h
+index 3aba7b380c8d6..1b25835c87abf 100644
+--- a/include/drm/drm_mipi_dsi.h
++++ b/include/drm/drm_mipi_dsi.h
+@@ -144,6 +144,7 @@ enum mipi_dsi_pixel_format {
+ 	MIPI_DSI_FMT_RGB666,
+ 	MIPI_DSI_FMT_RGB666_PACKED,
+ 	MIPI_DSI_FMT_RGB565,
++	MIPI_DSI_FMT_RGB101010,
+ };
+ 
+ #define DSI_DEV_NAME_SIZE		20
+@@ -244,6 +245,9 @@ static inline int mipi_dsi_pixel_format_to_bpp(enum mipi_dsi_pixel_format fmt)
+ 
+ 	case MIPI_DSI_FMT_RGB565:
+ 		return 16;
++
++	case MIPI_DSI_FMT_RGB101010:
++		return 30;
+ 	}
+ 
+ 	return -EINVAL;
+-- 
+2.56.1
+

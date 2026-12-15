@@ -1,0 +1,150 @@
+From 0fd377c753359814ae59009a1999b0cbd11857be Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 30 Oct 2026 18:51:14 +0300
+Subject: [PATCH 063/180] redwood m4: socinfo stand-in (/sys/devices/soc0 for
+ the QTI audio HAL)
+
+Static redwood_socinfo.c in the redwood_ion style: soc_device_register() with
+soc_id 475 (qcom,msm-id 0x1db, stock vajra soc_id[] name 'YUPIK'), plus the
+stock attribute names soc_family/raw_device_family/hw_plat_subtype/serial_number/
+vendor/foundry/machine_name with the stock getters' placeholder values.
+CONFIG_REDWOOD_SOCINFO=y.
+
+(cherry picked from commit e3a4ae9059fd20d3b0ec5a4bd0387c7214a1818e)
+---
+ arch/arm64/configs/redwood_m4.fragment |  2 +
+ drivers/misc/Kconfig                   |  7 +++
+ drivers/misc/Makefile                  |  1 +
+ drivers/misc/redwood_socinfo.c         | 83 ++++++++++++++++++++++++++
+ 4 files changed, 93 insertions(+)
+ create mode 100644 drivers/misc/redwood_socinfo.c
+
+diff --git a/arch/arm64/configs/redwood_m4.fragment b/arch/arm64/configs/redwood_m4.fragment
+index 867b3b3efed05..97686807c2dc2 100644
+--- a/arch/arm64/configs/redwood_m4.fragment
++++ b/arch/arm64/configs/redwood_m4.fragment
+@@ -25,3 +25,5 @@ CONFIG_IR_SPI=y
+ CONFIG_NFC_QTI_I2C=y
+ # Haptics: awinic hv (stock techpack/vibrator/hv_haptics, aw869x+aw8692x)
+ CONFIG_AWINIC_VIBRATOR=y
++# socinfo stand-in: /sys/devices/soc0 for the QTI audio HAL
++CONFIG_REDWOOD_SOCINFO=y
+diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+index beb4c9606a83a..b0708d1bfda99 100644
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -681,6 +681,13 @@ config REDWOOD_WLAN_CTRL
+ 	help
+ 	  Accepts the driver on/off writes of the Qualcomm Wi-Fi HAL when ath11k drives the chip.
+ 
++config REDWOOD_SOCINFO
++	bool "redwood: /sys/devices/soc0 stand-in for the ROM HALs"
++	depends on SOC_BUS
++	help
++	  Static socinfo (soc_id 475 = YUPIK from the stock name table) so the
++	  HALs that read /sys/devices/soc0/* come up on the test kernel.
++
+ source "drivers/misc/c2port/Kconfig"
+ source "drivers/misc/eeprom/Kconfig"
+ source "drivers/misc/cb710/Kconfig"
+diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+index dabd313ed6ed3..abb33084a38c6 100644
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -80,3 +80,4 @@ obj-$(CONFIG_PKVM_SMC_FILTER)	+= pkvm-smc/
+ obj-$(CONFIG_PKVM_IOMMU_TEMPLATE)  += pkvm-iommu-temp/
+ obj-$(CONFIG_REDWOOD_ION)	+= redwood_ion.o
+ obj-$(CONFIG_REDWOOD_WLAN_CTRL)	+= redwood_wlan.o
++obj-$(CONFIG_REDWOOD_SOCINFO)	+= redwood_socinfo.o
+diff --git a/drivers/misc/redwood_socinfo.c b/drivers/misc/redwood_socinfo.c
+new file mode 100644
+index 0000000000000..74628f12375b3
+--- /dev/null
++++ b/drivers/misc/redwood_socinfo.c
+@@ -0,0 +1,83 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * redwood m4: /sys/devices/soc0 for the ROM's HALs. The QTI audio HAL blocks
++ * on the socinfo sysfs (ro.vendor.qti.soc_name never sets) and logs
++ * "Cannot open soc id file" without /sys/devices/soc0/soc_id. The stock SMEM
++ * socinfo (vajra-5.4 drivers/soc/qcom/socinfo.c) needs SMEM this kernel does
++ * not map, so this is a static stand-in with the values the DT and the stock
++ * tables give: qcom,msm-id = <0x1db ...> is soc id 475, which vajra's
++ * soc_id[] names "YUPIK". The other names match the stock sysfs attributes;
++ * the numeric/string values are the obvious placeholders of the stock
++ * getters (vajra prints 0 / 0x0 / "0x0" when SMEM is absent).
++ */
++#include <linux/init.h>
++#include <linux/module.h>
++#include <linux/sys_soc.h>
++
++#define REDWOOD_SOC_ID		"475"
++#define REDWOOD_SOC_MACHINE	"YUPIK"
++#define REDWOOD_SOC_FAMILY	"QTA"
++#define REDWOOD_SOC_REVISION	"0.0"
++#define REDWOOD_SOC_SERIAL	"0x0"
++#define REDWOOD_RAW_DEVICE_FAMILY "0x0"
++#define REDWOOD_HW_PLAT_SUBTYPE	"0"
++#define REDWOOD_SOC_VENDOR	"Qualcomm"
++#define REDWOOD_SOC_FOUNDRY	"TSMC"
++
++/* sysfs attributes that soc_device_register() does not create itself */
++#define SOCINFO_ATTR(param, value)					\
++	static ssize_t param##_show(struct device *dev,			\
++				    struct device_attribute *attr,	\
++				    char *buf)				\
++	{								\
++		return sysfs_emit(buf, "%s\n", value);			\
++	}								\
++	static DEVICE_ATTR(param, 0444, param##_show, NULL)
++
++SOCINFO_ATTR(soc_family, REDWOOD_SOC_FAMILY);
++SOCINFO_ATTR(raw_device_family, REDWOOD_RAW_DEVICE_FAMILY);
++SOCINFO_ATTR(hw_plat_subtype, REDWOOD_HW_PLAT_SUBTYPE);
++SOCINFO_ATTR(vendor, REDWOOD_SOC_VENDOR);
++SOCINFO_ATTR(foundry, REDWOOD_SOC_FOUNDRY);
++SOCINFO_ATTR(machine_name, REDWOOD_SOC_MACHINE);
++
++static struct attribute *redwood_soc_attrs[] = {
++	&dev_attr_soc_family.attr,
++	&dev_attr_raw_device_family.attr,
++	&dev_attr_hw_plat_subtype.attr,
++	&dev_attr_vendor.attr,
++	&dev_attr_foundry.attr,
++	&dev_attr_machine_name.attr,
++	NULL,
++};
++
++static const struct attribute_group redwood_soc_attr_group = {
++	.attrs = redwood_soc_attrs,
++};
++
++/* soc core adds soc_id, serial_number, family, machine and revision */
++static struct soc_device_attribute redwood_soc_attr = {
++	.machine = REDWOOD_SOC_MACHINE,
++	.family = REDWOOD_SOC_FAMILY,
++	.revision = REDWOOD_SOC_REVISION,
++	.serial_number = REDWOOD_SOC_SERIAL,
++	.soc_id = REDWOOD_SOC_ID,
++	.custom_attr_group = &redwood_soc_attr_group,
++};
++
++static struct soc_device *redwood_soc_dev;
++
++static int __init redwood_socinfo_init(void)
++{
++	redwood_soc_dev = soc_device_register(&redwood_soc_attr);
++	if (IS_ERR(redwood_soc_dev))
++		return PTR_ERR(redwood_soc_dev);
++
++	pr_info("redwood socinfo: soc0 soc_id=%s machine=%s\n",
++		REDWOOD_SOC_ID, REDWOOD_SOC_MACHINE);
++	return 0;
++}
++module_init(redwood_socinfo_init);
++
++MODULE_DESCRIPTION("redwood: static /sys/devices/soc0 stand-in");
++MODULE_LICENSE("GPL");
+-- 
+2.56.1
+

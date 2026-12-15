@@ -1,0 +1,202 @@
+From c8b7b269313694325e91141b53912c956aa21e74 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 30 Oct 2026 15:11:42 +0300
+Subject: [PATCH 058/180] redwood m4: /dev/ion on dma-buf heaps for the ROM
+ gralloc
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit c05424bd9d5181022d226d1d56fc4e3d3d2bb893)
+---
+ arch/arm64/configs/redwood_m4.fragment |   2 +
+ drivers/misc/Kconfig                   |   6 ++
+ drivers/misc/Makefile                  |   1 +
+ drivers/misc/redwood_ion.c             | 141 +++++++++++++++++++++++++
+ 4 files changed, 150 insertions(+)
+ create mode 100644 drivers/misc/redwood_ion.c
+
+diff --git a/arch/arm64/configs/redwood_m4.fragment b/arch/arm64/configs/redwood_m4.fragment
+index 8919b63f2c960..eedb8f39a4821 100644
+--- a/arch/arm64/configs/redwood_m4.fragment
++++ b/arch/arm64/configs/redwood_m4.fragment
+@@ -16,3 +16,5 @@ CONFIG_TMPFS_XATTR=y
+ CONFIG_TMPFS_POSIX_ACL=y
+ # 7.8 MB of debug metadata; ABL limits the kernel runtime size to 0x2aa5000
+ # CONFIG_DEBUG_INFO_BTF is not set
++CONFIG_DMABUF_HEAPS_SYSTEM=y
++CONFIG_REDWOOD_ION=y
+diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+index d6d96080950a3..c2bb9bb3fce53 100644
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -670,6 +670,12 @@ config PKVM_IOMMU_TEMPLATE
+ 
+ 		Say N here unless you know what you are doing.
+ 
++config REDWOOD_ION
++	bool "redwood: 5.4 ION ABI on dma-buf heaps"
++	depends on DMABUF_HEAPS_SYSTEM
++	help
++	  /dev/ion for the Qualcomm gralloc of the redwood ROM.
++
+ source "drivers/misc/c2port/Kconfig"
+ source "drivers/misc/eeprom/Kconfig"
+ source "drivers/misc/cb710/Kconfig"
+diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+index b8b5710c308fc..ca52fe93e2149 100644
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -78,3 +78,4 @@ obj-y				+= amd-sbi/
+ obj-$(CONFIG_MISC_RP1)		+= rp1/
+ obj-$(CONFIG_PKVM_SMC_FILTER)	+= pkvm-smc/
+ obj-$(CONFIG_PKVM_IOMMU_TEMPLATE)  += pkvm-iommu-temp/
++obj-$(CONFIG_REDWOOD_ION)	+= redwood_ion.o
+diff --git a/drivers/misc/redwood_ion.c b/drivers/misc/redwood_ion.c
+new file mode 100644
+index 0000000000000..8384a2a149a89
+--- /dev/null
++++ b/drivers/misc/redwood_ion.c
+@@ -0,0 +1,141 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * redwood m4: /dev/ion for the ROM's Qualcomm gralloc, whose libion only speaks the 5.4 ION ABI.
++ * Allocations come from the dma-buf system heaps, the fd userspace gets is an ordinary dma-buf.
++ * Only the calls that ABI uses: ALLOC, HEAP_QUERY, ABI_VERSION. FREE answers -ENOTTY, which makes
++ * libion take its fd-based path. Secure allocations are refused: there is no TEE on this kernel.
++ */
++#include <linux/dma-buf.h>
++#include <linux/dma-heap.h>
++#include <linux/errno.h>
++#include <linux/fcntl.h>
++#include <linux/fs.h>
++#include <linux/ioctl.h>
++#include <linux/miscdevice.h>
++#include <linux/mm.h>
++#include <linux/module.h>
++#include <linux/string.h>
++#include <linux/types.h>
++#include <linux/uaccess.h>
++
++#define ION_FLAG_CACHED		1U
++#define ION_FLAG_SECURE		(1U << 31)
++#define ION_SYSTEM_HEAP_BIT	25
++
++struct ion_allocation_data {
++	__u64 len;
++	__u32 heap_id_mask;
++	__u32 flags;
++	__u32 fd;
++	__u32 unused;
++};
++
++struct ion_heap_data {
++	char name[32];
++	__u32 type;
++	__u32 heap_id;
++	__u32 reserved0;
++	__u32 reserved1;
++	__u32 reserved2;
++};
++
++struct ion_heap_query {
++	__u32 cnt;
++	__u32 reserved0;
++	__u64 heaps;
++	__u32 reserved1;
++	__u32 reserved2;
++};
++
++#define ION_IOC_MAGIC		'I'
++#define ION_IOC_ALLOC		_IOWR(ION_IOC_MAGIC, 0, struct ion_allocation_data)
++#define ION_IOC_HEAP_QUERY	_IOWR(ION_IOC_MAGIC, 8, struct ion_heap_query)
++#define ION_IOC_ABI_VERSION	_IOR(ION_IOC_MAGIC, 9, __u32)
++
++static struct dma_heap *rw_ion_heap(bool cached)
++{
++	static struct dma_heap *heaps[2];
++	struct dma_heap *h = READ_ONCE(heaps[cached]);
++
++	if (h)
++		return h;
++	h = dma_heap_find(cached ? "system" : "system-uncached");
++	if (!h)
++		h = dma_heap_find("system");
++	if (h)
++		WRITE_ONCE(heaps[cached], h);
++	return h;
++}
++
++static long rw_ion_alloc(struct ion_allocation_data __user *arg)
++{
++	struct ion_allocation_data data;
++	struct dma_heap *heap;
++	struct dma_buf *buf;
++	int fd;
++
++	if (copy_from_user(&data, arg, sizeof(data)))
++		return -EFAULT;
++	if (!data.len || (data.flags & ION_FLAG_SECURE))
++		return -EINVAL;
++	heap = rw_ion_heap(data.flags & ION_FLAG_CACHED);
++	if (!heap)
++		return -ENODEV;
++	buf = dma_heap_buffer_alloc(heap, PAGE_ALIGN(data.len), O_RDWR | O_CLOEXEC, 0);
++	if (IS_ERR(buf))
++		return PTR_ERR(buf);
++	fd = dma_buf_fd(buf, O_CLOEXEC);
++	if (fd < 0) {
++		dma_heap_buffer_free(buf);
++		return fd;
++	}
++	if (put_user(fd, &arg->fd))
++		return -EFAULT;		/* the fd stays with the process, closed at exit */
++	return 0;
++}
++
++static long rw_ion_query(struct ion_heap_query __user *arg)
++{
++	struct ion_heap_query q;
++	struct ion_heap_data h = { .heap_id = ION_SYSTEM_HEAP_BIT };
++
++	if (copy_from_user(&q, arg, sizeof(q)))
++		return -EFAULT;
++	if (q.heaps && q.cnt) {
++		strscpy(h.name, "system", sizeof(h.name));
++		if (copy_to_user(u64_to_user_ptr(q.heaps), &h, sizeof(h)))
++			return -EFAULT;
++	}
++	return put_user(1U, &arg->cnt);
++}
++
++static long rw_ion_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
++{
++	switch (cmd) {
++	case ION_IOC_ALLOC:
++		return rw_ion_alloc((void __user *)arg);
++	case ION_IOC_HEAP_QUERY:
++		return rw_ion_query((void __user *)arg);
++	case ION_IOC_ABI_VERSION:
++		return put_user(1U, (__u32 __user *)arg);
++	}
++	return -ENOTTY;
++}
++
++static const struct file_operations rw_ion_fops = {
++	.owner = THIS_MODULE,
++	.unlocked_ioctl = rw_ion_ioctl,
++	.compat_ioctl = compat_ptr_ioctl,
++};
++
++static struct miscdevice rw_ion_dev = {
++	.minor = MISC_DYNAMIC_MINOR,
++	.name = "ion",
++	.fops = &rw_ion_fops,
++	.mode = 0666,
++};
++module_misc_device(rw_ion_dev);
++
++MODULE_DESCRIPTION("redwood: 5.4 ION ABI on dma-buf heaps");
++MODULE_LICENSE("GPL");
++MODULE_IMPORT_NS("DMA_BUF");
+-- 
+2.56.1
+

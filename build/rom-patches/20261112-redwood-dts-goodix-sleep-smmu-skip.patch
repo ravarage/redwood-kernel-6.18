@@ -1,0 +1,53 @@
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 822f5d0a9..9f86b46ae 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -183,7 +183,14 @@ ramoops_mem: ramoops@b0000000 {
+ 			compatible = "ramoops";
+ 			reg = <0x0 0xb0000000 0x0 0x400000>;
+ 			record-size = <0x200000>;
+-			pmsg-size = <0x200000>;
++			/*
++			 * Test kernel: 1 MiB kernel console. ramoops places zones
++			 * dmesg -> console -> ftrace -> pmsg, so the console sits at
++			 * +2 MiB where the stock layout keeps pmsg: after a reset the
++			 * daily ROM shows this console as pmsg-ramoops-0.
++			 */
++			console-size = <0x100000>;
++			pmsg-size = <0x100000>;
+ 			max-reason = <4>;
+ 		};
+ 
+@@ -810,8 +817,9 @@ pmu@90b6400 {
+ 		status = "disabled";
+ 	};
+ 
++	/* RPMh sleep stats (aosd/cxsd/ddr): proves real SoC sleep, read-only */
+ 	sram@c3f0000 {
+-		status = "disabled";
++		status = "okay";
+ 	};
+ };
+ 
+@@ -930,6 +938,11 @@ &qupv3_id_1 {
+ 	status = "okay";
+ };
+ 
++/* stock: the apps SMMU stream mapping is shared with other EEs (see arm-smmu skip_resume_reset) */
++&apps_smmu {
++	qcom,skip-init;
++};
++
+ &spi13 {
+ 	status = "okay";
+ 
+@@ -949,6 +962,9 @@ touchscreen@0 {
+ 
+ 		pinctrl-0 = <&ts_irq_reset>;
+ 		pinctrl-names = "default";
++
++		/* stock: keep powered in suspend, sleep command + reset on resume */
++		goodix,sleep-enable;
+ 	};
+ };
+ 

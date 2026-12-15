@@ -1,0 +1,95 @@
+From bf00674cca9c387b97409f777cd83506872f545c Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 6 Nov 2026 19:48:19 +0300
+Subject: [PATCH 080/180] redwood m4-audio: android_vh_snd_pcm_check_no_buffer
+ vendor hook (QTI hostless voice PCMs, as android16-6.12)
+
+(cherry picked from commit 9eaac3efd534beb4683a6eac74b2397989a160c9)
+---
+ drivers/android/vendor_hooks.c |  3 +++
+ include/trace/hooks/sound.h    | 25 +++++++++++++++++++++++++
+ sound/core/pcm_native.c        |  5 +++++
+ 3 files changed, 33 insertions(+)
+ create mode 100644 include/trace/hooks/sound.h
+
+diff --git a/drivers/android/vendor_hooks.c b/drivers/android/vendor_hooks.c
+index 8f5fc2f5b938f..cdd845a88fd87 100644
+--- a/drivers/android/vendor_hooks.c
++++ b/drivers/android/vendor_hooks.c
+@@ -54,6 +54,7 @@
+ #include <trace/hooks/printk.h>
+ #include <trace/hooks/psci.h>
+ #include <trace/hooks/psi.h>
++#include <trace/hooks/sound.h>
+ #include <trace/hooks/ptrace.h>
+ #include <trace/hooks/rcu.h>
+ #include <trace/hooks/reboot.h>
+@@ -94,6 +95,8 @@
+ 
+ /* keep-sorted start */
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_alloc_and_link_pwqs);
++/* redwood: QTI hostless voice/LSM PCMs start without a buffer (as android16-6.12) */
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_snd_pcm_check_no_buffer);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_alloc_pages_reclaim_cycle_end);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_alloc_pages_reclaim_start);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_alloc_workqueue);
+diff --git a/include/trace/hooks/sound.h b/include/trace/hooks/sound.h
+new file mode 100644
+index 0000000000000..269cb61c321fe
+--- /dev/null
++++ b/include/trace/hooks/sound.h
+@@ -0,0 +1,25 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#undef TRACE_SYSTEM
++#define TRACE_SYSTEM sound
++
++#define TRACE_INCLUDE_PATH trace/hooks
++
++#if !defined(_TRACE_HOOK_SOUND_H) || defined(TRACE_HEADER_MULTI_READ)
++#define _TRACE_HOOK_SOUND_H
++
++#include <trace/hooks/vendor_hooks.h>
++
++/*
++ * This hook allows the vendor driver to tell the kernel:
++ * "Don't allocate a buffer for this stream."
++ */
++struct snd_pcm_substream;
++
++DECLARE_HOOK(android_vh_snd_pcm_check_no_buffer,
++	TP_PROTO(struct snd_pcm_substream *substream, bool *no_buffer),
++	TP_ARGS(substream, no_buffer));
++
++#endif /* _TRACE_HOOK_SOUND_H */
++
++/* This part must be outside protection */
++#include <trace/define_trace.h>
+diff --git a/sound/core/pcm_native.c b/sound/core/pcm_native.c
+index 0ae95a4670891..1b9f3f572f5c5 100644
+--- a/sound/core/pcm_native.c
++++ b/sound/core/pcm_native.c
+@@ -20,6 +20,7 @@
+ #include <sound/info.h>
+ #include <sound/pcm.h>
+ #include <sound/pcm_params.h>
++#include <trace/hooks/sound.h>
+ #include <sound/timer.h>
+ #include <sound/minors.h>
+ #include <linux/uio.h>
+@@ -1439,9 +1440,13 @@ static int snd_pcm_pre_start(struct snd_pcm_substream *substream,
+ 			     snd_pcm_state_t state)
+ {
+ 	struct snd_pcm_runtime *runtime = substream->runtime;
++	bool no_buffer = false;
++
+ 	if (runtime->state != SNDRV_PCM_STATE_PREPARED)
+ 		return -EBADFD;
++	trace_android_vh_snd_pcm_check_no_buffer(substream, &no_buffer);
+ 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK &&
++	    !no_buffer &&
+ 	    !snd_pcm_playback_data(substream))
+ 		return -EPIPE;
+ 	runtime->trigger_tstamp_latched = false;
+-- 
+2.56.1
+

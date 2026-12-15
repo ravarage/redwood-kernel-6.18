@@ -1,0 +1,107 @@
+diff --git a/msm/sde/sde_plane.h b/msm/sde/sde_plane.h
+--- a/msm/sde/sde_plane.h
++++ b/msm/sde/sde_plane.h
+@@ -57,6 +57,8 @@
+ 		SDE_PLANE_DIRTY_UCSC_GC | SDE_PLANE_DIRTY_UCSC_CSC |\
+ 		SDE_PLANE_DIRTY_UCSC_UNMULT | SDE_PLANE_DIRTY_UCSC_ALPHA_DITHER)
+ #define SDE_PLANE_DIRTY_ALL	(0xFFFFFFFF & ~(SDE_PLANE_DIRTY_CP))
++
++extern bool redwood_sde_diag;
+ 
+ struct sde_plane;
+ struct sde_plane_state;
+diff --git a/msm/sde/sde_plane.c b/msm/sde/sde_plane.c
+--- a/msm/sde/sde_plane.c
++++ b/msm/sde/sde_plane.c
+@@ -21,6 +21,7 @@
+ 
+ #include <linux/debugfs.h>
+ #include <linux/dma-buf.h>
++#include <linux/moduleparam.h>
+ #include <drm/sde_drm.h>
+ #include <drm/msm_drm_pp.h>
+ #include <linux/version.h>
+@@ -84,6 +85,10 @@
+ 	SDE_PLANE_QOS_VBLANK_AMORTIZE = BIT(1),
+ 	SDE_PLANE_QOS_PANIC_CTRL = BIT(2),
+ };
++
++bool redwood_sde_diag;
++module_param_named(redwood_sde_diag, redwood_sde_diag, bool, 0644);
++MODULE_PARM_DESC(redwood_sde_diag, "Enable Redwood display pipeline diagnostics");
+ 
+ static int plane_prop_array[PLANE_PROP_COUNT] = {SDE_PLANE_DIRTY_ALL};
+ 
+@@ -1747,8 +1752,9 @@
+ 	disp_op = sde_plane_get_disp_op(&psde->base);
+ 	psde->pipe_hw->hw.disp_op = disp_op;
+ 	SDE_DEBUG_PLANE(psde, "\n");
+-	pr_info_ratelimited("SDEDIAG color_fill plane=%d sspp=%d color=%#x alpha=%#x\n",
+-		psde->base.base.id, psde->pipe - SSPP_VIG0, color, alpha);
++	if (READ_ONCE(redwood_sde_diag))
++		pr_info_ratelimited("SDEDIAG color_fill plane=%d sspp=%d color=%#x alpha=%#x\n",
++			psde->base.base.id, psde->pipe - SSPP_VIG0, color, alpha);
+ 
+ 	/*
+ 	 * select fill format to match user property expectation,
+@@ -2251,15 +2257,15 @@
+ 	SDE_DEBUG_PLANE(psde, "FB[%u]\n", fb->base.id);
+ 
+ 	/* SDEDIAG (temporary): exporter of each full-screen plane buffer, when it changes */
+-	{
++	if (READ_ONCE(redwood_sde_diag)) {
+ 		struct drm_gem_object *dobj = msm_framebuffer_bo(fb, 0);
+ 		struct dma_buf *dbuf = dobj ? (dobj->import_attach ? dobj->import_attach->dmabuf :
+ 				dobj->dma_buf) : NULL;
+ 		static const char *sdediag_exp[64];
+ 
+-		if (dbuf && fb->width >= 1000 && plane->base.id < 64 &&
+-				sdediag_exp[plane->base.id] != dbuf->exp_name) {
+-			sdediag_exp[plane->base.id] = dbuf->exp_name;
++		if (dbuf && fb->width >= 1000 && plane->index < ARRAY_SIZE(sdediag_exp) &&
++				sdediag_exp[plane->index] != dbuf->exp_name) {
++			sdediag_exp[plane->index] = dbuf->exp_name;
+ 			pr_info("SDEDIAG fb plane=%d %ux%u mod=%llx exp=%s size=%zu pitch=%u off=%u\n",
+ 				plane->base.id, fb->width, fb->height, fb->modifier,
+ 				dbuf->exp_name ? dbuf->exp_name : "?", dbuf->size,
+@@ -3331,7 +3337,8 @@
+ 	drm_crtc = plane->state->crtc;
+ 
+ 	/* SDEDIAG (temporary): per-frame UBWC decode / metadata error status of this pipe+rect */
+-	if (psde->pipe_hw && psde->pipe_hw->ops.get_ubwc_error[disp_op]) {
++	if (READ_ONCE(redwood_sde_diag) && psde->pipe_hw &&
++			psde->pipe_hw->ops.get_ubwc_error[disp_op]) {
+ 		u32 uerr = psde->pipe_hw->ops.get_ubwc_error[disp_op](psde->pipe_hw,
+ 				pstate->multirect_index);
+ 		u32 merr = psde->pipe_hw->ops.get_meta_error[disp_op] ?
+diff --git a/msm/sde/sde_crtc.c b/msm/sde/sde_crtc.c
+--- a/msm/sde/sde_crtc.c
++++ b/msm/sde/sde_crtc.c
+@@ -1320,7 +1320,7 @@
+ 			blend_op);
+ 
+ 	/* SDEDIAG (temporary, 2026-11-24): log each stage's blend programming when it changes */
+-	if (pstate->stage < SDE_STAGE_MAX) {
++	if (READ_ONCE(redwood_sde_diag) && pstate->stage < SDE_STAGE_MAX) {
+ 		static u64 sdediag_last[16][SDE_STAGE_MAX];
+ 		struct drm_framebuffer *dfb = plane_state->fb;
+ 		u64 key = ((u64)(plane_state->plane ? plane_state->plane->base.id : 0) << 48) ^
+@@ -2671,7 +2671,7 @@
+ 	_sde_crtc_setup_blend_cfg_by_stage(mixer, sde_crtc->num_mixers,
+ 			pstates, cnt);
+ 	/* SDEDIAG: plane count and per-pixel alpha stage mask per mixer, on change */
+-	{
++	if (READ_ONCE(redwood_sde_diag)) {
+ 		static u32 sdediag_op[16], sdediag_cnt;
+ 		for (i = 0; i < sde_crtc->num_mixers; i++) {
+ 			int li = (mixer[i].hw_lm->idx - LM_0) & 15;
+@@ -2698,7 +2698,8 @@
+ 		cstate = to_sde_crtc_state(crtc->state);
+ 		if (test_bit(SDE_CRTC_DIRTY_DIM_LAYERS, cstate->dirty)) {
+ 			for (i = 0; i < cstate->num_dim_layers; i++) {
+-				pr_info("SDEDIAG dim[%d] stage=%d flags=%#x rect=%d,%d %dx%d color=%#x,%#x,%#x,%#x\n", i,
++				if (READ_ONCE(redwood_sde_diag))
++					pr_info("SDEDIAG dim[%d] stage=%d flags=%#x rect=%d,%d %dx%d color=%#x,%#x,%#x,%#x\n", i,
+ 					cstate->dim_layer[i].stage, cstate->dim_layer[i].flags,
+ 					cstate->dim_layer[i].rect.x, cstate->dim_layer[i].rect.y,
+ 					cstate->dim_layer[i].rect.w, cstate->dim_layer[i].rect.h,

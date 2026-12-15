@@ -1,0 +1,56 @@
+From acbaa31f266b459a48fae8b1b6cf8b11e82e6be8 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sun, 13 Dec 2026 19:41:27 +0300
+Subject: [PATCH 173/180] redwood: ath11k: restart shadow timers after they
+ were stopped
+
+ath11k_dp_shadow_stop_timer() can delete a pending timer. 'started' then
+stayed set, so ath11k_dp_shadow_start_timer() never armed it again and
+the lost head pointer update workaround was off for that ring.
+
+Stop the timers after the interrupts in the WoW suspend too: the
+handlers can start them.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/net/wireless/ath/ath11k/dp.c  | 2 ++
+ drivers/net/wireless/ath/ath11k/wow.c | 7 ++++---
+ 2 files changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/net/wireless/ath/ath11k/dp.c b/drivers/net/wireless/ath/ath11k/dp.c
+index d96f61b5b4f4f..520501a510570 100644
+--- a/drivers/net/wireless/ath/ath11k/dp.c
++++ b/drivers/net/wireless/ath/ath11k/dp.c
+@@ -1179,6 +1179,8 @@ void ath11k_dp_shadow_stop_timer(struct ath11k_base *ab,
+ 		return;
+ 
+ 	timer_delete_sync(&update_timer->timer);
++	/* a timer deleted while pending must be able to start again */
++	update_timer->started = false;
+ }
+ 
+ void ath11k_dp_shadow_init_timer(struct ath11k_base *ab,
+diff --git a/drivers/net/wireless/ath/ath11k/wow.c b/drivers/net/wireless/ath/ath11k/wow.c
+index bbbd410eba335..5eee2f0d00fd0 100644
+--- a/drivers/net/wireless/ath/ath11k/wow.c
++++ b/drivers/net/wireless/ath/ath11k/wow.c
+@@ -765,12 +765,13 @@ int ath11k_wow_op_suspend(struct ieee80211_hw *hw,
+ 		goto cleanup;
+ 	}
+ 
+-	ath11k_ce_stop_shadow_timers(ar->ab);
+-	ath11k_dp_stop_shadow_timers(ar->ab);
+-
+ 	ath11k_hif_irq_disable(ar->ab);
+ 	ath11k_hif_ce_irq_disable(ar->ab);
+ 
++	/* after the IRQs, whose handlers can start them */
++	ath11k_ce_stop_shadow_timers(ar->ab);
++	ath11k_dp_stop_shadow_timers(ar->ab);
++
+ 	ret = ath11k_hif_suspend(ar->ab);
+ 	if (ret) {
+ 		ath11k_warn(ar->ab, "failed to suspend hif: %d\n", ret);
+-- 
+2.56.1
+

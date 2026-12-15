@@ -1,0 +1,8 @@
+modem
+adsp
+wpss
+cdsp
+remoteproc0
+remoteproc1
+remoteproc2
+remoteproc3

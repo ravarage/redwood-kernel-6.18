@@ -1,0 +1,95 @@
+From e498b69aad487147777609cb07fa8c283156226f Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 12 Dec 2026 23:06:24 +0300
+Subject: [PATCH 168/180] redwood: ath11k: quiesce the WLAN side before WPSS
+ loses power
+
+After a WPSS crash the CE/EXT IRQs, NAPI, shadow timers and the pktlog reap
+timer (armed by every WoW resume) kept running while WPSS was reloaded. A test
+crash after a suspend reset the SoC. Stop them from the SSR notifier.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/net/wireless/ath/ath11k/ahb.c | 26 +++++++++++++++++++++-----
+ drivers/net/wireless/ath/ath11k/ahb.h |  1 +
+ drivers/net/wireless/ath/ath11k/wow.c |  2 ++
+ 3 files changed, 24 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/net/wireless/ath/ath11k/ahb.c b/drivers/net/wireless/ath/ath11k/ahb.c
+index 8b8b9a32b830c..9f17ff2315e28 100644
+--- a/drivers/net/wireless/ath/ath11k/ahb.c
++++ b/drivers/net/wireless/ath/ath11k/ahb.c
+@@ -974,17 +974,32 @@ static int ath11k_ahb_setup_msi_resources(struct ath11k_base *ab)
+ }
+ 
+ /*
+- * The power save word outlives a WPSS crash. Clear it before the next firmware
+- * boots, or that firmware acts on the old ENTER/EXIT request (icnss2 does the
+- * same when the WLAN service goes down).
++ * Called by the WPSS remoteproc around every stop and start.
++ * Stop: quiesce everything that touches the WLAN registers while WPSS still has
++ * power; access to them after that resets the SoC.
++ * Start: the power save word outlives a WPSS crash. Clear it, or the new
++ * firmware acts on the old ENTER/EXIT request (icnss2 does the same when the
++ * WLAN service goes down).
+  */
+ static int ath11k_ahb_ssr_notify(struct notifier_block *nb, unsigned long event,
+ 				 void *data)
+ {
+ 	struct ath11k_ahb *ab_ahb = container_of(nb, struct ath11k_ahb,
+ 						 smp2p_info.ssr_nb);
+-
+-	if (event == QCOM_SSR_BEFORE_POWERUP) {
++	struct ath11k_base *ab = ab_ahb->ab;
++
++	if (event == QCOM_SSR_BEFORE_SHUTDOWN) {
++		set_bit(ATH11K_FLAG_CRASH_FLUSH, &ab->dev_flags);
++		if (test_bit(ATH11K_FLAG_EXT_IRQ_ENABLED, &ab->dev_flags))
++			ath11k_pcic_ext_irq_disable(ab);
++		if (test_bit(ATH11K_FLAG_CE_IRQ_ENABLED, &ab->dev_flags))
++			ath11k_pcic_ce_irq_disable_sync(ab);
++		timer_delete_sync(&ab->rx_replenish_retry);
++		if (ab->mon_reap_timer.function)
++			timer_delete_sync(&ab->mon_reap_timer);
++		ath11k_ce_stop_shadow_timers(ab);
++		ath11k_dp_stop_shadow_timers(ab);
++	} else if (event == QCOM_SSR_BEFORE_POWERUP) {
+ 		ab_ahb->smp2p_info.seq_no = 0;
+ 		qcom_smem_state_update_bits(ab_ahb->smp2p_info.smem_state,
+ 					    ATH11K_AHB_SMP2P_SMEM_VALUE_MASK, 0);
+@@ -1008,6 +1023,7 @@ static int ath11k_ahb_setup_smp2p_handle(struct ath11k_base *ab)
+ 		return PTR_ERR(ab_ahb->smp2p_info.smem_state);
+ 	}
+ 
++	ab_ahb->ab = ab;
+ 	ab_ahb->smp2p_info.ssr_nb.notifier_call = ath11k_ahb_ssr_notify;
+ 	ab_ahb->smp2p_info.ssr_handle =
+ 		qcom_register_ssr_notifier("wpss", &ab_ahb->smp2p_info.ssr_nb);
+diff --git a/drivers/net/wireless/ath/ath11k/ahb.h b/drivers/net/wireless/ath/ath11k/ahb.h
+index a8532941084e9..f42a1a342bd4e 100644
+--- a/drivers/net/wireless/ath/ath11k/ahb.h
++++ b/drivers/net/wireless/ath/ath11k/ahb.h
+@@ -22,6 +22,7 @@ enum ath11k_ahb_smp2p_msg_id {
+ struct ath11k_base;
+ 
+ struct ath11k_ahb {
++	struct ath11k_base *ab;
+ 	struct rproc *tgt_rproc;
+ 	struct {
+ 		struct device *dev;
+diff --git a/drivers/net/wireless/ath/ath11k/wow.c b/drivers/net/wireless/ath/ath11k/wow.c
+index c446bce92224a..97722923b2e5a 100644
+--- a/drivers/net/wireless/ath/ath11k/wow.c
++++ b/drivers/net/wireless/ath/ath11k/wow.c
+@@ -806,6 +806,8 @@ int ath11k_wow_op_resume(struct ieee80211_hw *hw)
+ 	ret = ath11k_hif_resume(ar->ab);
+ 	if (ret) {
+ 		ath11k_warn(ar->ab, "failed to resume hif: %d\n", ret);
++		/* undo suspend, so the recovery finds the CE IRQs enabled once */
++		ath11k_hif_ce_irq_enable(ar->ab);
+ 		goto exit;
+ 	}
+ 
+-- 
+2.56.1
+

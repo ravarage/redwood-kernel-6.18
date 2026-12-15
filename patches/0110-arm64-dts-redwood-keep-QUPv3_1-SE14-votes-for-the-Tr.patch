@@ -1,0 +1,47 @@
+From 22964e49bacf1eb8e92e2d8dd1f32d237db860f9 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Mon, 23 Nov 2026 00:07:18 +0300
+Subject: [PATCH 110/180] arm64: dts: redwood: keep QUPv3_1 SE14 votes for the
+ TrustZone fingerprint SPI (redwood_tz_qup)
+
+(cherry picked from commit 92493cc961b53230548e1b0afea4a877f5fc8154)
+---
+ .../boot/dts/qcom/sm7325-redwood-tz-qup.dtsi  | 26 +++++++++++++++++++
+ 1 file changed, 26 insertions(+)
+ create mode 100644 arch/arm64/boot/dts/qcom/sm7325-redwood-tz-qup.dtsi
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-redwood-tz-qup.dtsi b/arch/arm64/boot/dts/qcom/sm7325-redwood-tz-qup.dtsi
+new file mode 100644
+index 0000000000000..7df2ee49613cb
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sm7325-redwood-tz-qup.dtsi
+@@ -0,0 +1,26 @@
++// SPDX-License-Identifier: BSD-3-Clause
++/*
++ * redwood 6.18 (2026-11-23): keep the Linux-side votes for QUPv3_1 SE14 (spi@a98000), which TrustZone drives for the
++ * Goodix fingerprint sensor (gfred TA: qsee_spi_open(14)). Same resources as the disabled &spi14 node; the
++ * redwood_tz_qup driver (src/tzqup-6.18) enables them once and never touches SE14. Without it, sync_state (~42-45 s)
++ * drops the boot votes and the TZ SPI access can hit an unvoted bus -> silent SoC reset (pureason 0x80110,
++ * FINDINGS 2026-11-22 23:55). Tested first as a DTB edit (perf24/perf25).
++ */
++#include <dt-bindings/clock/qcom,gcc-sc7280.h>
++#include <dt-bindings/interconnect/qcom,sc7280.h>
++#include <dt-bindings/power/qcom,rpmhpd.h>
++
++&soc {
++	redwood-tz-qup-keepalive {
++		compatible = "redwood,tz-se-keepalive";
++		clocks = <&gcc GCC_QUPV3_WRAP_1_M_AHB_CLK>,
++			 <&gcc GCC_QUPV3_WRAP_1_S_AHB_CLK>,
++			 <&gcc GCC_QUPV3_WRAP1_S6_CLK>;
++		clock-names = "m-ahb", "s-ahb", "se";
++		power-domains = <&rpmhpd SC7280_CX>;
++		required-opps = <&rpmhpd_opp_low_svs>;
++		interconnects = <&clk_virt MASTER_QUP_CORE_1 0 &clk_virt SLAVE_QUP_CORE_1 0>,
++				<&gem_noc MASTER_APPSS_PROC 0 &cnoc2 SLAVE_QUP_1 0>;
++		interconnect-names = "qup-core", "qup-config";
++	};
++};
+-- 
+2.56.1
+

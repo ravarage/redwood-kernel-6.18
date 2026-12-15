@@ -1,0 +1,92 @@
+From 58ea6363a4ff3ae398ddbfec6f95fa1f3beb2fa4 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 12 Dec 2026 16:14:37 +0300
+Subject: [PATCH] scsi: ufs: bsg: let the boot HAL select boot LUN A/B through
+ the Redwood guard
+
+An OTA installed while 6.18 runs failed at ~99 % (SetActiveBootSlot -2): the guard refused the bBootLunEn write that
+switches slots. Allow exactly that query (standard write, idn 0, index/selector 0, value 1 or 2). Value 0 (boot
+disabled) and every other write stay refused. Source only: not built and not tested on the phone yet.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/ufs/core/ufs_bsg.c | 53 ++++++++++++++++++++++++++------------
+ 1 file changed, 37 insertions(+), 16 deletions(-)
+
+diff --git a/drivers/ufs/core/ufs_bsg.c b/drivers/ufs/core/ufs_bsg.c
+index 7f30a79ae1781..5d4efdc3484cf 100644
+--- a/drivers/ufs/core/ufs_bsg.c
++++ b/drivers/ufs/core/ufs_bsg.c
+@@ -14,12 +14,41 @@
+ #include "ufshcd-priv.h"
+ #include <linux/moduleparam.h>
+ 
+-/* Redwood TEE test guard (2026-11-20): /dev/ufs-bsg0 may only read descriptors, attributes and
+- * flags (librpmb reads UFS descriptors there). Writes, task management, UIC and ARPMB are refused.
++/* Redwood guard (2026-11-20): /dev/ufs-bsg0 may only read descriptors, attributes and flags (librpmb
++ * reads UFS descriptors there), and select boot LUN A or B (the boot HAL switches slots with it after
++ * an OTA). Other writes, task management, UIC and ARPMB are refused.
+  */
+ static bool redwood_ufs_bsg_readonly = true;
+ module_param(redwood_ufs_bsg_readonly, bool, 0444);
+-MODULE_PARM_DESC(redwood_ufs_bsg_readonly, "Redwood: UFS BSG read-only (query reads and NOP only)");
++MODULE_PARM_DESC(redwood_ufs_bsg_readonly, "Redwood: UFS BSG allows query reads, NOP and the boot LUN switch only");
++
++static bool redwood_ufs_bsg_allowed(const struct ufs_bsg_request *req)
++{
++	const struct utp_upiu_header *hdr = &req->upiu_req.header;
++	const struct utp_upiu_query *qr = &req->upiu_req.qr;
++	u32 value;
++
++	if (req->msgcode == UPIU_TRANSACTION_NOP_OUT)
++		return true;
++	if (req->msgcode != UPIU_TRANSACTION_QUERY_REQ)
++		return false;
++
++	switch (qr->opcode) {
++	case UPIU_QUERY_OPCODE_READ_DESC:
++	case UPIU_QUERY_OPCODE_READ_ATTR:
++	case UPIU_QUERY_OPCODE_READ_FLAG:
++		return true;
++	case UPIU_QUERY_OPCODE_WRITE_ATTR:
++		/* bBootLunEn: 1 = LUN A, 2 = LUN B. 0 disables boot and bricks the phone, so never let it through. */
++		value = be32_to_cpu(qr->value);
++		return hdr->transaction_code == UPIU_TRANSACTION_QUERY_REQ &&
++		       hdr->query_function == UPIU_QUERY_FUNC_STANDARD_WRITE_REQUEST &&
++		       qr->idn == QUERY_ATTR_IDN_BOOT_LU_EN && !qr->index && !qr->selector &&
++		       (value == 1 || value == 2);
++	default:
++		return false;
++	}
++}
+ 
+ static int ufs_bsg_get_query_desc_size(struct ufs_hba *hba, int *desc_len,
+ 				       struct utp_upiu_query *qr)
+@@ -155,19 +184,11 @@ static int ufs_bsg_request(struct bsg_job *job)
+ 	ufshcd_rpm_get_sync(hba);
+ 
+ 	msgcode = bsg_request->msgcode;
+-	if (redwood_ufs_bsg_readonly) {
+-		u8 op = bsg_request->upiu_req.qr.opcode;
+-		bool ok = msgcode == UPIU_TRANSACTION_NOP_OUT ||
+-			  (msgcode == UPIU_TRANSACTION_QUERY_REQ &&
+-			   (op == UPIU_QUERY_OPCODE_READ_DESC || op == UPIU_QUERY_OPCODE_READ_ATTR ||
+-			    op == UPIU_QUERY_OPCODE_READ_FLAG));
+-
+-		if (!ok) {
+-			dev_warn_ratelimited(hba->dev, "redwood ufs-bsg guard: refused msgcode 0x%x op 0x%x\n",
+-					     msgcode, op);
+-			ret = -EPERM;
+-			goto out;
+-		}
++	if (redwood_ufs_bsg_readonly && !redwood_ufs_bsg_allowed(bsg_request)) {
++		dev_warn_ratelimited(hba->dev, "redwood ufs-bsg guard: refused msgcode 0x%x op 0x%x idn 0x%x\n",
++				     msgcode, bsg_request->upiu_req.qr.opcode, bsg_request->upiu_req.qr.idn);
++		ret = -EPERM;
++		goto out;
+ 	}
+ 	switch (msgcode) {
+ 	case UPIU_TRANSACTION_QUERY_REQ:
+-- 
+2.56.1
+

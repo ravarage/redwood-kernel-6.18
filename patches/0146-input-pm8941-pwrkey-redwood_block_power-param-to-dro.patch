@@ -1,0 +1,54 @@
+From 2e8d3a9fc6aebb963b375c3bda7b94d2669f4728 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Wed, 9 Dec 2026 23:14:23 +0300
+Subject: [PATCH 146/180] input: pm8941-pwrkey: redwood_block_power param to
+ drop KEY_POWER
+
+Adds a writable module parameter so userspace can drop power-key events
+while a call is up (the ear presses the side button as soon as proximity
+blanks the screen, which wakes it and disables proximity until change).
+Default off. Installed in #57; the userspace guard that drove it was
+removed after it could leave the screen stuck off, see FINDINGS.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ drivers/input/misc/pm8941-pwrkey.c | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/drivers/input/misc/pm8941-pwrkey.c b/drivers/input/misc/pm8941-pwrkey.c
+index 53249d2c081fb..723e71c3dfbbb 100644
+--- a/drivers/input/misc/pm8941-pwrkey.c
++++ b/drivers/input/misc/pm8941-pwrkey.c
+@@ -84,6 +84,11 @@ struct pm8941_pwrkey {
+ 	const struct pm8941_data *data;
+ };
+ 
++static bool redwood_block_power;
++module_param(redwood_block_power, bool, 0644);
++MODULE_PARM_DESC(redwood_block_power,
++	"Drop KEY_POWER events while set (redwood: ignore ear presses during calls)");
++
+ static int pm8941_reboot_notify(struct notifier_block *nb,
+ 				unsigned long code, void *unused)
+ {
+@@ -167,6 +172,17 @@ static irqreturn_t pm8941_pwrkey_irq(int irq, void *_data)
+ 
+ 	sts &= pwrkey->data->status_bit;
+ 
++	/*
++	 * redwood: during a call the ear can press the side power button as soon
++	 * as the proximity sensor blanks the screen. Userspace sets this while a
++	 * call is off-hook so those presses are not reported (the proximity
++	 * sensor brings the screen back when the phone leaves the ear).
++	 */
++	if (redwood_block_power) {
++		pwrkey->last_status = sts;
++		return IRQ_HANDLED;
++	}
++
+ 	if (pwrkey->sw_debounce_time_us && !sts)
+ 		pwrkey->sw_debounce_end_time = ktime_add_us(ktime_get(),
+ 						pwrkey->sw_debounce_time_us);
+-- 
+2.56.1
+

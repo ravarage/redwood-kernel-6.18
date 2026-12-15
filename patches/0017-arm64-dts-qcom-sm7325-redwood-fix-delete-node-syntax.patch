@@ -1,0 +1,30 @@
+From 5ebfbe019cad7cd0d88019bacd26e64ff4bd3335 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Mon, 19 Oct 2026 22:18:44 +0300
+Subject: [PATCH 017/180] arm64: dts: qcom: sm7325-redwood: fix /delete-node/
+ syntax for root timer
+
+dtc wants the &{/timer} path form, not the bare /timer absolute path.
+Without this the build fails with a syntax error at the delete-node line.
+
+(cherry picked from commit 56ec993feabbffbef749914147a9cc4be5795995)
+---
+ arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 67369d3a997a2..15746cd81479c 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -24,7 +24,7 @@
+ /delete-node/ &reserved_xbl_uefi_log;
+ /delete-node/ &{/memory@80000000};
+ /* Root timer is moved under /soc (ABL requires /soc/timer + arch_timer symbol). */
+-/delete-node/ /timer;
++/delete-node/ &{/timer};
+ 
+ / {
+ 	model = "Xiaomi POCO X5 Pro 5G (redwood)";
+-- 
+2.56.1
+

@@ -1,0 +1,90 @@
+diff --git a/include/sound/pcm.h b/include/sound/pcm.h
+index 21717f8fb..d95759930 100644
+--- a/include/sound/pcm.h
++++ b/include/sound/pcm.h
+@@ -1600,4 +1600,8 @@ struct snd_pcm_status32 {
+ #define SNDRV_PCM_IOCTL_STATUS32	_IOR('A', 0x20, struct snd_pcm_status32)
+ #define SNDRV_PCM_IOCTL_STATUS_EXT32	_IOWR('A', 0x24, struct snd_pcm_status32)
+ 
++
++/* redwood 6.18: handler for 32-bit vendor 'U' PCM ioctls (sound/core/pcm_compat.c) */
++int snd_pcm_set_vendor_compat_ioctl(int (*fn)(struct snd_pcm_substream *substream, unsigned int cmd,
++					      void __user *arg));
+ #endif /* __SOUND_PCM_H */
+diff --git a/sound/core/pcm_compat.c b/sound/core/pcm_compat.c
+index e86f68f1f..a95f71f83 100644
+--- a/sound/core/pcm_compat.c
++++ b/sound/core/pcm_compat.c
+@@ -548,6 +548,23 @@ enum {
+ #endif /* CONFIG_X86_X32_ABI */
+ };
+ 
++/*
++ * redwood 6.18 (2026-11-21): 32-bit QTI HALs (android.hardware.audio.service is ARM32 on redwood) send vendor 'U'
++ * ioctls (LSM / sound trigger) through compat. 5.4 passed them to substream->ops->compat_ioctl (CONFIG_AUDIO_QGKI);
++ * 6.18 has no such op, so the vendor driver registers a handler here. It returns -ENOIOCTLCMD for substreams that
++ * are not its own.
++ */
++static int (*snd_pcm_vendor_compat_ioctl)(struct snd_pcm_substream *substream, unsigned int cmd,
++					  void __user *arg);
++
++int snd_pcm_set_vendor_compat_ioctl(int (*fn)(struct snd_pcm_substream *substream, unsigned int cmd,
++					      void __user *arg))
++{
++	WRITE_ONCE(snd_pcm_vendor_compat_ioctl, fn);
++	return 0;
++}
++EXPORT_SYMBOL_GPL(snd_pcm_set_vendor_compat_ioctl);
++
+ static long snd_pcm_ioctl_compat(struct file *file, unsigned int cmd, unsigned long arg)
+ {
+ 	struct snd_pcm_file *pcm_file;
+@@ -568,6 +585,17 @@ static long snd_pcm_ioctl_compat(struct file *file, unsigned int cmd, unsigned l
+ 	 */
+ 	pcm_file->no_compat_mmap = 1;
+ 
++	if (_IOC_TYPE(cmd) == 'U') {
++		int (*fn)(struct snd_pcm_substream *, unsigned int, void __user *) =
++			READ_ONCE(snd_pcm_vendor_compat_ioctl);
++		int err = fn ? fn(substream, cmd, argp) : -ENOIOCTLCMD;
++
++		if (err != -ENOIOCTLCMD)
++			return err;
++		/* not a registered vendor substream: same layout as native (no pointers) or unsupported */
++		return snd_pcm_common_ioctl(file, substream, cmd, argp);
++	}
++
+ 	switch (cmd) {
+ 	case SNDRV_PCM_IOCTL_PVERSION:
+ 	case SNDRV_PCM_IOCTL_INFO:
+diff --git a/sound/core/pcm_native.c b/sound/core/pcm_native.c
+index 77a81d9a3..bd93849b5 100644
+--- a/sound/core/pcm_native.c
++++ b/sound/core/pcm_native.c
+@@ -3469,6 +3469,17 @@ static int snd_pcm_common_ioctl(struct file *file,
+ 		return snd_pcm_rewind_ioctl(substream, arg);
+ 	case SNDRV_PCM_IOCTL_FORWARD:
+ 		return snd_pcm_forward_ioctl(substream, arg);
++	default:
++		/*
++		 * redwood 6.18 (2026-11-21): QTI vendor PCM ioctls ('U': LSM / sound trigger, msm-lsm-client) go to the
++		 * driver, as CONFIG_AUDIO_QGKI's snd_user_ioctl() did on 5.4. Without it the sound trigger HAL's
++		 * SNDRV_LSM_SET_SESSION_DATA_V2 got -ENOTTY -> sys.audio.restart.hal -> endless audioserver restarts.
++		 */
++		if (_IOC_TYPE(cmd) == 'U') {
++			if (PCM_RUNTIME_CHECK(substream))
++				return -ENXIO;
++			return snd_pcm_ops_ioctl(substream, cmd, arg);
++		}
+ 	}
+ 	pcm_dbg(substream->pcm, "unknown ioctl = 0x%x\n", cmd);
+ 	return -ENOTTY;
+@@ -3481,7 +3492,7 @@ static long snd_pcm_ioctl(struct file *file, unsigned int cmd,
+ 
+ 	pcm_file = file->private_data;
+ 
+-	if (((cmd >> 8) & 0xff) != 'A')
++	if (((cmd >> 8) & 0xff) != 'A' && ((cmd >> 8) & 0xff) != 'U')	/* redwood: QTI 'U' ioctls */
+ 		return -ENOTTY;
+ 
+ 	return snd_pcm_common_ioctl(file, pcm_file->substream, cmd,

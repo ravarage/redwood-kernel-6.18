@@ -1,0 +1,340 @@
+From 298cc7fad1415f7f73f2db8fc4ce0895f2a0e252 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 30 Oct 2026 22:15:44 +0300
+Subject: [PATCH 070/180] redwood m4-voice: stock voice/VoIP mixer control
+ stubs (fixes audio HAL boot SEGV)
+
+The QTI audio HAL's acdb_init_v2 needs the stock "CVD Version" control and
+sound_trigger's platform_stdev_init SEGVs in libacdbloader when it is missing
+(logs/m4-boot24-live.txt: "Could not get ctl for mixer cmd - CVD Version",
+then SIGSEGV in audio.service); audio_route also skips every Voice */Voip */
+TTY Mode control of mixer_paths_yupikidp.xml.
+
+Add sound/soc/qcom/redwood-voice-stub.c: inert card-level kcontrols mirroring
+the stock names, types, ranges and counts (audio-6.0 msm_voice_controls[] and
+msm_voip_controls[] minus the DTMF entries), put stores the values and get
+returns them, "CVD Version" is read-only BYTES returning CVD_VERSION_DEFAULT
+zero-padded. One exported helper installs them from the sm8250.c probe for
+xiaomi,redwood-sndcard; =y via the m4 fragment.
+
+(cherry picked from commit 60d542caef422d9f30a2acd90bb8097c66c2c419)
+---
+ arch/arm64/configs/redwood_m4.fragment |   3 +
+ sound/soc/qcom/Kconfig                 |  10 ++
+ sound/soc/qcom/Makefile                |   1 +
+ sound/soc/qcom/redwood-voice-stub.c    | 204 +++++++++++++++++++++++++
+ sound/soc/qcom/redwood-voice-stub.h    |  16 ++
+ sound/soc/qcom/sm8250.c                |   5 +
+ 6 files changed, 239 insertions(+)
+ create mode 100644 sound/soc/qcom/redwood-voice-stub.c
+ create mode 100644 sound/soc/qcom/redwood-voice-stub.h
+
+diff --git a/arch/arm64/configs/redwood_m4.fragment b/arch/arm64/configs/redwood_m4.fragment
+index 7e7ca8e32c673..5fcfc823d5ec4 100644
+--- a/arch/arm64/configs/redwood_m4.fragment
++++ b/arch/arm64/configs/redwood_m4.fragment
+@@ -31,3 +31,6 @@ CONFIG_AWINIC_VIBRATOR=y
+ CONFIG_REDWOOD_SOCINFO=y
+ # qfprom fuse stand-in: soc:qfprom@0 for the display HAL frame-rate read
+ CONFIG_REDWOOD_QFPROM=y
++# voice mixer control stubs: the QTI audio HAL SEGVs without the stock
++# "CVD Version" / Voice * / Voip * controls (see sound/soc/qcom/redwood-voice-stub.c)
++CONFIG_SND_SOC_REDWOOD_VOICE_STUB=y
+diff --git a/sound/soc/qcom/Kconfig b/sound/soc/qcom/Kconfig
+index e6e24f3b99222..a48532f87a33e 100644
+--- a/sound/soc/qcom/Kconfig
++++ b/sound/soc/qcom/Kconfig
+@@ -195,6 +195,16 @@ config SND_SOC_SM8250
+ 	  SM8250 SoC-based systems.
+ 	  Say Y if you want to use audio device on this SoCs.
+ 
++config SND_SOC_REDWOOD_VOICE_STUB
++	bool "redwood: stock voice mixer control stubs for the QTI audio HAL"
++	depends on SND_SOC
++	help
++	  Inert card-level stand-ins for the stock q6voice mixer controls
++	  ("CVD Version", the Voice * and Voip * controls, "TTY Mode") on the
++	  xiaomi,redwood-sndcard machine driver. The QTI audio HAL reads them
++	  during ACDB init and crashes the audio service at boot when they are
++	  missing; the stubs only store and return the values.
++
+ config SND_SOC_SC8280XP
+ 	tristate "SoC Machine driver for SC8280XP boards"
+ 	depends on QCOM_APR && SOUNDWIRE
+diff --git a/sound/soc/qcom/Makefile b/sound/soc/qcom/Makefile
+index 985ce2ae286ba..dcefe9c17d649 100644
+--- a/sound/soc/qcom/Makefile
++++ b/sound/soc/qcom/Makefile
+@@ -40,6 +40,7 @@ obj-$(CONFIG_SND_SOC_SC7280) += snd-soc-sc7280.o
+ obj-$(CONFIG_SND_SOC_SC8280XP) += snd-soc-sc8280xp.o
+ obj-$(CONFIG_SND_SOC_SDM845) += snd-soc-sdm845.o
+ obj-$(CONFIG_SND_SOC_SM8250) += snd-soc-sm8250.o
++obj-$(CONFIG_SND_SOC_REDWOOD_VOICE_STUB) += redwood-voice-stub.o
+ obj-$(CONFIG_SND_SOC_QCOM_COMMON) += snd-soc-qcom-common.o
+ obj-$(CONFIG_SND_SOC_QCOM_SDW) += snd-soc-qcom-sdw.o
+ obj-$(CONFIG_SND_SOC_X1E80100) += snd-soc-x1e80100.o
+diff --git a/sound/soc/qcom/redwood-voice-stub.c b/sound/soc/qcom/redwood-voice-stub.c
+new file mode 100644
+index 0000000000000..7edb28ec2bff0
+--- /dev/null
++++ b/sound/soc/qcom/redwood-voice-stub.c
+@@ -0,0 +1,204 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * redwood m4-voice: stock voice mixer control stubs for the QTI audio HAL
++ *
++ * The stock driver registers the voice/VoIP controls on its q6voice platform
++ * component (audio-6.0 asoc/msm-pcm-voice-v2.c msm_voice_controls[] and
++ * asoc/msm-pcm-voip-v2.c msm_voip_controls[]). This kernel has no q6voice,
++ * so the QTI audio HAL's audio_hw_acdb acdb_init_v2 fails with "Could not get
++ * ctl for mixer cmd - CVD Version" and sound_trigger's platform_stdev_init
++ * SEGVs in libacdbloader (acdb_loader_deallocate_ACDB on a NULL handle) at
++ * boot (logs/m4-boot24-live.txt ~t=48 s); audio_route logs "Control 'Voice Rx
++ * Device Mute' doesn't exist" for every voice/voip control of
++ * ref/audio/mixer_paths_yupikidp.xml (~t=51 s).
++ *
++ * These card-level controls mirror the stock names, types, ranges and counts
++ * as inert stubs: put stores the values, get returns them. "CVD Version"
++ * returns CVD_VERSION_DEFAULT zero-padded - the real string comes from the
++ * voice DSP via voc_get_cvd_version. The info quirks of the stock
++ * snd_soc_info_multi_ext/snd_soc_info_volsw are reproduced so userspace sees
++ * what it sees on the stock kernel: max 1 without " Volume" in the name is
++ * BOOLEAN, and VSID_MAX 0xFFFFFFFF truncates to int -1 in the stock
++ * soc_multi_mixer_control.max field.
++ */
++#include <linux/module.h>
++#include <sound/soc.h>
++
++#include "redwood-voice-stub.h"
++
++/* stock include/dsp/q6voice.h */
++#define CVD_VERSION_STRING_MAX_SIZE	31
++#define VSID_MAX			0xFFFFFFFF	/* ALL_SESSION_VSID */
++/* stock asoc/msm-pcm-voip-v2.c */
++#define MAX_RAMP_DURATION		5000
++#define VOIP_MODE_MAX			15	/* MODE_G711A */
++#define VOIP_RATE_MAX			23850
++#define VOC_1_RATE			4	/* enum msm_audio_voc_rate */
++
++#define STUB_MAX_VALUES	3		/* largest count in stub_ctls[] */
++
++enum stub_kind {
++	STUB_RANGE,	/* min 0 .. max, count values (stock multi/single ext) */
++	STUB_ENUM,
++	STUB_BYTES,	/* read-only */
++};
++
++struct stub_ctl {
++	const char *name;
++	enum stub_kind kind;
++	int max;
++	int count;
++	const char *const *enum_texts;
++	int enum_items;
++	long vals[STUB_MAX_VALUES];
++};
++
++static const char *const tty_mode_texts[] = { "OFF", "HCO", "VCO", "FULL" };
++
++/*
++ * stock msm_voice_controls[] (msm-pcm-voice-v2.c:892) without the DTMF and
++ * Voc Rec Config entries, then msm_voip_controls[] (msm-pcm-voip-v2.c:287),
++ * in stock order. Counts and maxima are the stock macro arguments.
++ */
++static struct stub_ctl stub_ctls[] = {
++	{ .name = "Voice Rx Device Mute", .kind = STUB_RANGE, .max = VSID_MAX,
++	  .count = 3 },
++	{ .name = "Voice Tx Device Mute", .kind = STUB_RANGE, .max = VSID_MAX,
++	  .count = 3 },
++	{ .name = "Voice Tx Mute", .kind = STUB_RANGE, .max = VSID_MAX,
++	  .count = 3 },
++	{ .name = "Voice Rx Gain", .kind = STUB_RANGE, .max = VSID_MAX,
++	  .count = 3 },
++	{ .name = "TTY Mode", .kind = STUB_ENUM, .count = 1,
++	  .enum_texts = tty_mode_texts, .enum_items = 4 },
++	{ .name = "Slowtalk Enable", .kind = STUB_RANGE, .max = VSID_MAX,
++	  .count = 2 },
++	{ .name = "Voice ECNS Enable", .kind = STUB_RANGE, .max = VSID_MAX,
++	  .count = 3 },
++	{ .name = "Voice Topology Disable", .kind = STUB_RANGE, .max = VSID_MAX,
++	  .count = 2 },
++	{ .name = "HD Voice Enable", .kind = STUB_RANGE, .max = VSID_MAX,
++	  .count = 2 },
++	{ .name = "CVD Version", .kind = STUB_BYTES },
++	{ .name = "Voice Sidetone Enable", .kind = STUB_RANGE, .max = 1,
++	  .count = 1 },
++	{ .name = "Voice Mic Break Enable", .kind = STUB_RANGE, .max = 1,
++	  .count = 1 },
++	{ .name = "Voip Tx Mute", .kind = STUB_RANGE, .max = MAX_RAMP_DURATION,
++	  .count = 2 },
++	{ .name = "Voip Rx Gain", .kind = STUB_RANGE, .max = MAX_RAMP_DURATION,
++	  .count = 2 },
++	{ .name = "Voip Mode Config", .kind = STUB_RANGE, .max = VOIP_MODE_MAX,
++	  .count = 1 },
++	{ .name = "Voip Rate Config", .kind = STUB_RANGE, .max = VOIP_RATE_MAX,
++	  .count = 1 },
++	{ .name = "Voip Evrc Min Max Rate Config", .kind = STUB_RANGE,
++	  .max = VOC_1_RATE, .count = 2 },
++	{ .name = "Voip Dtx Mode", .kind = STUB_RANGE, .max = 1, .count = 1 },
++};
++
++static struct snd_kcontrol_new stub_controls[ARRAY_SIZE(stub_ctls)];
++
++/* CVD_VERSION_DEFAULT zero-padded to CVD_VERSION_STRING_MAX_SIZE */
++static const char cvd_version_default[CVD_VERSION_STRING_MAX_SIZE] = "";
++
++static int stub_info(struct snd_kcontrol *kcontrol,
++		     struct snd_ctl_elem_info *uinfo)
++{
++	struct stub_ctl *c = (struct stub_ctl *)kcontrol->private_value;
++
++	switch (c->kind) {
++	case STUB_RANGE:
++		/* stock snd_soc_info_multi_ext/snd_soc_info_volsw */
++		if (c->max == 1 && !strnstr(kcontrol->id.name, " Volume", 30))
++			uinfo->type = SNDRV_CTL_ELEM_TYPE_BOOLEAN;
++		else
++			uinfo->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
++		uinfo->count = c->count;
++		uinfo->value.integer.min = 0;
++		uinfo->value.integer.max = c->max;
++		return 0;
++	case STUB_ENUM:
++		uinfo->type = SNDRV_CTL_ELEM_TYPE_ENUMERATED;
++		uinfo->count = 1;
++		uinfo->value.enumerated.items = c->enum_items;
++		if (uinfo->value.enumerated.item >= c->enum_items)
++			uinfo->value.enumerated.item = c->enum_items - 1;
++		strscpy(uinfo->value.enumerated.name,
++			c->enum_texts[uinfo->value.enumerated.item],
++			sizeof(uinfo->value.enumerated.name));
++		return 0;
++	case STUB_BYTES:
++		uinfo->type = SNDRV_CTL_ELEM_TYPE_BYTES;
++		uinfo->count = CVD_VERSION_STRING_MAX_SIZE;
++		return 0;
++	}
++
++	return -EINVAL;
++}
++
++static int stub_get(struct snd_kcontrol *kcontrol,
++		    struct snd_ctl_elem_value *ucontrol)
++{
++	struct stub_ctl *c = (struct stub_ctl *)kcontrol->private_value;
++	int i;
++
++	switch (c->kind) {
++	case STUB_BYTES:
++		memcpy(ucontrol->value.bytes.data, cvd_version_default,
++		       CVD_VERSION_STRING_MAX_SIZE);
++		return 0;
++	case STUB_ENUM:
++		ucontrol->value.enumerated.item[0] = c->vals[0];
++		return 0;
++	case STUB_RANGE:
++		for (i = 0; i < c->count; i++)
++			ucontrol->value.integer.value[i] = c->vals[i];
++		return 0;
++	}
++
++	return -EINVAL;
++}
++
++static int stub_put(struct snd_kcontrol *kcontrol,
++		    struct snd_ctl_elem_value *ucontrol)
++{
++	struct stub_ctl *c = (struct stub_ctl *)kcontrol->private_value;
++	int i;
++
++	switch (c->kind) {
++	case STUB_ENUM:
++		c->vals[0] = ucontrol->value.enumerated.item[0];
++		return 0;
++	case STUB_RANGE:
++		for (i = 0; i < c->count; i++)
++			c->vals[i] = ucontrol->value.integer.value[i];
++		return 0;
++	case STUB_BYTES:
++		break;	/* read-only: no put is registered */
++	}
++
++	return -EINVAL;
++}
++
++int redwood_voice_stub_install(struct snd_soc_card *card)
++{
++	size_t i;
++
++	for (i = 0; i < ARRAY_SIZE(stub_ctls); i++) {
++		stub_controls[i].iface = SNDRV_CTL_ELEM_IFACE_MIXER;
++		stub_controls[i].name = stub_ctls[i].name;
++		stub_controls[i].info = stub_info;
++		stub_controls[i].get = stub_get;
++		stub_controls[i].private_value = (unsigned long)&stub_ctls[i];
++		if (stub_ctls[i].kind == STUB_BYTES)
++			stub_controls[i].access = SNDRV_CTL_ELEM_ACCESS_READ;
++		else
++			stub_controls[i].put = stub_put;
++	}
++
++	card->controls = stub_controls;
++	card->num_controls = ARRAY_SIZE(stub_controls);
++	return 0;
++}
++EXPORT_SYMBOL_GPL(redwood_voice_stub_install);
+diff --git a/sound/soc/qcom/redwood-voice-stub.h b/sound/soc/qcom/redwood-voice-stub.h
+new file mode 100644
+index 0000000000000..97f76673f0f60
+--- /dev/null
++++ b/sound/soc/qcom/redwood-voice-stub.h
+@@ -0,0 +1,16 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef REDWOOD_VOICE_STUB_H
++#define REDWOOD_VOICE_STUB_H
++
++struct snd_soc_card;
++
++#ifdef CONFIG_SND_SOC_REDWOOD_VOICE_STUB
++int redwood_voice_stub_install(struct snd_soc_card *card);
++#else
++static inline int redwood_voice_stub_install(struct snd_soc_card *card)
++{
++	return 0;
++}
++#endif
++
++#endif
+diff --git a/sound/soc/qcom/sm8250.c b/sound/soc/qcom/sm8250.c
+index bdb3fd2df120e..023c6015ad8e1 100644
+--- a/sound/soc/qcom/sm8250.c
++++ b/sound/soc/qcom/sm8250.c
+@@ -3,6 +3,7 @@
+ 
+ #include <dt-bindings/sound/qcom,q6afe.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <sound/soc.h>
+ #include <sound/soc-dapm.h>
+@@ -15,6 +16,7 @@
+ #include "common.h"
+ #include "usb_offload_utils.h"
+ #include "sdw.h"
++#include "redwood-voice-stub.h"
+ 
+ #define MI2S_BCLK_RATE		1536000
+ /* redwood: PRI TDM, 2 slots x 32 bit at 48 kHz (stock lahaina.c halves tdm_max_slots) */
+@@ -222,6 +224,9 @@ static int sm8250_platform_probe(struct platform_device *pdev)
+ 
+ 	card->driver_name = of_device_get_match_data(dev);
+ 	sm8250_add_be_ops(card);
++	/* redwood: stock voice/VoIP mixer control stubs for the QTI audio HAL */
++	if (of_device_is_compatible(dev->of_node, "xiaomi,redwood-sndcard"))
++		redwood_voice_stub_install(card);
+ 	return devm_snd_soc_register_card(dev, card);
+ }
+ 
+-- 
+2.56.1
+

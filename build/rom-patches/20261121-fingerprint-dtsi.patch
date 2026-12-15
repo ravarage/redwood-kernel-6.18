@@ -1,0 +1,46 @@
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-redwood-fingerprint.dtsi b/arch/arm64/boot/dts/qcom/sm7325-redwood-fingerprint.dtsi
+new file mode 100644
+index 000000000..f37fc9b04
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sm7325-redwood-fingerprint.dtsi
+@@ -0,0 +1,40 @@
++// SPDX-License-Identifier: BSD-3-Clause
++/*
++ * redwood 6.18 (2026-11-21): side-mounted Goodix fingerprint sensor (captures run in the TEE; the kernel only
++ * handles power, reset and the interrupt: src/fingerprint-6.18 goodix_fp.ko + xiaomi_fp.ko).
++ * Supply: pm8350c LDO3, the only consumer on the daily 5.4 DT, fixed 3.3 V HPM there
++ * (logs/live-5.4/abl-fdt.dts:2727 pm8350c_l3 min=max=init 3300000 mode 4; fingerprint l3c_vdd-supply :21120).
++ * 3.304 V, not 3.300: pmic5_pldo is 1.504 V + 8 mV steps; 3.300 V is off-grid, the regulator core rejects it and the
++ * whole pm8350c RPMh device fails to probe (boot 2026-11-21 17:50: no UDC, "WAITING FOR USB"). 5.4 rounded it.
++ * Not called L3C: that label is the ABL overlay sink (sm7325-redwood-overlay-sink.dtsi).
++ * TLMM 34 (irq) and 43 (reset): only the disabled QUP8/QUP10 pin states also list them.
++ * Under &soc (named /soc in the accepted DTB) so the devices are soc:fingerprint_goodix and soc:xiaomi_fingerprint:
++ * libgf_hal.so opens /sys/bus/platform/devices/soc:xiaomi_fingerprint/ and the vendor genfs labels soc:fingerprint_goodix.
++ */
++
++&apps_rsc {
++	regulators-1 {
++		vreg_l3c_3p3: ldo3 {
++			regulator-name = "vreg_l3c_3p3";
++			regulator-min-microvolt = <3304000>;
++			regulator-max-microvolt = <3304000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++		};
++	};
++};
++
++&soc {
++	fingerprint_goodix {
++		compatible = "goodix,fingerprint";
++		irq-gpios = <&tlmm 34 GPIO_ACTIVE_HIGH>;
++		reset-gpios = <&tlmm 43 GPIO_ACTIVE_HIGH>;
++		l3c_vdd-supply = <&vreg_l3c_3p3>;
++		status = "okay";
++	};
++
++	xiaomi_fingerprint {
++		compatible = "xiaomi-fingerprint";
++		fingerprint,name = "xiaomi-fingerprint";
++		status = "okay";
++	};
++};

@@ -1,0 +1,31 @@
+From 22c968dcbad6fe947117313d450e7536356f469b Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Tue, 27 Oct 2026 21:27:52 +0300
+Subject: [PATCH 018/180] init: redwood-kstage: use hrtimer_setup() (6.18 API)
+
+hrtimer_init() is gone in 6.18; the m1i images were built with this.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit ad69fa12c19b1f45905082a255c57bb681f56a5e)
+---
+ init/redwood_kstage.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/init/redwood_kstage.c b/init/redwood_kstage.c
+index 4d5bfaec188a5..ac097c7865152 100644
+--- a/init/redwood_kstage.c
++++ b/init/redwood_kstage.c
+@@ -120,8 +120,8 @@ static int __init redwood_ktimeout_arm(void)
+ 	if (!redwood_ktimeout_secs)
+ 		return 0;
+ 
+-	hrtimer_init(&redwood_ktimeout_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-	redwood_ktimeout_timer.function = redwood_ktimeout_fn;
++	hrtimer_setup(&redwood_ktimeout_timer, redwood_ktimeout_fn,
++		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 	hrtimer_start(&redwood_ktimeout_timer,
+ 		      ktime_set(redwood_ktimeout_secs, 0), HRTIMER_MODE_REL);
+ 	pr_emerg("redwood-kstage: ktimeout armed, restart in %u s\n",
+-- 
+2.56.1
+

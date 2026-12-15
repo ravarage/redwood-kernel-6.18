@@ -1,0 +1,111 @@
+From ab3c9226697b9a9ab83cf1aeb3b2b7bc94ca9713 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sun, 13 Dec 2026 21:19:06 +0300
+Subject: [PATCH 176/180] redwood: ath11k: do not suspend during a firmware
+ recovery
+
+The recovery clears the rings. A suspend in that window reads a ring pointer
+that is NULL: panic in ath11k_hal_srng_access_begin() from
+ath11k_wow_op_suspend(), seen on 2026-12-13 21:16, 0.3 s after the WPSS
+restart. Abort the suspend while the recovery runs, for at most 30 s.
+
+Clear local->suspending when the driver refuses to suspend, as it stayed set.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/net/wireless/ath/ath11k/core.h |  2 ++
+ drivers/net/wireless/ath/ath11k/wow.c  | 33 ++++++++++++++++++++++++++
+ drivers/net/wireless/ath/ath11k/wow.h  |  1 +
+ net/mac80211/pm.c                      |  1 +
+ 4 files changed, 37 insertions(+)
+
+diff --git a/drivers/net/wireless/ath/ath11k/core.h b/drivers/net/wireless/ath/ath11k/core.h
+index 5019f099b87ac..881003096e6d8 100644
+--- a/drivers/net/wireless/ath/ath11k/core.h
++++ b/drivers/net/wireless/ath/ath11k/core.h
+@@ -1029,6 +1029,8 @@ struct ath11k_base {
+ 	struct completion recovery_start;
+ 	/* continuous recovery fail count */
+ 	atomic_t fail_cont_count;
++	/* first suspend refused because of the running recovery, 0 if none */
++	unsigned long recovery_refused_at;
+ 	unsigned long reset_fail_timeout;
+ 	struct {
+ 		/* protected by data_lock */
+diff --git a/drivers/net/wireless/ath/ath11k/wow.c b/drivers/net/wireless/ath/ath11k/wow.c
+index 5eee2f0d00fd0..5c720615d4946 100644
+--- a/drivers/net/wireless/ath/ath11k/wow.c
++++ b/drivers/net/wireless/ath/ath11k/wow.c
+@@ -693,12 +693,45 @@ static int ath11k_wow_set_keepalive(struct ath11k *ar,
+ 	return 0;
+ }
+ 
++/*
++ * During a firmware recovery the rings are cleared and the restart work needs
++ * a running system. A recovery that never ends must not keep the phone awake,
++ * so fall back to a suspend without WoWLAN after a while.
++ */
++static int ath11k_wow_check_recovery(struct ath11k *ar)
++{
++	struct ath11k_base *ab = ar->ab;
++
++	if (!test_bit(ATH11K_FLAG_RECOVERY, &ab->dev_flags) &&
++	    !test_bit(ATH11K_FLAG_CRASH_FLUSH, &ab->dev_flags) &&
++	    ar->state == ATH11K_STATE_ON) {
++		ab->recovery_refused_at = 0;
++		return 0;
++	}
++
++	if (!ab->recovery_refused_at)
++		ab->recovery_refused_at = jiffies ?: 1;
++
++	if (time_before(jiffies, ab->recovery_refused_at +
++				 ATH11K_WOW_RECOVERY_WAIT)) {
++		ath11k_info(ab, "recovery is running, not suspending\n");
++		return -EBUSY;
++	}
++
++	ath11k_warn(ab, "recovery does not finish, suspending without wow\n");
++	return 1;
++}
++
+ int ath11k_wow_op_suspend(struct ieee80211_hw *hw,
+ 			  struct cfg80211_wowlan *wowlan)
+ {
+ 	struct ath11k *ar = hw->priv;
+ 	int ret;
+ 
++	ret = ath11k_wow_check_recovery(ar);
++	if (ret)
++		return ret;
++
+ 	ret = ath11k_mac_wait_tx_complete(ar);
+ 	if (ret) {
+ 		ath11k_warn(ar->ab, "failed to wait tx complete: %d\n", ret);
+diff --git a/drivers/net/wireless/ath/ath11k/wow.h b/drivers/net/wireless/ath/ath11k/wow.h
+index 865212011ad84..928c95ea8342b 100644
+--- a/drivers/net/wireless/ath/ath11k/wow.h
++++ b/drivers/net/wireless/ath/ath11k/wow.h
+@@ -24,6 +24,7 @@ struct rfc1042_hdr {
+ #define ATH11K_WOW_RETRY_NUM		3
+ #define ATH11K_WOW_RETRY_WAIT_MS	200
+ #define ATH11K_WOW_PATTERNS		22
++#define ATH11K_WOW_RECOVERY_WAIT	(30 * HZ)
+ 
+ /* same wakelock times as qcacld */
+ #define ATH11K_PNO_MATCH_WAKE_MS	5000
+diff --git a/net/mac80211/pm.c b/net/mac80211/pm.c
+index afff4b1bf266f..3ef1d4a9762dc 100644
+--- a/net/mac80211/pm.c
++++ b/net/mac80211/pm.c
+@@ -117,6 +117,7 @@ int __ieee80211_suspend(struct ieee80211_hw *hw, struct cfg80211_wowlan *wowlan)
+ 		err = drv_suspend(local, wowlan);
+ 		if (err < 0) {
+ 			local->quiescing = false;
++			local->suspending = false;
+ 			local->wowlan = false;
+ 			if (ieee80211_hw_check(hw, AMPDU_AGGREGATION)) {
+ 				lockdep_assert_wiphy(local->hw.wiphy);
+-- 
+2.56.1
+

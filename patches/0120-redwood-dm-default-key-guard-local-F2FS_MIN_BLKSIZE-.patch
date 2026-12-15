@@ -1,0 +1,29 @@
+From 7801dd47ed36eed7bcf3f4fc0aa86fb2908854e6 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 27 Nov 2026 12:40:38 +0300
+Subject: [PATCH 120/180] redwood: dm-default-key guard: local F2FS_MIN_BLKSIZE
+ for the .32 f2fs_fs.h
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/md/dm-default-key.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/drivers/md/dm-default-key.c b/drivers/md/dm-default-key.c
+index cbfca60189131..cf41c95cf8d92 100644
+--- a/drivers/md/dm-default-key.c
++++ b/drivers/md/dm-default-key.c
+@@ -6,6 +6,10 @@
+ #include <linux/blk-crypto.h>
+ #include <linux/device-mapper.h>
+ #include <linux/f2fs_fs.h>
++
++#ifndef F2FS_MIN_BLKSIZE
++#define F2FS_MIN_BLKSIZE 4096UL
++#endif
+ #include <linux/highmem.h>
+ #include <linux/magic.h>
+ #include <linux/module.h>
+-- 
+2.56.1
+

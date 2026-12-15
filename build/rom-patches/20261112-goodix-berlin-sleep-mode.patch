@@ -1,0 +1,205 @@
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 822f5d0a9..9b06ca74f 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -949,6 +949,9 @@ touchscreen@0 {
+ 
+ 		pinctrl-0 = <&ts_irq_reset>;
+ 		pinctrl-names = "default";
++
++		/* stock: keep powered in suspend, sleep command + reset on resume */
++		goodix,sleep-enable;
+ 	};
+ };
+ 
+diff --git a/drivers/input/touchscreen/goodix_berlin_core.c b/drivers/input/touchscreen/goodix_berlin_core.c
+index 83f28b870..26e0067ea 100644
+--- a/drivers/input/touchscreen/goodix_berlin_core.c
++++ b/drivers/input/touchscreen/goodix_berlin_core.c
+@@ -174,6 +174,11 @@ struct goodix_berlin_core {
+ 
+ 	/* Runtime parameters extracted from IC_INFO buffer  */
+ 	u32 touch_data_addr;
++	u32 cmd_addr;
++
++	/* goodix,sleep-enable: suspend via the sleep command, resume via reset */
++	bool sleep_enable;
++	bool asleep;
+ 
+ 	const struct goodix_berlin_ic_data *ic_data;
+ 
+@@ -299,22 +304,33 @@ static void goodix_berlin_power_off(struct goodix_berlin_core *cd)
+ 
+ static int goodix_berlin_read_version(struct goodix_berlin_core *cd)
+ {
+-	int error;
+-
+-	error = regmap_raw_read(cd->regmap, cd->ic_data->fw_version_info_addr,
+-				&cd->fw_version, sizeof(cd->fw_version));
+-	if (error) {
+-		dev_err(cd->dev, "error reading fw version, %d\n", error);
+-		return error;
+-	}
++	int error, attempt;
+ 
+-	if (!goodix_berlin_checksum_valid((u8 *)&cd->fw_version,
+-					  sizeof(cd->fw_version))) {
+-		dev_err(cd->dev, "invalid fw version: checksum error\n");
+-		return -EINVAL;
++	/* Stock redwood brl_read_version retries three times: a bus read can
++	 * complete before the firmware version block has a valid checksum.
++	 */
++	for (attempt = 0; attempt < 3; attempt++) {
++		error = regmap_raw_read(cd->regmap, cd->ic_data->fw_version_info_addr,
++					&cd->fw_version, sizeof(cd->fw_version));
++		if (error) {
++			if (attempt < 2)
++				usleep_range(5000, 5100);
++			continue;
++		}
++		if (goodix_berlin_checksum_valid((u8 *)&cd->fw_version,
++						 sizeof(cd->fw_version))) {
++			if (attempt)
++				dev_info(cd->dev, "firmware version valid after %d reads\n",
++					 attempt + 1);
++			return 0;
++		}
++		error = -EINVAL;
++		if (attempt < 2)
++			usleep_range(10000, 11000);
+ 	}
+-
+-	return 0;
++	dev_err(cd->dev, "invalid firmware version after 3 reads: %d, data=%*ph\n",
++		error, (int)sizeof(cd->fw_version), &cd->fw_version);
++	return error;
+ }
+ 
+ /* Only extract necessary data for runtime */
+@@ -347,8 +363,11 @@ static int goodix_berlin_parse_ic_info(struct goodix_berlin_core *cd,
+ 	ADVANCE_LE16_PARAMS(); /* stylus_freq_num */
+ #undef ADVANCE_LE16_PARAMS
+ 
++	if (sizeof(*misc) > length - offset)
++		goto invalid_offset;
+ 	misc = (struct goodix_berlin_ic_info_misc *)&data[offset];
+ 	cd->touch_data_addr = le32_to_cpu(misc->touch_data_addr);
++	cd->cmd_addr = le32_to_cpu(misc->cmd_addr);
+ 
+ 	return 0;
+ 
+@@ -358,7 +377,7 @@ static int goodix_berlin_parse_ic_info(struct goodix_berlin_core *cd,
+ 	return -EINVAL;
+ }
+ 
+-static int goodix_berlin_get_ic_info(struct goodix_berlin_core *cd)
++static int goodix_berlin_read_ic_info(struct goodix_berlin_core *cd)
+ {
+ 	u8 *afe_data __free(kfree) = NULL;
+ 	__le16 length_raw;
+@@ -377,7 +396,7 @@ static int goodix_berlin_get_ic_info(struct goodix_berlin_core *cd)
+ 	}
+ 
+ 	length = le16_to_cpu(length_raw);
+-	if (length >= GOODIX_BERLIN_IC_INFO_MAX_LEN) {
++	if (length < sizeof(length_raw) || length >= GOODIX_BERLIN_IC_INFO_MAX_LEN) {
+ 		dev_err(cd->dev, "invalid ic info length %d\n", length);
+ 		return -EINVAL;
+ 	}
+@@ -413,6 +432,21 @@ static int goodix_berlin_get_ic_info(struct goodix_berlin_core *cd)
+ 	return 0;
+ }
+ 
++static int goodix_berlin_get_ic_info(struct goodix_berlin_core *cd)
++{
++	int error, attempt;
++
++	/* Stock brl_get_ic_info retries the complete length/data/checksum read. */
++	for (attempt = 0; attempt < 3; attempt++) {
++		error = goodix_berlin_read_ic_info(cd);
++		if (!error)
++			return 0;
++		if (attempt < 2)
++			usleep_range(5000, 5100);
++	}
++	return error;
++}
++
+ static int goodix_berlin_get_remaining_contacts(struct goodix_berlin_core *cd,
+ 						int n)
+ {
+@@ -640,11 +674,45 @@ static int goodix_berlin_input_dev_config(struct goodix_berlin_core *cd,
+ 	return 0;
+ }
+ 
++/*
++ * Sleep command as sent by the vendor driver (state, 0, len, cmd 0x84,
++ * le16 checksum). The IC stays powered; a reset pulse wakes it.
++ */
++static const u8 goodix_berlin_sleep_cmd[] = { 0x00, 0x00, 0x04, 0x84, 0x88, 0x00 };
++
++static int goodix_berlin_wake_reset(struct goodix_berlin_core *cd)
++{
++	/*
++	 * Vendor brl_resume(): 2ms reset pulse, then no bus access for the full
++	 * 100ms firmware boot. Verify with a read-only firmware version read
++	 * rather than writing the boot option register to a running firmware.
++	 */
++	gpiod_set_value_cansleep(cd->reset_gpio, 1);
++	usleep_range(2000, 2100);
++	gpiod_set_value_cansleep(cd->reset_gpio, 0);
++	msleep(GOODIX_BERLIN_NORMAL_RESET_DELAY_MS);
++
++	return goodix_berlin_read_version(cd);
++}
++
+ static int goodix_berlin_suspend(struct device *dev)
+ {
+ 	struct goodix_berlin_core *cd = dev_get_drvdata(dev);
++	int error;
+ 
+ 	disable_irq(cd->irq);
++
++	if (cd->sleep_enable && cd->cmd_addr && cd->reset_gpio) {
++		error = regmap_raw_write(cd->regmap, cd->cmd_addr,
++					 goodix_berlin_sleep_cmd,
++					 sizeof(goodix_berlin_sleep_cmd));
++		if (!error) {
++			cd->asleep = true;
++			return 0;
++		}
++		dev_warn(dev, "sleep command failed (%d), powering off\n", error);
++	}
++
+ 	goodix_berlin_power_off(cd);
+ 
+ 	return 0;
+@@ -655,6 +723,20 @@ static int goodix_berlin_resume(struct device *dev)
+ 	struct goodix_berlin_core *cd = dev_get_drvdata(dev);
+ 	int error;
+ 
++	if (cd->asleep) {
++		cd->asleep = false;
++		error = goodix_berlin_wake_reset(cd);
++		if (!error) {
++			dev_info(dev, "woke from sleep mode\n");
++			enable_irq(cd->irq);
++			return 0;
++		}
++		/* Fall back to a full power cycle with a real off time */
++		dev_warn(dev, "wake from sleep failed (%d), power cycling\n", error);
++		goodix_berlin_power_off(cd);
++		msleep(50);
++	}
++
+ 	error = goodix_berlin_power_on(cd);
+ 	if (error)
+ 		return error;
+@@ -737,6 +819,7 @@ int goodix_berlin_probe(struct device *dev, int irq, const struct input_id *id,
+ 	cd->regmap = regmap;
+ 	cd->irq = irq;
+ 	cd->ic_data = ic_data;
++	cd->sleep_enable = device_property_read_bool(dev, "goodix,sleep-enable");
+ 
+ 	cd->reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_HIGH);
+ 	if (IS_ERR(cd->reset_gpio))

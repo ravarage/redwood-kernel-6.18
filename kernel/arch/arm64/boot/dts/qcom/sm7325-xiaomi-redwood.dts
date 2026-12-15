@@ -1,0 +1,1757 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Copyright (c) 2024, Eugene Lepshy <fekz115@gmail.com>
+ * Copyright (c) 2024, Danila Tikhonov <danila@jiaxyga.com>
+ * Copyright (c) 2026, Antigravity AI
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/arm/qcom,ids.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+#include <dt-bindings/sound/qcom,q6afe.h>
+#include <dt-bindings/sound/qcom,q6asm.h>
+
+#include "sm7325.dtsi"
+#include "pm7325.dtsi"
+#include "pm8350b.dtsi" /* PM7325B */
+#include "pm8350c.dtsi" /* PM7350C */
+#include "pmk8350.dtsi" /* PMK7325 */
+#include "sm7325-redwood-overlay-sink.dtsi"
+
+/delete-node/ &rmtfs_mem;
+/delete-node/ &cdsp_mem;
+/delete-node/ &video_mem;
+/delete-node/ &reserved_xbl_uefi_log;
+/delete-node/ &{/memory@80000000};
+/* Root timer is moved under /soc (ABL requires /soc/timer + arch_timer symbol). */
+/delete-node/ &{/timer};
+
+/ {
+	model = "Xiaomi POCO X5 Pro 5G (redwood)";
+	compatible = "xiaomi,redwood", "qcom,sm7325";
+	chassis-type = "handset";
+
+	qcom,msm-id = <0x1db 0x10000>, <0x203 0x10000>;
+	qcom,board-id = <0x0 0x0>;
+
+	memory {
+		device_type = "memory";
+		reg = <0x0 0x0 0x0 0x0>;
+	};
+
+	aliases {
+		serial0 = &uart5;
+	};
+
+	/* m3m: WCD938x codec (stock wcd938x-codec: reset gpio83, L18/L17/BOB, micbias 2750 mV) */
+	wcd938x: audio-codec {
+		compatible = "qcom,wcd9380-codec";
+		pinctrl-0 = <&wcd_reset_n>;
+		pinctrl-names = "default";
+
+		reset-gpios = <&tlmm 83 GPIO_ACTIVE_LOW>;
+
+		qcom,rx-device = <&wcd_rx>;
+		qcom,tx-device = <&wcd_tx>;
+
+		vdd-rxtx-supply = <&vreg_l18b_1p8>;
+		vdd-io-supply = <&vreg_l18b_1p8>;
+		vdd-buck-supply = <&vreg_l17b_1p8>;
+		vdd-mic-bias-supply = <&vreg_bob>;
+
+		qcom,micbias1-microvolt = <2750000>;
+		qcom,micbias2-microvolt = <2750000>;
+		qcom,micbias3-microvolt = <2750000>;
+		qcom,micbias4-microvolt = <2750000>;
+
+		qcom,mbhc-buttons-vthreshold-microvolt = <75000 150000 237000 500000 500000
+							  500000 500000 500000>;
+		qcom,mbhc-headset-vthreshold-microvolt = <1700000>;
+		qcom,mbhc-headphone-vthreshold-microvolt = <50000>;
+		#sound-dai-cells = <1>;
+	};
+
+	/* m3l: ADSP on (smp2p-adsp default) */
+
+	/* m3l: battery manager on the ADSP (qcom_battmgr); no USB-C connector/UCSI yet */
+	pmic-glink {
+		compatible = "qcom,qcm6490-pmic-glink", "qcom,pmic-glink";
+		/* Xiaomi battery fw: BATT_CONSTANT_CURRENT at id 12 (qti_battery_charger.c) */
+		xiaomi,battmgr-constant-current-id;
+		#address-cells = <1>;
+		#size-cells = <0>;
+	};
+
+	smp2p-mpss {
+		/* m4: modem (MPSS) needs modem_smp2p_in/out + ipa_smp2p_* (was off since m1) */
+		status = "okay";
+	};
+
+	/* daily (2026-11-23): reboot reasons for ABL (bootloader/recovery) in PMK8350 SDAM 0x7100+0x48, as on stock 5.4;
+	 * was disabled for milestone 1 (no PMIC writes). `adb reboot bootloader` booted Android instead of fastboot. */
+	reboot-mode {
+		status = "okay";
+	};
+
+	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		stdout-path = "serial0:115200n8";
+		/*
+		 * ABL prepends this string to the boot image cmdline (it does not replace it: see
+		 * "Kernel command line" in logs/m4-boot107/110/113). cpuidle.off=1 used to sit here, so the
+		 * "cpuidle on" images of 11-12/13 still ran with cpuidle off. It now lives only in
+		 * tools/build-redwood-m4.sh (dropped with LPM=1).
+		 */
+#ifdef REDWOOD_DAILY
+		/* ABL adds the production boot image command line. */
+		bootargs = "";
+#elif defined(REDWOOD_SMMU_FAULT) && defined(REDWOOD_PD_STRICT) && defined(REDWOOD_CLK_STRICT)
+		/* CLK_STRICT=1 (2026-11-17): also no clk_ignore_unused (unused clocks off at late init, as the other
+		 * developer's daily 6.18); candidate blocker for CX/AOSS collapse (boot108) */
+		bootargs = "panic=10 loglevel=8 ignore_loglevel reboot=warm printk.devkmsg=on";
+#elif defined(REDWOOD_SMMU_FAULT) && defined(REDWOOD_PD_STRICT)
+		/* SMMU_FAULT=1 + PD_STRICT=1: no SMMU bypass, unused power domains switched off at late init */
+		bootargs = "panic=10 loglevel=8 ignore_loglevel reboot=warm clk_ignore_unused printk.devkmsg=on";
+#elif defined(REDWOOD_PD_STRICT)
+		/* PD_STRICT=1 (2026-11-15): drop the m1 pd_ignore_unused (boot172: "genpd: Not disabling unused power
+		 * domains"), a candidate blocker for CX collapse (reports/audit-20261113-early-workarounds.md §2) */
+		bootargs = "panic=10 loglevel=8 ignore_loglevel reboot=warm clk_ignore_unused printk.devkmsg=on arm-smmu.disable_bypass=0";
+#elif defined(REDWOOD_SMMU_FAULT)
+		/* SMMU_FAULT=1 (2026-11-15): unmatched stream IDs fault as on stock 5.4 (no disable_bypass in its
+		 * bootargs, GKI default) and the suvojeet 6.18 port (ARM_SMMU_DISABLE_BYPASS_BY_DEFAULT=y) */
+		bootargs = "panic=10 loglevel=8 ignore_loglevel reboot=warm clk_ignore_unused pd_ignore_unused printk.devkmsg=on";
+#else
+		bootargs = "panic=10 loglevel=8 ignore_loglevel reboot=warm clk_ignore_unused pd_ignore_unused printk.devkmsg=on arm-smmu.disable_bypass=0";
+#endif
+
+		framebuffer0: framebuffer@e1000000 {
+			compatible = "simple-framebuffer";
+			reg = <0x0 0xe1000000 0x0 0x2300000>;
+			width = <1080>;
+			height = <2400>;
+			stride = <4320>;
+			format = "a8r8g8b8";
+		};
+	};
+
+	gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-0 = <&vol_up_n>;
+		pinctrl-names = "default";
+
+		key-volume-up {
+			label = "Volume Up";
+			gpios = <&pm7325_gpios 6 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEUP>;
+			debounce-interval = <15>;
+		};
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		reserved_xbl_uefi: xbl-uefi@80880000 {
+			reg = <0x0 0x80880000 0x0 0x14000>;
+			no-map;
+		};
+
+		cdsp_secure_heap: cdsp-secure-heap@81800000 {
+			reg = <0x0 0x81800000 0x0 0x1e00000>;
+			no-map;
+		};
+
+		/* m4-sim: rmtfs NV mirror for /vendor/bin/rmt_storage (item A).
+		 * Stock (rom-live.dts:7491) has NO rmtfs carveout: the stock
+		 * msm_sharedmem driver dma_alloc_coherent()s 0x280000 at runtime
+		 * and hyp_assign_phys()s it to HLOS+MSS_MSA(+NAV). Here it is a
+		 * fixed no-map carveout like mainline rmtfs_mem (sc7280.dtsi's
+		 * rmtfs@9c900000 is deleted above and unusable anyway: redwood's
+		 * cdsp@9c700000-9e500000 covers that address). 0x83600000 sits
+		 * in the 44 MB gap free in BOTH maps (cdsp_secure_heap ends
+		 * 0x83600000, camera starts 0x86200000), clear of mpss@8b800000
+		 * and every other region. */
+		rmtfs_mem: rmtfs@83600000 {
+			reg = <0x0 0x83600000 0x0 0x280000>;
+			no-map;
+		};
+
+		camera_mem: camera@86200000 {
+			reg = <0x0 0x86200000 0x0 0x500000>;
+			no-map;
+		};
+
+		video_mem: video@8ad00000 {
+			reg = <0x0 0x8ad00000 0x0 0x500000>;
+			no-map;
+		};
+
+		cvp_mem: cvp@8b200000 {
+			reg = <0x0 0x8b200000 0x0 0x500000>;
+			no-map;
+		};
+
+		ipa_gsi_mem: ipa-gsi@8b710000 {
+			reg = <0x0 0x8b710000 0x0 0xa000>;
+			no-map;
+		};
+
+		cdsp_mem: cdsp@9c700000 {
+			reg = <0x0 0x9c700000 0x0 0x1e00000>;
+			no-map;
+		};
+
+		ramoops_mem: ramoops@b0000000 {
+			compatible = "ramoops";
+			reg = <0x0 0xb0000000 0x0 0x400000>;
+			record-size = <0x200000>;
+			/*
+			 * Test kernel: 1 MiB kernel console. ramoops places zones
+			 * dmesg -> console -> ftrace -> pmsg, so the console sits at
+			 * +2 MiB where the stock layout keeps pmsg: after a reset the
+			 * daily ROM shows this console as pmsg-ramoops-0.
+			 */
+			console-size = <0x100000>;
+			pmsg-size = <0x100000>;
+			max-reason = <4>;
+		};
+
+		removed_mem: removed@c0000000 {
+			reg = <0x0 0xc0000000 0x0 0x6800000>;
+			no-map;
+		};
+
+		splash_region: splash_region {
+			reg = <0x0 0xe1000000 0x0 0x2300000>;
+			no-map;
+			label = "cont_splash_region";
+		};
+
+		dfps_data_mem: dfps@e3300000 {
+			reg = <0x0 0xe3300000 0x0 0x100000>;
+			no-map;
+		};
+	};
+
+	/* m3k: touch avdd, enabled by tlmm 107 (stock goodix,avdd-gpio) */
+	ts_avdd: ts-avdd-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "ts_avdd";
+		gpio = <&tlmm 107 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <3000>;
+		pinctrl-0 = <&ts_avdd_en>;
+		pinctrl-names = "default";
+	};
+
+	vph_pwr: vph-pwr-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "vph_pwr";
+		regulator-min-microvolt = <3700000>;
+		regulator-max-microvolt = <3700000>;
+	};
+};
+
+&adsp_mem {
+	reg = <0x0 0x86700000 0x0 0x4000000>;
+};
+
+&apps_rsc {
+#ifdef REDWOOD_LPM
+	/*
+	 * LPM=1: mainline sc7280 value. rpmh_rsc_write_next_wakeup() needs a CONTROL_TCS to program the
+	 * next timer wakeup before the cluster domain powers off; with 0 (m1h, copied from stock 5.4, which
+	 * programs the PDC timer another way) a CX-off idle state would sleep past its timers.
+	 */
+	qcom,tcs-config = <ACTIVE_TCS  2>,
+			  <SLEEP_TCS   3>,
+			  <WAKE_TCS    3>,
+			  <CONTROL_TCS 1>;
+#else
+	qcom,tcs-config = <ACTIVE_TCS  2>,
+			  <SLEEP_TCS   3>,
+			  <WAKE_TCS    3>,
+			  <CONTROL_TCS 0>;
+#endif
+
+	regulators-0 {
+		compatible = "qcom,pm7325-rpmh-regulators";
+		qcom,pmic-id = "b";
+
+		vdd-s1-supply = <&vph_pwr>;
+		vdd-s7-supply = <&vph_pwr>;
+		vdd-l2-l7-supply = <&vreg_bob>;
+
+		vreg_s1b_1p856: smps1 {
+			regulator-name = "vreg_s1b_1p856";
+			regulator-min-microvolt = <1840000>;
+			regulator-max-microvolt = <2040000>;
+		};
+
+		vreg_s7b_0p952: smps7 {
+			regulator-name = "vreg_s7b_0p952";
+			regulator-min-microvolt = <535000>;
+			regulator-max-microvolt = <1120000>;
+		};
+
+		/* Redwood 2026-11-20: WCN6750 vdd-1.3-rfa (stock pm7325_s8, icnss2 votes 1.256-1.5 V) */
+		vreg_s8b_1p256: smps8 {
+			regulator-name = "vreg_s8b_1p256";
+			regulator-min-microvolt = <1256000>;
+			regulator-max-microvolt = <1500000>;
+		};
+
+		vdd_a_usbhs_3p1:
+		vreg_l2b_3p072: ldo2 {
+			regulator-name = "vreg_l2b_3p072";
+			regulator-min-microvolt = <2700000>;
+			regulator-max-microvolt = <3544000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		/* m3m: WCD938x vdd-buck (stock pm7325_l17 1.7-1.9 V) */
+		vreg_l17b_1p8: ldo17 {
+			regulator-name = "vreg_l17b_1p8";
+			regulator-min-microvolt = <1700000>;
+			regulator-max-microvolt = <1900000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		/* m3m: WCD938x vdd-rxtx / vdd-io (stock pm7325_l18 1.8-2.0 V) */
+		vreg_l18b_1p8: ldo18 {
+			regulator-name = "vreg_l18b_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <2000000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		/* m3j: DSI vdda (stock L6B 1.2 V) */
+		vreg_l6b_1p2: ldo6 {
+			regulator-name = "vreg_l6b_1p2";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-always-on;
+		};
+
+		/* m3j: panel dvdd (stock L16B 1.23 V, nearest 8 mV step) */
+		vreg_l16b_1p232: ldo16 {
+			regulator-name = "vreg_l16b_1p232";
+			regulator-min-microvolt = <1232000>;
+			regulator-max-microvolt = <1256000>; /* FT3680 panel: 1.25 V */
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-always-on;
+		};
+	};
+
+	regulators-1 {
+		compatible = "qcom,pm8350c-rpmh-regulators";
+		qcom,pmic-id = "c";
+
+		vdd-bob-supply = <&vph_pwr>;
+		vdd-l1-l12-supply = <&vreg_s1b_1p856>;
+		vdd-l10-supply = <&vreg_s7b_0p952>;
+
+		vreg_bob: bob {
+			regulator-name = "vreg_bob";
+			regulator-min-microvolt = <3008000>;
+			regulator-max-microvolt = <3960000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
+		};
+
+		vdd_a_usbhs_1p8:
+		vreg_l1c_1p8: ldo1 {
+			regulator-name = "vreg_l1c_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1980000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vdd_a_usbhs_core:
+		vreg_l10c_0p88: ldo10 {
+			regulator-name = "vreg_l10c_0p88";
+			regulator-min-microvolt = <720000>;
+			regulator-max-microvolt = <1050000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-allow-set-load;
+			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
+						   RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		/* m3k: touch vddio (stock vdd-supply = L2C, 1.8 V on the ROM) */
+		vreg_l2c_1p8: ldo2 {
+			regulator-name = "vreg_l2c_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		/* m3j: panel vddio (stock L12C 1.8 V) */
+		vreg_l12c_1p8: ldo12 {
+			regulator-name = "vreg_l12c_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-always-on;
+		};
+
+		/* m3j: panel vdd (stock L13C 3.0 V) */
+		vreg_l13c_3p0: ldo13 {
+			regulator-name = "vreg_l13c_3p0";
+			regulator-min-microvolt = <3000000>;
+			regulator-max-microvolt = <3000000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-always-on;
+		};
+	};
+};
+
+/*
+ * m3d: UFS without regulator control. No vcc/vccq/vdda supplies on purpose: Linux
+ * never changes a UFS voltage, the rails stay as ABL left them (it booted from UFS).
+ * No ICE either (no inline crypto, no SCM key calls).
+ */
+&ufs_mem_hc {
+	/delete-property/ qcom,ice;
+	status = "okay";
+};
+
+&ufs_mem_phy {
+	status = "okay";
+};
+
+&pm7325_gpios {
+	vol_up_n: vol-up-n-state {
+		pins = "gpio6";
+		function = "normal";
+		power-source = <1>;
+		bias-pull-up;
+		input-enable;
+	};
+};
+
+/* m3h: WCN6750 Wi-Fi (ath11k_ahb) on top of WPSS; board data from the initramfs. */
+&wifi {
+	/* Redwood 2026-11-20: stock icnss2 host-voted rails (ref/stock-dtb/dtb0.dts:1324-1329), used if ath11k.wlan_rails=1 */
+	vdd-cx-mx-supply = <&vreg_s7b_0p952>;
+	vdd-1.8-xo-supply = <&vreg_s1b_1p856>;
+	vdd-1.3-rfa-supply = <&vreg_s8b_1p256>;
+	status = "okay";
+};
+
+&uart5 {
+	status = "okay";
+};
+
+&usb_1 {
+	/* USB 2.0 only */
+	qcom,select-utmi-as-pipe-clk;
+	dr_mode = "peripheral";
+	maximum-speed = "high-speed";
+	/* Remove USB3 phy */
+	phys = <&usb_1_hsphy>;
+	phy-names = "usb2-phy";
+
+	status = "okay";
+};
+
+&usb_1_hsphy {
+	vdda-pll-supply = <&vdd_a_usbhs_core>;
+	vdda18-supply = <&vdd_a_usbhs_1p8>;
+	vdda33-supply = <&vdd_a_usbhs_3p1>;
+	status = "okay";
+};
+
+&gcc {
+	protected-clocks = <GCC_AGGRE_NOC_PCIE_0_AXI_CLK>,
+			   <GCC_AGGRE_NOC_PCIE_1_AXI_CLK>,
+			   <GCC_CFG_NOC_USB3_SEC_AXI_CLK>,
+			   <GCC_DDRSS_PCIE_SF_CLK>,
+			   <GCC_PCIE0_PHY_RCHNG_CLK>,
+			   <GCC_PCIE1_PHY_RCHNG_CLK>,
+			   <GCC_PCIE_0_AUX_CLK>,
+			   <GCC_PCIE_0_AUX_CLK_SRC>,
+			   <GCC_PCIE_0_CFG_AHB_CLK>,
+			   <GCC_PCIE_0_MSTR_AXI_CLK>,
+			   <GCC_PCIE_0_PHY_RCHNG_CLK_SRC>,
+			   <GCC_PCIE_0_PIPE_CLK>,
+			   <GCC_PCIE_0_PIPE_CLK_SRC>,
+			   <GCC_PCIE_0_SLV_AXI_CLK>,
+			   <GCC_PCIE_0_SLV_Q2A_AXI_CLK>,
+			   <GCC_PCIE_1_AUX_CLK>,
+			   <GCC_PCIE_1_AUX_CLK_SRC>,
+			   <GCC_PCIE_1_CFG_AHB_CLK>,
+			   <GCC_PCIE_1_MSTR_AXI_CLK>,
+			   <GCC_PCIE_1_PHY_RCHNG_CLK_SRC>,
+			   <GCC_PCIE_1_PIPE_CLK>,
+			   <GCC_PCIE_1_PIPE_CLK_SRC>,
+			   <GCC_PCIE_1_SLV_AXI_CLK>,
+			   <GCC_PCIE_1_SLV_Q2A_AXI_CLK>,
+			   <GCC_PCIE_THROTTLE_CORE_CLK>,
+			   <GCC_THROTTLE_PCIE_AHB_CLK>,
+			   <GCC_USB30_SEC_MASTER_CLK>,
+			   <GCC_USB30_SEC_MASTER_CLK_SRC>,
+			   <GCC_USB30_SEC_MOCK_UTMI_CLK>,
+			   <GCC_USB30_SEC_MOCK_UTMI_CLK_SRC>,
+			   <GCC_USB30_SEC_MOCK_UTMI_POSTDIV_CLK_SRC>,
+			   <GCC_USB30_SEC_SLEEP_CLK>,
+			   <GCC_USB3_SEC_PHY_AUX_CLK>,
+			   <GCC_USB3_SEC_PHY_AUX_CLK_SRC>,
+			   <GCC_USB3_SEC_PHY_COM_AUX_CLK>,
+			   <GCC_USB3_SEC_PHY_PIPE_CLK>,
+			   <GCC_USB3_SEC_PHY_PIPE_CLK_SRC>,
+			   <GCC_QSPI_CNOC_PERIPH_AHB_CLK>,
+			   <GCC_QSPI_CORE_CLK>,
+			   <GCC_QSPI_CORE_CLK_SRC>,
+			   <GCC_CFG_NOC_LPASS_CLK>,
+			   <GCC_MSS_GPLL0_MAIN_DIV_CLK_SRC>,
+			   <GCC_MSS_CFG_AHB_CLK>,
+			   <GCC_MSS_OFFLINE_AXI_CLK>,
+			   <GCC_MSS_SNOC_AXI_CLK>,
+			   <GCC_MSS_Q6_MEMNOC_AXI_CLK>,
+			   <GCC_MSS_Q6SS_BOOT_CLK_SRC>,
+			   <GCC_AGGRE_USB3_SEC_AXI_CLK>,
+			   <GCC_AGGRE_NOC_PCIE_TBU_CLK>,
+			   <GCC_AGGRE_NOC_PCIE_CENTER_SF_AXI_CLK>,
+			   <GCC_PCIE_CLKREF_EN>,
+			   <GCC_WPSS_AHB_CLK>,
+			   <GCC_WPSS_AHB_BDG_MST_CLK>,
+			   <GCC_WPSS_RSCP_CLK>,
+			   <GCC_EDP_CLKREF_EN>,
+			   <GCC_SEC_CTRL_CLK_SRC>;
+};
+
+&tlmm {
+	gpio-reserved-ranges = <32 2>, <48 4>, <56 4>;
+
+	/* m3k: touch reset / irq / avdd enable (stock gpio105 / gpio81 / gpio107) */
+	ts_avdd_en: ts-avdd-en-state {
+		pins = "gpio107";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	ts_irq_reset: ts-irq-reset-state {
+		pins = "gpio81", "gpio105";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-up;
+	};
+
+	/* stock sde_dsi_active: gpio44 8 mA, no pull */
+	panel_reset_active: panel-reset-active-state {
+		pins = "gpio44";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+	};
+};
+
+/* watchdog stays "reserved" (inherited from sc7280.dtsi): Gunyah owns it */
+
+/*
+ * m1 (10-18): CPU and cluster power-down states removed "for safe initial boot", at a time when the 6.18
+ * kernel did not even start. Without them cpuidle-psci registers nothing, the CPUs are never attached to
+ * the PSCI power domains, the cluster domain never powers off and rpmh-rsc never flushes the RPMh
+ * sleep/wake sets (rpmh_rsc_pd_callback) -> no CX collapse / AOSS sleep, in idle or in suspend.
+ * LPM=1 (tools/build-redwood-m4.sh) keeps the mainline sc7280 states; default stays as tested so far.
+ */
+#ifndef REDWOOD_LPM
+&cpu_pd0 {
+	/delete-property/ domain-idle-states;
+};
+
+&cpu_pd1 {
+	/delete-property/ domain-idle-states;
+};
+
+&cpu_pd2 {
+	/delete-property/ domain-idle-states;
+};
+
+&cpu_pd3 {
+	/delete-property/ domain-idle-states;
+};
+
+&cpu_pd4 {
+	/delete-property/ domain-idle-states;
+};
+
+&cpu_pd5 {
+	/delete-property/ domain-idle-states;
+};
+
+&cpu_pd6 {
+	/delete-property/ domain-idle-states;
+};
+
+&cpu_pd7 {
+	/delete-property/ domain-idle-states;
+};
+
+&cluster_pd {
+	/delete-property/ domain-idle-states;
+};
+
+/delete-node/ &domain_idle_states;
+#else
+/*
+ * 2026-11-15, LPM=1: the idle-state layout of the working suvojeet 6.18 port (its qcom/yupik.dtsi, a daily
+ * driver with TEO + PSCI cluster domains reaching AOSS/CX/DDR sleep): the per-CPU states hang off the CPU nodes
+ * (cpu-idle-states) and the per-CPU PSCI domains carry no states; only cluster_pd keeps its three domain
+ * states. Same PSCI params/latencies as mainline sc7280, which instead puts the CPU states in
+ * cpu_pdN domain-idle-states (boot121: all states on at boot never reached adb).
+ */
+&cpu0 {
+	cpu-idle-states = <&little_cpu_sleep_0 &little_cpu_sleep_1>;
+};
+
+&cpu_pd0 {
+	/delete-property/ domain-idle-states;
+};
+
+&cpu1 {
+	cpu-idle-states = <&little_cpu_sleep_0 &little_cpu_sleep_1>;
+};
+
+&cpu_pd1 {
+	/delete-property/ domain-idle-states;
+};
+
+&cpu2 {
+	cpu-idle-states = <&little_cpu_sleep_0 &little_cpu_sleep_1>;
+};
+
+&cpu_pd2 {
+	/delete-property/ domain-idle-states;
+};
+
+&cpu3 {
+	cpu-idle-states = <&little_cpu_sleep_0 &little_cpu_sleep_1>;
+};
+
+&cpu_pd3 {
+	/delete-property/ domain-idle-states;
+};
+
+&cpu4 {
+	cpu-idle-states = <&big_cpu_sleep_0 &big_cpu_sleep_1>;
+};
+
+&cpu_pd4 {
+	/delete-property/ domain-idle-states;
+};
+
+&cpu5 {
+	cpu-idle-states = <&big_cpu_sleep_0 &big_cpu_sleep_1>;
+};
+
+&cpu_pd5 {
+	/delete-property/ domain-idle-states;
+};
+
+&cpu6 {
+	cpu-idle-states = <&big_cpu_sleep_0 &big_cpu_sleep_1>;
+};
+
+&cpu_pd6 {
+	/delete-property/ domain-idle-states;
+};
+
+&cpu7 {
+	cpu-idle-states = <&big_cpu_sleep_0 &big_cpu_sleep_1>;
+};
+
+&cpu_pd7 {
+	/delete-property/ domain-idle-states;
+};
+#endif
+
+/* Keep unneeded subsystems disabled for milestone-1 */
+&adreno_smmu {
+	/* m3n: GPU SMMU for KGSL (user context SID 0, GMU SID 5) */
+	status = "okay";
+};
+
+&aoss_reset {
+	status = "disabled";
+};
+
+&camcc {
+	status = "disabled";
+};
+
+&camss {
+	status = "disabled";
+};
+
+&crypto {
+	status = "disabled";
+};
+
+&cryptobam {
+	status = "disabled";
+};
+
+&dispcc {
+	status = "okay";
+};
+
+&gmu {
+	status = "disabled";
+};
+
+&gpu {
+	status = "disabled";
+};
+
+&gpucc {
+	/* m3n: GPU clocks and CX/GX GDSCs for KGSL */
+	status = "okay";
+};
+
+&ice {
+	status = "disabled";
+};
+
+&lpass_ag_noc {
+	status = "disabled";
+};
+
+&lpass_aon {
+	status = "disabled";
+};
+
+&lpass_audiocc {
+	status = "disabled";
+};
+
+&lpass_core {
+	status = "disabled";
+};
+
+&lpass_hm {
+	status = "disabled";
+};
+
+&lpass_rx_macro {
+	status = "disabled";
+};
+
+&lpass_tlmm {
+	status = "disabled";
+};
+
+&lpass_tx_macro {
+	status = "disabled";
+};
+
+&lpass_va_macro {
+	status = "disabled";
+};
+
+&lpass_wsa_macro {
+	status = "disabled";
+};
+
+&lpasscc {
+	/* Low Power Audio Subsystem clock controller / remoteproc@3000000 */
+	status = "disabled";
+};
+
+/* m3j: msm DPU + DSI0 + the m20 36 02 0a panel (stock dsi-panel-m20-36-02-0a-dsc-vid) */
+&mdss {
+	status = "okay";
+};
+
+&mdss_mdp {
+	status = "okay";
+};
+
+&mdss_dsi {
+	vdda-supply = <&vreg_l6b_1p2>;
+	status = "okay";
+
+	panel@0 {
+		compatible = "xiaomi,redwood-m20-36-02-0a";
+		reg = <0>;
+
+		reset-gpios = <&tlmm 44 GPIO_ACTIVE_LOW>;
+
+		vddio-supply = <&vreg_l12c_1p8>;
+		dvdd-supply = <&vreg_l16b_1p232>;
+		vdd-supply = <&vreg_l13c_3p0>;
+
+		pinctrl-0 = <&panel_reset_active>;
+		pinctrl-names = "default";
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&mdss_dsi0_out>;
+			};
+		};
+	};
+};
+
+&mdss_dsi0_out {
+	remote-endpoint = <&panel_in>;
+	data-lanes = <0 1 2 3>;
+};
+
+&mdss_dsi_phy {
+	vdds-supply = <&vreg_l10c_0p88>;
+	status = "okay";
+};
+
+&pm7325_temp_alarm {
+	/* daily 2026-11-23: PMIC over-temperature protection (stock 5.4 has it); was a milestone-1 disable */
+	status = "okay";
+};
+
+&pm8350b_temp_alarm {
+	/* daily 2026-11-23: PMIC over-temperature protection (stock 5.4 has it); was a milestone-1 disable */
+	status = "okay";
+};
+
+&pm8350b {
+	pm7325b_bcl: bcl@4700 {
+		compatible = "qcom,bcl-v5";
+		reg = <0x4700>;
+		interrupts = <0x3 0x47 0x0 IRQ_TYPE_NONE>,
+			     <0x3 0x47 0x1 IRQ_TYPE_NONE>,
+			     <0x3 0x47 0x2 IRQ_TYPE_NONE>;
+		interrupt-names = "bcl-lvl0", "bcl-lvl1", "bcl-lvl2";
+		qcom,pmic7-threshold;
+		#thermal-sensor-cells = <1>;
+	};
+};
+
+&pm8350c_temp_alarm {
+	/* daily 2026-11-23: PMIC over-temperature protection (stock 5.4 has it); was a milestone-1 disable */
+	status = "okay";
+};
+
+/* m3b: power key and volume down (resin) on the PMK8350 PON. */
+&pon_pwrkey {
+	status = "okay";
+};
+
+&pon_resin {
+	linux,code = <KEY_VOLUMEDOWN>;
+	status = "okay";
+};
+
+/* m3e: PMIC RTC, read-only (no allow-set-time). */
+&pmk8350_rtc {
+	status = "okay";
+};
+
+&pmk8350_sdam_1 {
+	status = "disabled";
+};
+
+&pmk8350_sdam_2 {
+	/* holds the reboot-reason cell used by reboot-mode */
+	status = "okay";
+};
+
+&pmk8350_sdam_5 {
+	status = "disabled";
+};
+
+&pmk8350_sdam_13 {
+	status = "disabled";
+};
+
+&pmk8350_sdam_14 {
+	status = "disabled";
+};
+
+&pmk8350_sdam_21 {
+	status = "disabled";
+};
+
+&pmk8350_sdam_22 {
+	status = "disabled";
+};
+
+&pmk8350_sdam_23 {
+	status = "disabled";
+};
+
+&pmk8350_sdam_41 {
+	status = "disabled";
+};
+
+&pmk8350_sdam_46 {
+	status = "disabled";
+};
+
+&pmk8350_vadc {
+	status = "disabled";
+};
+
+/* m3l: audio DSP (stock carveout pil_adsp_mem 0x86700000, 0x4000000); started from /tmp/rootcmd. */
+&remoteproc_adsp {
+	firmware-name = "adsp.mdt";
+	status = "okay";
+};
+
+/*
+ * m3f: compute DSP. Same carveout as stock (pil_cdsp_mem 0x9c700000, 0x1e00000).
+ * The split firmware (cdsp.mdt + cdsp.bNN) comes from modem_b/image, which init
+ * mounts after probe; init starts it through sysfs (redwood.rproc=cdsp).
+ */
+&remoteproc_cdsp {
+	firmware-name = "cdsp.mdt";
+	status = "okay";
+};
+
+&remoteproc_mpss {
+	status = "disabled";
+};
+
+/* m3g: Wi-Fi subsystem, stock carveout (pil_wpss_mem 0x9ae00000, 0x1900000); started by init. */
+&remoteproc_wpss {
+	firmware-name = "wpss.mdt";
+	status = "okay";
+};
+
+&rng {
+	/* daily 2026-11-23: hardware RNG; was a milestone-1 disable */
+	status = "okay";
+};
+
+&sdhc_1 {
+	status = "disabled";
+};
+
+&sdhc_2 {
+	status = "disabled";
+};
+
+/* Keep the current corrected GPU speed-bin bank. This board uses
+ * read-only eFuses and has no Linux fuse-programming consumer.
+ */
+&qfprom {
+	reg = <0 0x00784000 0 0xa20>;
+	/delete-property/ clocks;
+	/delete-property/ clock-names;
+	/delete-property/ power-domains;
+	read-only;
+};
+
+&soc {
+	/* The stock Yupik DT reads these words at 0x780000 + 0x6020/0x6028. */
+	efuse@786020 {
+		compatible = "qcom,sm7325-qfprom", "qcom,qfprom";
+		reg = <0 0x00786020 0 0xc>;
+		read-only;
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		display_feat_conf_m7: feature-conf@0 {
+			reg = <0x0 0x4>;
+		};
+
+		display_feat_conf_m9: feature-conf@8 {
+			reg = <0x8 0x4>;
+		};
+	};
+
+	/* Preserve the legacy platform device name consumed by the display HAL. */
+	qfprom@0 {
+		compatible = "xiaomi,redwood-qfprom-sys";
+		nvmem-cells = <&display_feat_conf_m7>, <&display_feat_conf_m9>;
+		nvmem-cell-names = "feat_conf_m7", "feat_conf_m9";
+	};
+
+	/*
+	 * ABL requires /soc/timer (armv8 timer under a node named exactly
+	 * "soc") plus __symbols__.arch_timer and a phandle on the node.
+	 * Interrupt flags 0xff08 match stock; PPI 12 replaces Gunyah-reserved
+	 * PPI 10 for the virtual timer.
+	 */
+	arch_timer: timer {
+		compatible = "arm,armv8-timer";
+		interrupts = <GIC_PPI 13 0xff08>,
+			     <GIC_PPI 14 0xff08>,
+			     <GIC_PPI 11 0xff08>,
+			     <GIC_PPI 12 0xff08>;
+		clock-frequency = <0x124f800>;
+	};
+
+	dma@117f000 {
+		status = "disabled";
+	};
+
+	pmu@9091000 {
+		/* daily 2026-11-23: bandwidth monitor -> DDR/LLCC scaling by memory traffic (5.4: bw_hwmon devfreq) */
+		status = "okay";
+	};
+
+	pmu@90b6400 {
+		/* daily 2026-11-23: bandwidth monitor -> DDR/LLCC scaling by memory traffic (5.4: bw_hwmon devfreq) */
+		status = "okay";
+	};
+
+	/* RPMh sleep stats (aosd/cxsd/ddr): proves real SoC sleep, read-only */
+	sram@c3f0000 {
+		status = "okay";
+	};
+};
+
+&venus {
+	status = "disabled";
+};
+
+&videocc {
+	status = "disabled";
+};
+
+/*
+ * Stock-matching bundle (m1h): disable CoreSight debug, LLCC/EDAC,
+ * and GPU TBU nodes that point to the disabled Adreno SMMU.
+ * CoreSight and LLCC nodes have no labels in sc7280.dtsi; path refs used.
+ */
+
+/* --- CoreSight: all 19 nodes disabled/absent in stock --- */
+&{/soc/stm@6002000} {
+	status = "disabled";
+};
+
+&{/soc/funnel@6041000} {
+	status = "disabled";
+};
+
+&{/soc/funnel@6042000} {
+	status = "disabled";
+};
+
+&{/soc/funnel@6045000} {
+	status = "disabled";
+};
+
+&{/soc/replicator@6046000} {
+	status = "disabled";
+};
+
+&{/soc/etr@6048000} {
+	status = "disabled";
+};
+
+&{/soc/funnel@6b04000} {
+	status = "disabled";
+};
+
+&{/soc/etf@6b05000} {
+	status = "disabled";
+};
+
+&{/soc/replicator@6b06000} {
+	status = "disabled";
+};
+
+&{/soc/etm@7040000} {
+	status = "disabled";
+};
+
+&{/soc/etm@7140000} {
+	status = "disabled";
+};
+
+&{/soc/etm@7240000} {
+	status = "disabled";
+};
+
+&{/soc/etm@7340000} {
+	status = "disabled";
+};
+
+&{/soc/etm@7440000} {
+	status = "disabled";
+};
+
+&{/soc/etm@7540000} {
+	status = "disabled";
+};
+
+&{/soc/etm@7640000} {
+	status = "disabled";
+};
+
+&{/soc/etm@7740000} {
+	status = "disabled";
+};
+
+&{/soc/funnel@7800000} {
+	status = "disabled";
+};
+
+&{/soc/funnel@7810000} {
+	status = "disabled";
+};
+
+/*
+ * --- LLCC: enabled again in m3n. The stock 5.4 kernel programs the same SCT itself (llcc-qcom.c yupik_data =
+ * mainline sc7280_data), so the slice registers are not locked; EDAC_QCOM stays off like stock.
+ */
+
+/* --- GPU TBUs point to disabled adreno_smmu --- */
+&gfx_0_tbu {
+	status = "disabled";
+};
+
+&gfx_1_tbu {
+	status = "disabled";
+};
+
+/* m3k: Goodix Berlin-D (GT9916) touch on QUP SPI13 (stock xiaomi_m20_touch@0, goodix,brl-d) */
+&gpi_dma1 {
+	/* SPI13 serial engine runs in GSI (GPI DMA) mode */
+	status = "okay";
+};
+
+&qupv3_id_1 {
+	status = "okay";
+};
+
+/* stock: the apps SMMU stream mapping is shared with other EEs (see arm-smmu skip_resume_reset) */
+&apps_smmu {
+	qcom,skip-init;
+};
+
+&spi13 {
+	status = "okay";
+
+	/*
+	 * 2026-11-17: redwood ships with either a Goodix (gt9916, brl-d) or a FocalTech FT3680 panel.
+	 * Stock 5.4 uses one node with both compatibles ("goodix,brl-d", "focaltech,3680-spi");
+	 * whichever driver can talk to the chip binds. goodix_berlin fails its ID read on FT3680
+	 * hardware and focaltech_touch.ko (src/touch-6.18) binds instead. FT3680 values are stock
+	 * (ref/audio/rom-live.dts xiaomi_m20_touch@0). No focaltech,avdd-gpio: tlmm 107 belongs to
+	 * ts_avdd, which the FTS driver gets as its "avdd" regulator. qcom,display-panels is
+	 * required: msm_drm sends blank/unblank with its drm_panel (2026-12-12, kprobe on the phone).
+	 */
+	touchscreen@0 {
+		compatible = "goodix,gt9916", "focaltech,3680-spi";
+		reg = <0>;
+		spi-max-frequency = <5000000>;
+
+		interrupts-extended = <&tlmm 81 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&tlmm 105 GPIO_ACTIVE_LOW>;
+
+		avdd-supply = <&ts_avdd>;
+		vddio-supply = <&vreg_l2c_1p8>;
+
+		touchscreen-size-x = <10800>;
+		touchscreen-size-y = <24000>;
+
+		pinctrl-0 = <&ts_irq_reset>;
+		pinctrl-names = "default";
+
+		/* stock: keep powered in suspend, sleep command + reset on resume */
+		goodix,sleep-enable;
+
+		/* FocalTech FT3680 (focaltech_touch.ko), stock values */
+		iovdd-supply = <&vreg_l2c_1p8>;
+		/* 5.4 fts_ts_init: FocalTech when GPIO 96 is high and 68 is low */
+		xiaomi,panel-id-gpios = <&tlmm 96 0>, <&tlmm 68 0>;
+		qcom,display-panels = <&sde_m20_panel>, <&sde_m20_panel_42>;
+		focaltech,irq-gpio = <&tlmm 81 0>;
+		focaltech,reset-gpio = <&tlmm 105 0>;
+		focaltech,max-touch-number = <10>;
+		focaltech,display-coords = <0 0 10800 24000>;
+		focaltech,super-resolution-factors = <10>;
+		focaltech,touch-range-array = <1 5 10 15 20>;
+		focaltech,touch-def-array = <4 3 3 3>;
+		focaltech,touch-expert-array = <10 15 10 10 20 15 15 10 15 15 20 10>;
+	};
+};
+
+/*
+ * m3m: speaker audio. APR on the ADSP (q6afe/q6asm/q6adm from sc7280.dtsi), AFE port PRI_TDM_RX_0
+ * (0x9000) on mi2s0 pins -> 2x AW88261 on i2c3 (stock aw882xx_smartpa @0x34 bottom speaker, @0x35 top/earpiece).
+ * Stock redwood TDM: 2 slots x 32 bit, 48 kHz, sync-mode 0, sync-src 1, invert-sync 1, data-delay 1.
+ */
+&gpi_dma0 {
+	/* SE3 (i2c3) runs in GSI mode on the stock kernel (dmas in its node) */
+	status = "okay";
+};
+
+&qupv3_id_0 {
+	status = "okay";
+};
+
+&i2c3 {
+	status = "okay";
+
+	speaker_bot: amplifier@34 {
+		compatible = "awinic,aw88261";
+		reg = <0x34>;
+		#sound-dai-cells = <0>;
+		sound-name-prefix = "Bot";
+		/* stock aw882xx numbers amps in probe order: @0x35 is aw_dev_0 (earpiece/"Receiver"), @0x34 is aw_dev_1 */
+		awinic,audio-channel = <1>;
+	};
+
+	speaker_top: amplifier@35 {
+		compatible = "awinic,aw88261";
+		reg = <0x35>;
+		#sound-dai-cells = <0>;
+		sound-name-prefix = "Top";
+		awinic,audio-channel = <0>;
+	};
+};
+
+&q6afedai {
+	dai@18 {
+		reg = <PRIMARY_TDM_RX_0>;
+		qcom,tdm-sync-mode = <0>;
+		qcom,tdm-sync-src = <1>;
+		qcom,tdm-data-out = <0>;
+		qcom,tdm-invert-sync = <1>;
+		qcom,tdm-data-delay = <1>;
+		qcom,tdm-data-align = <0>;
+	};
+};
+
+/* IR blaster: stock rom-live.dts:15143 ir-spi@0 on spi@a9c000 ("ir-spi-led") */
+&spi15 {
+	status = "okay";
+	ir-spi@0 {
+		compatible = "ir-spi-led";
+		reg = <0>;
+		spi-max-frequency = <19200000>;
+	};
+};
+
+/* m4: NFC SN1xx: stock rom-live.dts:14546 nq@28 ("qcom,sn-nci") on i2c@990000
+ * (the other stock sn-nci node under i2c@a84000 is status "disabled").
+ * GPIOs are TLMM pins in the stock phandle form (0x3b = tlmm, flags 0);
+ * vdd 1p8 is stock pm7325_l18 (rom-live.dts:2508). */
+&i2c4 {
+	status = "okay";
+
+	nq@28 {
+		compatible = "qcom,sn-nci";
+		reg = <0x28>;
+		qcom,sn-irq = <&tlmm 41 0>;
+		qcom,sn-ven = <&tlmm 38 0>;
+		qcom,sn-firm = <&tlmm 40 0>;
+		qcom,sn-clkreq = <&tlmm 39 0>;
+		qcom,sn-vdd-1p8-supply = <&vreg_l18b_1p8>;
+		qcom,sn-vdd-1p8-voltage = <0x1b7740 0x1b7740>;
+		qcom,sn-vdd-1p8-current = <0x26548>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <0x29 0x00>;
+		interrupt-names = "nfc_irq";
+		pinctrl-names = "nfc_active", "nfc_suspend";
+		pinctrl-0 = <&nfc_int_active &nfc_enable_active>;
+		pinctrl-1 = <&nfc_int_suspend &nfc_enable_suspend>;
+	};
+};
+
+/* m4: awinic haptics: stock rom-live.dts:14747 haptic_hv@5A ("awinic,haptic_hv")
+ * on i2c@a84000. GPIOs are TLMM pins (stock 0x3b = tlmm): reset gpio35, irq gpio18.
+ * All tuning properties and the ten wf_* patterns copied verbatim from stock. */
+&i2c9 {
+	status = "okay";
+	clock-frequency = <400000>;
+
+	haptic_hv@5a {
+		compatible = "awinic,haptic_hv";
+		reg = <0x5a>;
+		reset-gpio = <&tlmm 35 0>;
+		irq-gpio = <&tlmm 18 0>;
+		pinctrl-names = "awinic_reset_reset", "awinic_reset_active", "awinic_interrupt_active";
+		pinctrl-0 = <&awinic_gpio_reset>;
+		pinctrl-1 = <&awinic_gpio_reset_output_high>;
+		pinctrl-2 = <&awinic_gpio_int>;
+		mode = <0x01>;
+		f0_pre = <0x6a4>;
+		aw869x_f0_cali_percent = [07];
+		aw869x_cont_drv_lev = [3c];
+		aw869x_cont_drv_lvl_ov = [3c];
+		aw869x_cont_td = <0xef>;
+		aw869x_cont_zc_thr = <0x8f8>;
+		aw869x_cont_num_brk = [03];
+		aw869x_f0_coeff = <0x104>;
+		aw869x_duration_time = [14 1e 3c];
+		aw869x_tset = [1a];
+		aw869x_r_spare = [68];
+		aw869x_bstdbg = [30 eb d4 00 00 00];
+		aw869x_f0_trace_parameter = <0x903011f>;
+		aw869x_bemf_config = <0x803f8>;
+		aw869x_trig_config = <0x01 0x20000 0x01 0x20000 0x01 0x20000>;
+		aw869x_bst_vol_default = <0x1117>;
+		aw8692x_f0_cali_percent = [07];
+		aw8692x_cont_drv1_lvl = [4f];
+		aw8692x_cont_drv2_lvl = [28];
+		aw8692x_cont_drv1_time = [04];
+		aw8692x_cont_drv2_time = [06];
+		aw8692x_cont_wait_num = [06];
+		aw8692x_gain_bypass = [01];
+		aw8692x_cont_track_margin = [0c];
+		aw8692x_brk_bst_md = [00];
+		aw8692x_cont_tset = [06];
+		aw8692x_cont_bemf_set = [02];
+		aw8692x_cont_bst_brk_gain = [05];
+		aw8692x_cont_brk_gain = [08];
+		aw8692x_cont_brk_time = [08];
+		aw8692x_duration_time = [14 1e 3c];
+		aw8692x_d2s_gain = [04];
+		aw8692x_trig_config = <0x01 0x20000 0x01 0x20000 0x01 0x20000>;
+		aw8692x_bst_vol_default = <0x1f02>;
+		aw8692x_is_enabled_track_en;
+		awinic,support_predefined_pattern;
+
+		wf_0 {
+			awinic,effect-id = <0x00>;
+			awinic,wf-play-rate-us = <0x4a38>;
+		};
+
+		wf_1 {
+			awinic,effect-id = <0x01>;
+			awinic,wf-play-rate-us = <0x4a38>;
+		};
+
+		wf_2 {
+			awinic,effect-id = <0x02>;
+			awinic,wf-play-rate-us = <0x4a38>;
+		};
+
+		wf_3 {
+			awinic,effect-id = <0x03>;
+			awinic,wf-play-rate-us = <0x4a38>;
+		};
+
+		wf_4 {
+			awinic,effect-id = <0x04>;
+			awinic,wf-play-rate-us = <0x6978>;
+		};
+
+		wf_5 {
+			awinic,effect-id = <0x05>;
+			awinic,wf-play-rate-us = <0x4a38>;
+		};
+
+		wf_6 {
+			awinic,effect-id = <0x06>;
+			awinic,wf-play-rate-us = <0x4a38>;
+		};
+
+		wf_7 {
+			awinic,effect-id = <0x07>;
+			awinic,wf-play-rate-us = <0x4a38>;
+		};
+
+		wf_8 {
+			awinic,effect-id = <0x08>;
+			awinic,wf-play-rate-us = <0x4a38>;
+		};
+
+		wf_9 {
+			awinic,effect-id = <0x09>;
+			awinic,wf-play-rate-us = <0x4a38>;
+		};
+	};
+};
+
+&soc {
+	/* m4-sim item A: UIO sharedmem for rmt_storage (stock rom-live.dts:7491
+	 * qcom,rmtfs_sharedmem@0, compatible "qcom,sharedmem-uio"). Stock
+	 * reg = <0x00 0x280000> means "allocate dynamically"; ours points at
+	 * the reserved rmtfs carveout instead. The driver shares it with the
+	 * modem VM (qcom_scm_assign_mem HLOS+MSS_MSA). Stock also passes
+	 * qcom,vm-nav-path (3rd VM = NAV, VMID 0x2B); left off here to match
+	 * rmtfs_mem.c's HLOS+MSS_MSA assignment. */
+	qcom,rmtfs_sharedmem {
+		compatible = "qcom,sharedmem-uio";
+		reg = <0x0 0x83600000 0x0 0x280000>;
+		reg-names = "rmtfs";
+		qcom,client-id = <1>;
+		/* m4-nav: match stock rom-live.dts:7496 (HLOS+MSS_MSA+NAV 0x2B) */
+		qcom,vm-nav-path;
+	};
+
+	/* 2026-12-02 Track 1: Qualcomm mem-buf & DMA heaps (replaces mainline system heap) */
+	qcom_mem_buf: qcom-mem-buf {
+		compatible = "qcom,mem-buf";
+		qcom,mem-buf-capabilities = "supplier";
+		qcom,vmid = <0x3>;
+		qcom,vm-uses-hyp-assign;
+		status = "okay";
+	};
+
+	qcom_dma_heaps: qcom,dma-heaps {
+		compatible = "qcom,dma-heaps";
+		status = "okay";
+	};
+};
+
+/* m4: modem (MPSS) remoteproc for SIM/telephony. Stock rom-live.dts:7395
+ * qcom,mss@4080000: firmware-name "modem" (read from /vendor/firmware like
+ * the ADSP boot; DT + firmware read path only, nothing here writes
+ * modem/persist/fsg/modemst*). sc7280.dtsi already has the sc7280-mpss-pas
+ * node wired to GIC 264 (wdog) + modem_smp2p_in 0/1/2/3/7 (fatal/ready/
+ * handover/stop-ack/shutdown-ack) and &mpss_mem; only enable it, name the
+ * firmware and declare the stock glink channels (rom-live.dts:7013). */
+&remoteproc_mpss {
+	status = "okay";
+	qcom,firmware-name = "modem";
+
+	glink-edge {
+		qcom,modem_qrtr {
+			qcom,glink-channels = "IPCRTR";
+			qcom,low-latency;
+			qcom,intents = <0x800 0x05 0x2000 0x03 0x4400 0x02>;
+		};
+
+		qcom,modem_ds {
+			qcom,glink-channels = "DS";
+			qcom,intents = <0x4000 0x02>;
+		};
+
+		qcom,modem_glink_ssr {
+			qcom,glink-channels = "glink_ssr";
+		};
+	};
+};
+
+/*
+ * Mainline venus stays off (it was switched on 10-30 as a guess, with videocc disabled and
+ * CONFIG_SC_VIDEOCC_7280 unset): its probe failed with -2 in every boot and the dead consumer kept
+ * sync_state() pending for rpmhpd and four interconnect providers ("sync_state() pending due to
+ * aa00000.video-codec"), i.e. boot-time power-domain and bus votes were never dropped. The stock
+ * Codec2 HAL needs the downstream msm-vidc anyway: sm7325-redwood-vidc-dl.dtsi (VIDEO_DL=1).
+ */
+
+&sound {
+	compatible = "xiaomi,redwood-sndcard";
+	/* stock qcom,model: the QTI audio HAL (audio.primary.lahaina.so) only accepts
+	   card names from its known table; "redwood" made adev_open fail with -ENODEV */
+	model = "lahaina-yupikidp-snd-card";
+
+	/* stock pri_tdm_*_active: gpio97-100, 8 mA, no pull */
+	pinctrl-0 = <&pri_tdm_active>;
+	pinctrl-names = "default";
+
+	mm1-dai-link {
+		link-name = "MultiMedia1";
+
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>;
+		};
+	};
+
+	speaker-dai-link {
+		link-name = "Speaker Playback";
+
+		codec {
+			sound-dai = <&speaker_bot>, <&speaker_top>;
+		};
+
+		cpu {
+			sound-dai = <&q6afedai PRIMARY_TDM_RX_0>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
+};
+
+&tlmm {
+	pri_tdm_active: pri-tdm-active-state {
+		mi2s0-sck-pins {
+			pins = "gpio97";
+			function = "mi2s0_sck";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		mi2s0-data0-pins {
+			pins = "gpio98";
+			function = "mi2s0_data0";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		mi2s0-data1-pins {
+			pins = "gpio99";
+			function = "mi2s0_data1";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		mi2s0-ws-pins {
+			pins = "gpio100";
+			function = "mi2s0_ws";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+};
+
+/*
+ * m3m: WCD938x path (mics, headset). LPASS rx/tx/va macros are owned by the ADSP (APR): clocks are q6afecc votes
+ * like sm8250, with the stock bolero clock ids (rx 0x30e/0x30f, tx 0x30c/0x30d, va 0x30b), no LPASS GDSCs.
+ */
+&lpass_va_macro {
+	/delete-property/ power-domains;
+	/delete-property/ power-domain-names;
+	clocks = <&q6afecc LPASS_CLK_ID_VA_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+		 <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+		 <&q6afecc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
+	clock-names = "mclk", "macro", "dcodec";
+	clock-output-names = "fsgen";
+	status = "okay";
+};
+
+&lpass_rx_macro {
+	/delete-property/ power-domains;
+	/delete-property/ power-domain-names;
+	clocks = <&q6afecc LPASS_CLK_ID_RX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+		 <&q6afecc LPASS_CLK_ID_RX_CORE_NPL_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+		 <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+		 <&q6afecc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+		 <&lpass_va_macro>;
+	clock-names = "mclk", "npl", "macro", "dcodec", "fsgen";
+	clock-output-names = "mclk";
+	status = "okay";
+};
+
+&lpass_tx_macro {
+	/delete-property/ power-domains;
+	/delete-property/ power-domain-names;
+	clocks = <&q6afecc LPASS_CLK_ID_TX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+		 <&q6afecc LPASS_CLK_ID_TX_CORE_NPL_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+		 <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+		 <&q6afecc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+		 <&lpass_va_macro>;
+	clock-names = "mclk", "npl", "macro", "dcodec", "fsgen";
+	clock-output-names = "mclk";
+	status = "okay";
+};
+
+/* SoundWire CGCR resets only (qcs6490-rb3gen2): the ADSP owns the LPASS audio clocks */
+&lpass_audiocc {
+	compatible = "qcom,qcm6490-lpassaudiocc";
+	/delete-property/ power-domains;
+	status = "okay";
+};
+
+&lpass_tlmm {
+	clocks = <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+		 <&q6afecc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
+	clock-names = "core", "audio";
+	status = "okay";
+};
+
+/* same LPI soundwire pin settings as the sc7280 boards (herobrine) */
+&lpass_rx_swr_clk {
+	drive-strength = <2>;
+	slew-rate = <1>;
+	bias-disable;
+};
+
+&lpass_rx_swr_data {
+	drive-strength = <2>;
+	slew-rate = <1>;
+	bias-bus-hold;
+};
+
+&lpass_tx_swr_clk {
+	drive-strength = <2>;
+	slew-rate = <1>;
+	bias-disable;
+};
+
+&lpass_tx_swr_data {
+	drive-strength = <2>;
+	slew-rate = <1>;
+	bias-bus-hold;
+};
+
+/* stock wcd938x-rx-slave 0x0d 0x1170224 / tx-slave 0x0d 0x1170223 */
+&swr0 {
+	status = "okay";
+	/* m4: stock rx_frame_params_default si {3,31,31,7,0}, lahaina-port-config.h */
+	qcom,ports-sinterval-low = /bits/ 8 <0x03 0x1f 0x1f 0x07 0x00>;
+
+	wcd_rx: codec@0,4 {
+		compatible = "sdw20217010d00";
+		reg = <0 4>;
+		qcom,rx-port-mapping = <1 2 3 4 5>;
+	};
+};
+
+&swr1 {
+	status = "okay";
+	/* m4: stock tx_frame_params_default (Xiaomi) si/off1, lahaina-port-config.h */
+	qcom,ports-sinterval-low = /bits/ 8 <0x07 0x07 0x07>;
+	qcom,ports-offset1 = /bits/ 8 <0x01 0x00 0x05>;
+
+	wcd_tx: codec@0,3 {
+		compatible = "sdw20217010d00";
+		reg = <0 3>;
+		/* m4: stock pairing: ADC4 on WCD DP2 -> master port 3 (si7/off1=5) */
+		qcom,tx-port-mapping = <1 3 2 4>;
+	};
+};
+
+&sound {
+	/* stock yupik_snd routing (Analog MicN -> MIC BIASn) */
+	audio-routing = "AMIC1", "MIC BIAS1",
+			"AMIC2", "MIC BIAS2",
+			"AMIC3", "MIC BIAS3",
+			"AMIC4", "MIC BIAS3",
+			"AMIC5", "MIC BIAS4",
+			"IN1_HPHL", "HPHL_OUT",
+			"IN2_HPHR", "HPHR_OUT",
+			"TX SWR_ADC0", "ADC1_OUTPUT",
+			"TX SWR_ADC1", "ADC2_OUTPUT",
+			"TX SWR_ADC2", "ADC3_OUTPUT",
+			"TX SWR_ADC3", "ADC4_OUTPUT",
+			/*
+			 * top mic (AMIC5 -> ADC4, WCD port 2) does not record yet: master ports 2/3 give zeros
+			 * or garbage, only master port 1 works (FINDINGS 2026-10-29). ADC3/ADC4 = SWR_MIC4/5.
+			 */
+			"TX SWR_DMIC0", "ADC3_OUTPUT",
+			"TX SWR_DMIC1", "ADC4_OUTPUT";
+
+	mm2-dai-link {
+		link-name = "MultiMedia2";
+
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA2>;
+		};
+	};
+
+	wcd-playback-dai-link {
+		link-name = "WCD Playback";
+
+		codec {
+			sound-dai = <&wcd938x 0>, <&swr0 0>, <&lpass_rx_macro 0>;
+		};
+
+		cpu {
+			sound-dai = <&q6afedai RX_CODEC_DMA_RX_0>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
+
+	wcd-capture-dai-link {
+		link-name = "WCD Capture";
+
+		codec {
+			sound-dai = <&wcd938x 1>, <&swr1 0>, <&lpass_tx_macro 0>;
+		};
+
+		cpu {
+			sound-dai = <&q6afedai TX_CODEC_DMA_TX_3>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
+};
+
+&tlmm {
+	wcd_reset_n: wcd-reset-n-state {
+		pins = "gpio83";
+		function = "gpio";
+		drive-strength = <8>;
+	};
+
+	/* m4: NFC pins, stock rom-live.dts nfc/nfc_* states (gpio41 irq, gpio38/40/39 en) */
+	nfc_int_active: nfc-int-active-state {
+		pins = "gpio41";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	nfc_int_suspend: nfc-int-suspend-state {
+		pins = "gpio41";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	nfc_enable_active: nfc-enable-active-state {
+		pins = "gpio38", "gpio40", "gpio39";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	nfc_enable_suspend: nfc-enable-suspend-state {
+		pins = "gpio38", "gpio40", "gpio39";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	/* m4: awinic haptics pins, stock awinic_gpio_* states (reset gpio35, irq gpio18) */
+	awinic_gpio_reset: awinic-gpio-reset-state {
+		pins = "gpio35";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+		output-low;
+	};
+
+	awinic_gpio_reset_output_high: awinic-gpio-reset-output-high-state {
+		pins = "gpio35";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+		output-high;
+	};
+
+	awinic_gpio_int: awinic-gpio-int-state {
+		pins = "gpio18";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+		input-enable;
+	};
+};
+
+/* m3n: Qualcomm KGSL GPU (out-of-tree module src/gfx-16.0) */
+#include "sm7325-redwood-kgsl.dtsi"
+#include "sm7325-redwood-sde.dtsi"
+
+/* boot152: the SDE SID 0xd00 (apps_smmu 0x900/0x402) gets an empty DMA domain at SMMU probe (~5 s), so the
+ * bootloader splash scanout faults (iova 0xe107fb00, cb 7) and the screen is black until SDE probes (~25 s).
+ * Direct-map the splash region in that domain from the start; SDE's own 1:1 splash map accepts it. */
+&sde_smmu_unsec {
+	memory-region = <&splash_region>;
+};
+
+&splash_region {
+	iommu-addresses = <&sde_smmu_unsec 0x0 0xe1000000 0x0 0x2300000>;
+};
+
+/* m4-ipa: modem LTE L2 DL (enl2_dl) crashed without IPA (boot33, 129 s, CAUSE 0x7103).
+ * Stock rom-live.dts:8093 qcom,ipa_fws: APPS loads "yupik_ipa_fws" (PAS 0xf) into
+ * ipa_gsi@8b710000 (0xa000) -> mainline gsi-loader "self" with the same region + name. */
+&ipa {
+	qcom,gsi-loader = "self";
+	memory-region = <&ipa_gsi_mem>;
+	firmware-name = "yupik_ipa_fws.mdt";
+	status = "okay";
+};

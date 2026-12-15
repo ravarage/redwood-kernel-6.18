@@ -1,0 +1,97 @@
+From 956aa8c2f1ecae49a5cca30b2c09b2729b62db1a Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 5 Dec 2026 19:29:34 +0300
+Subject: [PATCH 144/180] redwood: arm_pmuv3: limit per-uarch PMUs to their own
+ cores on a shared PPI
+
+sc7280 pmu-a55 and pmu-a78 share GIC_PPI 7 without ppi-partitions, so both
+PMUs got the PPI's full affinity and claimed CPUs 0-7. The per-CPU IRQ
+handler serves only one of them, so overflows of events on the other PMU
+(generic cpu-cycles on the A78 cores) were cleared without a sample:
+simpleperf record got 0 samples. Filter supported_cpus by MIDR.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/perf/arm_pmuv3.c | 63 +++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 62 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/perf/arm_pmuv3.c b/drivers/perf/arm_pmuv3.c
+index ca8d706d40221..6c6d8a7129826 100644
+--- a/drivers/perf/arm_pmuv3.c
++++ b/drivers/perf/arm_pmuv3.c
+@@ -1419,10 +1419,71 @@ static void armv8_pmu_register_sysctl_table(void)
+ 		register_sysctl("kernel", armv8_pmu_sysctl_table);
+ }
+ 
++#ifdef CONFIG_ARM64
++#include <asm/cpu.h>
++
++/*
++ * A per-uarch PMU node that shares one PPI with the other cluster's node
++ * (no ppi-partitions, e.g. sc7280 pmu-a55 + pmu-a78 on GIC_PPI 7) gets the
++ * PPI's full affinity, so every such PMU claims every CPU. The per-CPU IRQ
++ * handler then runs with only one of them (cpu_armpmu), and overflows of
++ * events scheduled on the other PMU are cleared without a sample.
++ * Keep only the CPUs whose MIDR is the core this PMU is named for.
++ */
++static const struct {
++	const char *name;
++	u32 midr;
++} armv8_pmu_core_midr[] = {
++	{ "armv8_cortex_a55", MIDR_CORTEX_A55 },
++	{ "armv8_cortex_a76", MIDR_CORTEX_A76 },
++	{ "armv8_cortex_a77", MIDR_CORTEX_A77 },
++	{ "armv8_cortex_a78", MIDR_CORTEX_A78 },
++	{ "armv8_cortex_x1", MIDR_CORTEX_X1 },
++	{ "armv9_cortex_a510", MIDR_CORTEX_A510 },
++	{ "armv9_cortex_a710", MIDR_CORTEX_A710 },
++	{ "armv9_cortex_x2", MIDR_CORTEX_X2 },
++};
++
++static void armv8pmu_restrict_to_core(struct arm_pmu *cpu_pmu, const char *name)
++{
++	const u32 mask = MIDR_IMPLEMENTOR_MASK | MIDR_PARTNUM_MASK;
++	cpumask_t cpus;
++	u32 midr = 0;
++	int i, cpu;
++
++	for (i = 0; i < ARRAY_SIZE(armv8_pmu_core_midr); i++) {
++		if (!strcmp(name, armv8_pmu_core_midr[i].name)) {
++			midr = armv8_pmu_core_midr[i].midr;
++			break;
++		}
++	}
++	if (!midr)
++		return;
++
++	cpumask_clear(&cpus);
++	for_each_cpu(cpu, &cpu_pmu->supported_cpus)
++		if ((per_cpu(cpu_data, cpu).reg_midr & mask) == (midr & mask))
++			cpumask_set_cpu(cpu, &cpus);
++
++	/* Nothing matched (unknown MIDR or CPUs not up): keep the old mask. */
++	if (cpumask_empty(&cpus) || cpumask_equal(&cpus, &cpu_pmu->supported_cpus))
++		return;
++
++	pr_info("%s: limited to CPUs %*pbl (shared PPI)\n", name,
++		cpumask_pr_args(&cpus));
++	cpumask_copy(&cpu_pmu->supported_cpus, &cpus);
++}
++#else
++static void armv8pmu_restrict_to_core(struct arm_pmu *cpu_pmu, const char *name) { }
++#endif
++
+ static int armv8_pmu_init(struct arm_pmu *cpu_pmu, char *name,
+ 			  int (*map_event)(struct perf_event *event))
+ {
+-	int ret = armv8pmu_probe_pmu(cpu_pmu);
++	int ret;
++
++	armv8pmu_restrict_to_core(cpu_pmu, name);
++	ret = armv8pmu_probe_pmu(cpu_pmu);
+ 	if (ret)
+ 		return ret;
+ 
+-- 
+2.56.1
+

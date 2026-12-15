@@ -1,0 +1,12 @@
+ccflags-y += -I$(AUDIO_ROOT)/include -I$(AUDIO_ROOT)/include/uapi -idirafter $(AUDIO_ROOT)/include/compat -I$(src)/inc \
+	-include $(AUDIO_ROOT)/config/lahainaautoconf.h
+
+# redwood 2026-11-24: Xiaomi calibration paths, as the 5.4 build (CONFIG_MACH_XIAOMI=y there): read the
+# factory speaker calibration from /mnt/vendor/persist/audio/aw_cali.bin (it exists on the phone), write CIT
+# calibrations to /data/vendor/cit. Without it both amps ran on default Re (the generic Awinic path
+# /mnt/vendor/persist/factory/audio does not exist on redwood).
+ccflags-y += -DCONFIG_MACH_XIAOMI
+
+obj-$(CONFIG_SND_SOC_AW882XX) += aw882xx_dlkm.o
+aw882xx_dlkm-y := src/aw882xx.o src/aw882xx_bin_parse.o src/aw882xx_calib.o src/aw882xx_device.o src/aw882xx_dsp.o \
+	src/aw882xx_init.o src/aw882xx_monitor.o src/aw882xx_spin.o

@@ -1,0 +1,229 @@
+commit 6dfa9f2b3b3b8257bd051e39719727cdf097d301
+Author: ravarage <ravyar_baban@hotmail.com>
+Date:   Sat Dec 12 19:42:50 2026 +0300
+
+    dsi: Xiaomi 60/120 Hz gamma and doze commands; drop stale property cache, no sync without pages (#89)
+    
+    The panel has separate gamma tables per refresh rate and the on-command selects 120 Hz, so 60 Hz ran on the wrong one. Same call points as Xiaomi's 5.4 driver. Doze exit writes the last backlight level again. msm_drv/msm_gem: Suvkernel bcf99fd3a0, 26e511ec31 (smaller).
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/msm/dsi/dsi_defs.h b/msm/dsi/dsi_defs.h
+index 4700a79..414afac 100644
+--- a/msm/dsi/dsi_defs.h
++++ b/msm/dsi/dsi_defs.h
+@@ -326,6 +326,7 @@ enum dsi_dyn_clk_feature_type {
+  * @DSI_CMD_SET_PRIVACY_LAYER:		   Command to update panel on Privacy layer config
+  * @DSI_CMD_SET_BRIGHTNESS:		   Command to update backlight
+  * @DSI_CMD_SET_CUSTOM_ON:		   Custom DCS ON command
++ * @DSI_CMD_SET_MI_*:			   Xiaomi panel gamma per refresh rate and doze brightness
+  * @DSI_CMD_SET_MAX
+  */
+ enum dsi_cmd_set_type {
+@@ -374,6 +375,11 @@ enum dsi_cmd_set_type {
+ 	DSI_CMD_SET_PRIVACY_LAYER,
+ 	DSI_CMD_SET_BRIGHTNESS,
+ 	DSI_CMD_SET_CUSTOM_ON,
++	DSI_CMD_SET_MI_FPS_60_GAMMA,
++	DSI_CMD_SET_MI_FPS_120_GAMMA,
++	DSI_CMD_SET_MI_DOZE_HBM,
++	DSI_CMD_SET_MI_DOZE_LBM,
++	DSI_CMD_SET_MI_PRE_DOZE_TO_OFF,
+ 	DSI_CMD_SET_MAX
+ };
+ 
+diff --git a/msm/dsi/dsi_display.c b/msm/dsi/dsi_display.c
+index 94c5bec..e5600af 100644
+--- a/msm/dsi/dsi_display.c
++++ b/msm/dsi/dsi_display.c
+@@ -10360,6 +10360,8 @@ int dsi_display_enable(struct dsi_display *display)
+ 		goto error;
+ 	}
+ 
++	dsi_panel_gamma_switch(display->panel);
++
+ 	if (display->config.panel_mode == DSI_OP_VIDEO_MODE) {
+ 		DSI_DEBUG("%s:enable video timing eng\n", __func__);
+ 		rc = dsi_display_vid_engine_enable(display);
+diff --git a/msm/dsi/dsi_drm.c b/msm/dsi/dsi_drm.c
+index 39f1254..23c9162 100644
+--- a/msm/dsi/dsi_drm.c
++++ b/msm/dsi/dsi_drm.c
+@@ -1600,6 +1600,9 @@ int dsi_conn_post_kickoff(struct drm_connector *connector,
+ 			}
+ 		}
+ 
++		if (adj_mode.dsi_mode_flags & DSI_MODE_FLAG_VRR)
++			dsi_panel_gamma_switch(display->panel);
++
+ 		c_bridge->dsi_mode.dsi_mode_flags &= ~DSI_MODE_FLAG_VRR;
+ 		c_bridge->dsi_mode.dsi_mode_flags &= ~DSI_MODE_FLAG_DMS_VID;
+ 	}
+diff --git a/msm/dsi/dsi_panel.c b/msm/dsi/dsi_panel.c
+index 836e069..eef0cbc 100644
+--- a/msm/dsi/dsi_panel.c
++++ b/msm/dsi/dsi_panel.c
+@@ -853,6 +853,7 @@ int dsi_panel_set_backlight(struct dsi_panel *panel, u32 bl_lvl)
+ 		return 0;
+ 
+ 	DSI_DEBUG("backlight type:%d lvl:%d\n", bl->type, bl_lvl);
++	bl->real_bl_level = bl_lvl;
+ 	switch (bl->type) {
+ 	case DSI_BACKLIGHT_WLED:
+ 		rc = backlight_device_set_brightness(bl->raw_bd, bl_lvl);
+@@ -2553,6 +2554,11 @@ const char *cmd_set_prop_map[DSI_CMD_SET_MAX] = {
+ 	"Privacy layer not parsed from DTSI, generated dynamically",
+ 	"Brightness not parsed from DTSI, generated dynamically",
+ 	"qcom,mdss-dsi-custom-on-command",
++	"mi,mdss-dsi-fps-60-gamma-command",
++	"mi,mdss-dsi-fps-120-gamma-command",
++	"mi,mdss-dsi-doze-hbm-command",
++	"mi,mdss-dsi-doze-lbm-command",
++	"mi,mdss-dsi-pre-doze-to-off-command",
+ };
+ 
+ /**
+@@ -2614,6 +2620,11 @@ const char *cmd_set_state_map[DSI_CMD_SET_MAX] = {
+ 	"Privacy layer not parsed from DTSI, generated dynamically",
+ 	"Brightness not parsed from DTSI, generated dynamically",
+ 	"qcom,mdss-dsi-custom-on-command-state",
++	"mi,mdss-dsi-fps-60-gamma-command-state",
++	"mi,mdss-dsi-fps-120-gamma-command-state",
++	"mi,mdss-dsi-doze-hbm-command-state",
++	"mi,mdss-dsi-doze-lbm-command-state",
++	"mi,mdss-dsi-pre-doze-to-off-command-state",
+ };
+ 
+ /**
+@@ -5901,6 +5912,33 @@ error:
+ 	return rc;
+ }
+ 
++/* The panel keeps separate gamma tables for 60 and 120 Hz; the on-command selects 120. */
++int dsi_panel_gamma_switch(struct dsi_panel *panel)
++{
++	int rc;
++
++	mutex_lock(&panel->panel_lock);
++	if (!panel->panel_initialized || panel->disp_op != MSM_DISP_OP_HWIO) {
++		mutex_unlock(&panel->panel_lock);
++		return 0;
++	}
++	rc = dsi_panel_tx_cmd_set(panel, panel->cur_mode->timing.refresh_rate == 60 ?
++			DSI_CMD_SET_MI_FPS_60_GAMMA : DSI_CMD_SET_MI_FPS_120_GAMMA, false);
++	mutex_unlock(&panel->panel_lock);
++	if (rc)
++		DSI_ERR("[%s] failed to send gamma cmd, rc=%d\n", panel->name, rc);
++	return rc;
++}
++
++static int dsi_panel_mi_enter_doze(struct dsi_panel *panel)
++{
++	/* LP1 <-> LP2: keep the brightness set since doze began */
++	if (panel->power_mode == SDE_MODE_DPMS_LP1 || panel->power_mode == SDE_MODE_DPMS_LP2)
++		return 0;
++	return dsi_panel_tx_cmd_set(panel, panel->bl_config.real_bl_level > 100 ?
++			DSI_CMD_SET_MI_DOZE_HBM : DSI_CMD_SET_MI_DOZE_LBM, false);
++}
++
+ int dsi_panel_set_lp1(struct dsi_panel *panel)
+ {
+ 	int rc = 0;
+@@ -5928,6 +5966,8 @@ int dsi_panel_set_lp1(struct dsi_panel *panel)
+ 
+ 	if (panel->disp_op == MSM_DISP_OP_HWIO) {
+ 		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_LP1, false);
++		if (!rc)
++			rc = dsi_panel_mi_enter_doze(panel);
+ 		if (rc)
+ 			DSI_ERR("[%s] failed to send DSI_CMD_SET_LP1 cmd, rc=%d\n",
+ 				panel->name, rc);
+@@ -5953,6 +5993,8 @@ int dsi_panel_set_lp2(struct dsi_panel *panel)
+ 
+ 	if (panel->disp_op == MSM_DISP_OP_HWIO) {
+ 		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_LP2, false);
++		if (!rc)
++			rc = dsi_panel_mi_enter_doze(panel);
+ 		if (rc)
+ 			DSI_ERR("[%s] failed to send DSI_CMD_SET_LP2 cmd, rc=%d\n",
+ 				panel->name, rc);
+@@ -6011,6 +6053,9 @@ int dsi_panel_set_nolp(struct dsi_panel *panel)
+ 	if (rc)
+ 		DSI_ERR("[%s] failed to send DSI_CMD_SET_NOLP cmd, rc=%d\n",
+ 		       panel->name, rc);
++	/* doze entry overrode the DBV behind the backlight core's back */
++	if (panel->bl_config.real_bl_level)
++		dsi_panel_set_backlight(panel, panel->bl_config.real_bl_level);
+ exit:
+ 	mutex_unlock(&panel->panel_lock);
+ 	return rc;
+@@ -7530,6 +7575,9 @@ int dsi_panel_disable(struct dsi_panel *panel)
+ 			panel->power_mode == SDE_MODE_DPMS_LP2))
+ 			dsi_pwr_panel_regulator_mode_set(&panel->power_info,
+ 				"ibb", REGULATOR_MODE_STANDBY);
++		if (panel->power_mode == SDE_MODE_DPMS_LP1 ||
++		    panel->power_mode == SDE_MODE_DPMS_LP2)
++			dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_MI_PRE_DOZE_TO_OFF, false);
+ 		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_OFF, false);
+ 		if (rc) {
+ 			/*
+diff --git a/msm/dsi/dsi_panel.h b/msm/dsi/dsi_panel.h
+index f31b4bc..762375f 100644
+--- a/msm/dsi/dsi_panel.h
++++ b/msm/dsi/dsi_panel.h
+@@ -149,6 +149,7 @@ struct dsi_backlight_config {
+ 	/* current brightness value */
+ 	u32 brightness;
+ 	u32 bl_level;
++	u32 real_bl_level;	/* last level sent to the panel, after scaling */
+ 	u32 bl_scale;
+ 	u32 bl_scale_sv;
+ 	u32 bl_dcs_subtype;
+@@ -515,6 +516,8 @@ int dsi_panel_get_dfps_caps(struct dsi_panel *panel,
+ 
+ int dsi_panel_pre_prepare(struct dsi_panel *panel);
+ 
++int dsi_panel_gamma_switch(struct dsi_panel *panel);
++
+ int dsi_panel_set_lp1(struct dsi_panel *panel);
+ 
+ int dsi_panel_set_lp2(struct dsi_panel *panel);
+diff --git a/msm/msm_drv.c b/msm/msm_drv.c
+index b716aa9..ab08065 100644
+--- a/msm/msm_drv.c
++++ b/msm/msm_drv.c
+@@ -528,6 +528,10 @@ static int msm_drm_uninit(struct device *dev)
+ 		drm_atomic_helper_shutdown(ddev);
+ 
+ 	drm_mode_config_cleanup(ddev);
++	/* freed just now; a re-probe must not reuse them */
++	memset(priv->crtc_property, 0, sizeof(priv->crtc_property));
++	memset(priv->plane_property, 0, sizeof(priv->plane_property));
++	memset(priv->conn_property, 0, sizeof(priv->conn_property));
+ 
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
+ 	msm_irq_uninstall(ddev);
+diff --git a/msm/msm_gem.c b/msm/msm_gem.c
+index 45a53ac..a9d687f 100644
+--- a/msm/msm_gem.c
++++ b/msm/msm_gem.c
+@@ -925,7 +925,8 @@ int msm_gem_cpu_prep(struct drm_gem_object *obj, uint32_t op, ktime_t *timeout)
+ 
+ 	/* cache maintenance */
+ 	if (msm_obj->flags & MSM_BO_CACHED) {
+-		dma_sync_sgtable_for_cpu(dev->dev, msm_obj->sgt,
++		if (msm_obj->sgt)	/* no pages yet: nothing to sync */
++			dma_sync_sgtable_for_cpu(dev->dev, msm_obj->sgt,
+ 					 msm_op_to_dma_dir(op));
+ 		msm_obj->last_cpu_prep_op = op;
+ 	}
+@@ -941,7 +942,8 @@ int msm_gem_cpu_fini(struct drm_gem_object *obj)
+ 	if (msm_obj->flags & MSM_BO_CACHED) {
+ 		/* fini without a prep is almost certainly a userspace error */
+ 		WARN_ON(msm_obj->last_cpu_prep_op == 0);
+-		dma_sync_sgtable_for_device(dev->dev, msm_obj->sgt,
++		if (msm_obj->sgt)	/* no pages yet: nothing to sync */
++			dma_sync_sgtable_for_device(dev->dev, msm_obj->sgt,
+ 			msm_op_to_dma_dir(msm_obj->last_cpu_prep_op));
+ 		msm_obj->last_cpu_prep_op = 0;
+ 	}

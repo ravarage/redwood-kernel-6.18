@@ -1,0 +1,32 @@
+diff --git a/drivers/scsi/scsi_bsg.c b/drivers/scsi/scsi_bsg.c
+index fa9cb4f4a..c21829a89 100644
+--- a/drivers/scsi/scsi_bsg.c
++++ b/drivers/scsi/scsi_bsg.c
+@@ -24,6 +24,16 @@ static bool redwood_rpmb_readonly = true;
+ module_param(redwood_rpmb_readonly, bool, 0444);
+ MODULE_PARM_DESC(redwood_rpmb_readonly, "Redwood: SCSI BSG passthrough read-only, RPMB reads only");
+ 
++/*
++ * 2026-11-20 (owner OK 22:58, first full-Android boot on the real /data): a TEE app writes RPMB at the end of
++ * boot. redwood_rpmb_allow_write=1 (cmdline only, 0444) additionally lets AUTHENTICATED DATA WRITE frames (0x0003)
++ * through; key programming (0x0001), write-protect config (0x0006) and everything else stay refused, and the rest
++ * of the guard (opcode allowlist, kernel copy) is unchanged. Every allowed write is logged.
++ */
++static bool redwood_rpmb_allow_write;
++module_param(redwood_rpmb_allow_write, bool, 0444);
++MODULE_PARM_DESC(redwood_rpmb_allow_write, "Redwood: with the RPMB guard on, also allow authenticated data writes (0x0003)");
++
+ static bool redwood_bsg_cmd_ok(const u8 *cdb)
+ {
+ 	switch (cdb[0]) {
+@@ -45,6 +55,10 @@ static int redwood_rpmb_frames_ok(const u8 *buf, unsigned int len)
+ 	for (off = 0; off < len; off += 512) {
+ 		u16 type = get_unaligned_be16(buf + off + 510);
+ 
++		if (type == 0x0003 && redwood_rpmb_allow_write) {
++			pr_info_ratelimited("redwood rpmb guard: ALLOWED authenticated data write (0x0003, %u bytes)\n", len);
++			continue;
++		}
+ 		if (type != 0x0002 && type != 0x0004 && type != 0x0005) {
+ 			pr_warn_ratelimited("redwood rpmb guard: refused RPMB request type 0x%04x (%u bytes)\n",
+ 					    type, len);

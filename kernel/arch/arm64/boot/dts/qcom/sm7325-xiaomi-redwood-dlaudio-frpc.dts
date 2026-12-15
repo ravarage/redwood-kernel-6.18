@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * redwood m4-fastrpc: the downstream-audio board (dlaudio) + the downstream FastRPC driver (frpc-adsprpc,
+ * stock ioctl ABI: /dev/adsprpc-smd, /dev/cdsprpc-smd) for the stock sensors (sscrpcd), adsprpcd and cdsprpcd.
+ */
+#include "sm7325-xiaomi-redwood-dlaudio.dts"
+#include "sm7325-redwood-fastrpc-dl.dtsi"

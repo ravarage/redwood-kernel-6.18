@@ -1,0 +1,12 @@
+--- a/arch/arm64/boot/dts/qcom/sm7325-redwood-qsee-probe.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm7325-redwood-qsee-probe.dtsi
+@@ -34,3 +34,9 @@
+ 		qcom,qsee-reentrancy-support = <2>;
+ 	};
+ };
++
++&soc {
++	qcom-smcinvoke {
++		compatible = "qcom,smcinvoke";
++	};
++};

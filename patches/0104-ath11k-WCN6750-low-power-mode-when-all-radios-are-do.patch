@@ -1,0 +1,244 @@
+From 8135a729c384fd020a4f19eebcd756baa65e6bc6 Mon Sep 17 00:00:00 2001
+From: ravarage <noreply@local>
+Date: Fri, 20 Nov 2026 07:43:27 +0300
+Subject: [PATCH 104/180] ath11k: WCN6750 low-power mode when all radios are
+ down (opt-in ath11k.lowpower=1)
+
+Port of the idea of the unmerged upstream series 'ath11k: Enable low power mode when WLAN is not
+active' (v4 3/3, Feb 2023) for redwood (SM7325, WCN6750 over AHB). On the last mac80211 stop the target
+is PDEV-suspended and put in QMI MODE OFF so WPSS can drop its RPMh votes; the next start re-initialises
+CE/DP/WMI through the crash-recovery reconfigure path while keeping the mac80211 registration.
+A 30 ms settle after each step is needed (third re-enable hung the SoC without it).
+
+Tested RAM-only (2026-11-20 07:33): 6/6 Wi-Fi off/on cycles with scan results each time, plugged
+s2idle with Wi-Fi on: AOSS 0->893, CX 0->72, DDR 0->72.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 86a6e23a942887647c7498892f85267c9467be8c)
+---
+ drivers/net/wireless/ath/ath11k/core.c | 102 +++++++++++++++++++++++++
+ drivers/net/wireless/ath/ath11k/core.h |   7 ++
+ drivers/net/wireless/ath/ath11k/mac.c  |   7 ++
+ drivers/net/wireless/ath/ath11k/qmi.c  |   9 +++
+ 4 files changed, 125 insertions(+)
+
+diff --git a/drivers/net/wireless/ath/ath11k/core.c b/drivers/net/wireless/ath/ath11k/core.c
+index 78a1b0edd8b45..de90fde11e028 100644
+--- a/drivers/net/wireless/ath/ath11k/core.c
++++ b/drivers/net/wireless/ath/ath11k/core.c
+@@ -25,6 +25,20 @@ EXPORT_SYMBOL(ath11k_debug_mask);
+ module_param_named(debug_mask, ath11k_debug_mask, uint, 0644);
+ MODULE_PARM_DESC(debug_mask, "Debugging mask");
+ 
++/* Redwood 2026-11-20: WCN6750 low-power mode when all radios are down (port of the idea in
++ * "ath11k: Enable low power mode when WLAN is not active", v4 3/3, Feb 2023). On the last
++ * mac80211 stop the target is PDEV-suspended and put in QMI MODE OFF so WPSS can drop its
++ * RPMh votes; the next start re-initialises it through the crash-recovery reconfigure path.
++ */
++bool ath11k_lowpower;
++/* Low-power path steps. The 30 ms settle after each step is required: without it the third Wi-Fi
++ * on after MODE OFF hung the SoC (boot 2026-11-20 07:13); with it 6/6 cycles and a plugged s2idle
++ * passed (boot 07:33). Trace with ath11k.debug_mask=0x2 (ATH11K_DBG_BOOT).
++ */
++#define LP_STEP(ab, s) do { ath11k_dbg(ab, ATH11K_DBG_BOOT, "lp step: %s\n", s); msleep(30); } while (0)
++module_param_named(lowpower, ath11k_lowpower, bool, 0644);
++MODULE_PARM_DESC(lowpower, "WCN6750: firmware MODE OFF while all radios are down");
++
+ static unsigned int ath11k_crypto_mode;
+ module_param_named(crypto_mode, ath11k_crypto_mode, uint, 0644);
+ MODULE_PARM_DESC(crypto_mode, "crypto mode: 0-hardware, 1-software");
+@@ -2254,12 +2268,16 @@ int ath11k_core_qmi_firmware_ready(struct ath11k_base *ab)
+ 		return ret;
+ 	}
+ 
++	if (ab->lowpower_restarting)
++		LP_STEP(ab, "exit: mission mode acked, ce init");
+ 	ret = ath11k_ce_init_pipes(ab);
+ 	if (ret) {
+ 		ath11k_err(ab, "failed to initialize CE: %d\n", ret);
+ 		goto err_firmware_stop;
+ 	}
+ 
++	if (ab->lowpower_restarting)
++		LP_STEP(ab, "exit: dp alloc");
+ 	ret = ath11k_dp_alloc(ab);
+ 	if (ret) {
+ 		ath11k_err(ab, "failed to init DP: %d\n", ret);
+@@ -2269,6 +2287,8 @@ int ath11k_core_qmi_firmware_ready(struct ath11k_base *ab)
+ 	if (ath11k_frame_mode == ATH11K_HW_TXRX_RAW)
+ 		set_bit(ATH11K_FLAG_RAW_MODE, &ab->dev_flags);
+ 
++	if (ab->lowpower_restarting)
++		LP_STEP(ab, "exit: core start (wmi/htc)");
+ 	mutex_lock(&ab->core_lock);
+ 	ret = ath11k_core_start(ab);
+ 	if (ret) {
+@@ -2331,6 +2351,88 @@ static int ath11k_core_reconfigure_on_crash(struct ath11k_base *ab)
+ 	return ret;
+ }
+ 
++bool ath11k_core_any_pdevs_on(struct ath11k_base *ab)
++{
++	int i;
++
++	for (i = 0; i < ab->num_radios; i++) {
++		struct ath11k *ar = ab->pdevs[i].ar;
++
++		if (ar && ar->state != ATH11K_STATE_OFF)
++			return true;
++	}
++	return false;
++}
++
++static bool ath11k_core_lowpower_capable(struct ath11k_base *ab)
++{
++	return ath11k_lowpower && ab->hw_rev == ATH11K_HW_WCN6750_HW10 &&
++	       test_bit(ATH11K_FLAG_REGISTERED, &ab->dev_flags) &&
++	       !test_bit(ATH11K_FLAG_RECOVERY, &ab->dev_flags) &&
++	       !test_bit(ATH11K_FLAG_CRASH_FLUSH, &ab->dev_flags) &&
++	       !test_bit(ATH11K_FLAG_UNREGISTERING, &ab->dev_flags) &&
++	       !ab->is_reset;
++}
++
++/* Called from mac80211 stop once every radio is OFF. */
++void ath11k_core_lowpower_enter(struct ath11k_base *ab)
++{
++	if (ab->lowpower_off || !ath11k_core_lowpower_capable(ab) ||
++	    ath11k_core_any_pdevs_on(ab))
++		return;
++
++	mutex_lock(&ab->core_lock);
++	LP_STEP(ab, "enter: pdev suspend");
++	ath11k_core_pdev_suspend_target(ab);
++	LP_STEP(ab, "enter: irq disable");
++	ath11k_hif_irq_disable(ab);
++	LP_STEP(ab, "enter: hif stop");
++	ath11k_hif_stop(ab);
++	LP_STEP(ab, "enter: qmi mode off");
++	ath11k_qmi_firmware_stop(ab);
++	ab->lowpower_off = true;
++	mutex_unlock(&ab->core_lock);
++	ath11k_info(ab, "low power: firmware mode off (all radios down)\n");
++}
++
++/* Called from mac80211 start before the radio is configured. */
++int ath11k_core_lowpower_exit(struct ath11k_base *ab)
++{
++	int ret;
++
++	if (!ab->lowpower_off)
++		return 0;
++
++	mutex_lock(&ab->core_lock);
++	LP_STEP(ab, "exit: dp pdev free");
++	ath11k_dp_pdev_free(ab);
++	ath11k_spectral_deinit(ab);
++	LP_STEP(ab, "exit: ce cleanup");
++	ath11k_ce_cleanup_pipes(ab);
++	ath11k_wmi_detach(ab);
++	LP_STEP(ab, "exit: reo cleanup");
++	ath11k_dp_pdev_reo_cleanup(ab);
++	mutex_unlock(&ab->core_lock);
++
++	LP_STEP(ab, "exit: dp free");
++	ath11k_dp_free(ab);
++	ath11k_hal_srng_clear(ab);
++	ab->free_vdev_map = (1LL << (ab->num_radios * TARGET_NUM_VDEVS(ab))) - 1;
++
++	ab->lowpower_restarting = true;
++	LP_STEP(ab, "exit: firmware ready (mission start + core start)");
++	ret = ath11k_core_qmi_firmware_ready(ab);
++	ab->lowpower_restarting = false;
++	if (ret) {
++		ath11k_err(ab, "low power: re-init failed: %d, requesting recovery\n", ret);
++		ab->lowpower_off = false;
++		return ret;
++	}
++	ab->lowpower_off = false;
++	ath11k_info(ab, "low power: firmware back in mission mode\n");
++	return 0;
++}
++
+ void ath11k_core_halt(struct ath11k *ar)
+ {
+ 	struct ath11k_base *ab = ar->ab;
+diff --git a/drivers/net/wireless/ath/ath11k/core.h b/drivers/net/wireless/ath/ath11k/core.h
+index 834988dad591c..86be109bcf3de 100644
+--- a/drivers/net/wireless/ath/ath11k/core.h
++++ b/drivers/net/wireless/ath/ath11k/core.h
+@@ -1010,6 +1010,9 @@ struct ath11k_base {
+ 	bool is_reset;
+ 	struct completion reset_complete;
+ 	struct completion reconfigure_complete;
++	/* Redwood: WCN6750 firmware in QMI MODE OFF while all radios are down */
++	bool lowpower_off;
++	bool lowpower_restarting;
+ 	struct completion recovery_start;
+ 	/* continuous recovery fail count */
+ 	atomic_t fail_cont_count;
+@@ -1250,6 +1253,10 @@ extern const struct service_to_pipe ath11k_target_service_to_ce_map_wlan_ipq5018
+ extern const struct ce_pipe_config ath11k_target_ce_config_wlan_qcn9074[];
+ extern const struct service_to_pipe ath11k_target_service_to_ce_map_wlan_qcn9074[];
+ int ath11k_core_qmi_firmware_ready(struct ath11k_base *ab);
++extern bool ath11k_lowpower;
++bool ath11k_core_any_pdevs_on(struct ath11k_base *ab);
++void ath11k_core_lowpower_enter(struct ath11k_base *ab);
++int ath11k_core_lowpower_exit(struct ath11k_base *ab);
+ int ath11k_core_pre_init(struct ath11k_base *ab);
+ int ath11k_core_init(struct ath11k_base *ath11k);
+ void ath11k_core_deinit(struct ath11k_base *ath11k);
+diff --git a/drivers/net/wireless/ath/ath11k/mac.c b/drivers/net/wireless/ath/ath11k/mac.c
+index f142c17aa9aa7..dce95706a4f67 100644
+--- a/drivers/net/wireless/ath/ath11k/mac.c
++++ b/drivers/net/wireless/ath/ath11k/mac.c
+@@ -6298,6 +6298,10 @@ static int ath11k_mac_op_start(struct ieee80211_hw *hw)
+ 	}
+ 
+ 	ath11k_mac_drain_tx(ar);
++
++	ret = ath11k_core_lowpower_exit(ab);
++	if (ret)
++		return ret;
+ 	mutex_lock(&ar->conf_mutex);
+ 
+ 	switch (ar->state) {
+@@ -6468,6 +6472,9 @@ static void ath11k_mac_op_stop(struct ieee80211_hw *hw, bool suspend)
+ 	synchronize_rcu();
+ 
+ 	atomic_set(&ar->num_pending_mgmt_tx, 0);
++
++	/* Redwood: all radios down -> WCN6750 firmware MODE OFF (opt-in ath11k.lowpower=1) */
++	ath11k_core_lowpower_enter(ar->ab);
+ }
+ 
+ static int ath11k_mac_setup_vdev_params_mbssid(struct ath11k_vif *arvif,
+diff --git a/drivers/net/wireless/ath/ath11k/qmi.c b/drivers/net/wireless/ath/ath11k/qmi.c
+index aea56c38bf8f3..a11e640ca2510 100644
+--- a/drivers/net/wireless/ath/ath11k/qmi.c
++++ b/drivers/net/wireless/ath/ath11k/qmi.c
+@@ -3260,6 +3260,10 @@ static void ath11k_qmi_driver_event_work(struct work_struct *work)
+ 			break;
+ 		case ATH11K_QMI_EVENT_FW_INIT_DONE:
+ 			clear_bit(ATH11K_FLAG_QMI_FAIL, &ab->dev_flags);
++			if (ab->lowpower_off || ab->lowpower_restarting) {
++				ath11k_info(ab, "low power: ignoring fw init done during mode change\n");
++				break;
++			}
+ 			if (test_bit(ATH11K_FLAG_REGISTERED, &ab->dev_flags)) {
+ 				if (ab->is_reset)
+ 					ath11k_hal_dump_srng_stats(ab);
+@@ -3292,6 +3296,11 @@ static void ath11k_qmi_driver_event_work(struct work_struct *work)
+ 			if (ab->hw_params.cbcal_restart_fw)
+ 				break;
+ 
++			if (ab->lowpower_off || ab->lowpower_restarting) {
++				ath11k_info(ab, "low power: ignoring fw ready during mode change\n");
++				break;
++			}
++
+ 			clear_bit(ATH11K_FLAG_CRASH_FLUSH,
+ 				  &ab->dev_flags);
+ 			clear_bit(ATH11K_FLAG_RECOVERY, &ab->dev_flags);
+-- 
+2.56.1
+

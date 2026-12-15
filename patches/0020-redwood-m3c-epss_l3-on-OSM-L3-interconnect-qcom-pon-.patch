@@ -1,0 +1,43 @@
+From d2d0cb55d5e316f46fe462a32cee0fa11b46aab3 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Wed, 28 Oct 2026 20:26:12 +0300
+Subject: [PATCH 020/180] redwood m3c: epss_l3 on, OSM L3 interconnect +
+ qcom-pon drivers
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 0986eaaedf4dad61f41108150106f86ebbe184b1)
+---
+ arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts | 4 ----
+ arch/arm64/configs/redwood_m3b.fragment            | 4 ++++
+ 2 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 4285a84d29889..828e4b1b85ddb 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -389,10 +389,6 @@ &dispcc {
+ 	status = "disabled";
+ };
+ 
+-&epss_l3 {
+-	status = "disabled";
+-};
+-
+ &gmu {
+ 	status = "disabled";
+ };
+diff --git a/arch/arm64/configs/redwood_m3b.fragment b/arch/arm64/configs/redwood_m3b.fragment
+index eb6e0fdd5c723..124e02c9b4606 100644
+--- a/arch/arm64/configs/redwood_m3b.fragment
++++ b/arch/arm64/configs/redwood_m3b.fragment
+@@ -13,3 +13,7 @@ CONFIG_NVMEM_QCOM_QFPROM=y
+ CONFIG_QCOM_TSENS=y
+ CONFIG_ARM_QCOM_CPUFREQ_HW=y
+ CONFIG_INPUT_PM8941_PWRKEY=y
++
++# m3c: L3 interconnect (cpufreq-hw needs its icc paths) and the PON parent driver (keys)
++CONFIG_INTERCONNECT_QCOM_OSM_L3=y
++CONFIG_POWER_RESET_QCOM_PON=y
+-- 
+2.56.1
+

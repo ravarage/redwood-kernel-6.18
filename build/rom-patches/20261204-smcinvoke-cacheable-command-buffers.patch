@@ -1,0 +1,142 @@
+--- a/smcinvoke/smcinvoke.c
++++ b/smcinvoke/smcinvoke.c
+@@ -7,6 +7,8 @@
+ #define pr_fmt(fmt) "smcinvoke: %s: " fmt, __func__
+ 
+ #include <linux/module.h>
++#include <linux/io.h>
++#include <linux/mm.h>
+ #include <linux/mod_devicetable.h>
+ #include <linux/device.h>
+ #include <linux/platform_device.h>
+@@ -546,6 +548,45 @@
+ }
+ 
+ 
++/* Match the stock cacheable command buffers for non-legacy calls
++ * without a registered shared-memory bridge.
++ */
++static bool smcinvoke_cacheable_msg(void)
++{
++	return !legacy_smc_call && !qtee_shmbridge_is_enabled();
++}
++
++static int smcinvoke_alloc_msg(size_t size, struct qtee_shm *shm)
++{
++	if (!smcinvoke_cacheable_msg())
++		return qtee_shmbridge_allocate_shm(size, shm);
++
++	if (!size || size > SIZE_MAX - (PAGE_SIZE - 1))
++		return -EINVAL;
++
++	shm->size = PAGE_ALIGN(size);
++	shm->vaddr = (void *)__get_free_pages(GFP_KERNEL | __GFP_ZERO,
++					    get_order(shm->size));
++	if (!shm->vaddr)
++		return -ENOMEM;
++
++	shm->paddr = virt_to_phys(shm->vaddr);
++	return 0;
++}
++
++static void smcinvoke_free_msg(struct qtee_shm *shm)
++{
++	if (!smcinvoke_cacheable_msg()) {
++		qtee_shmbridge_free_shm(shm);
++		return;
++	}
++
++	if (shm->vaddr) {
++		free_pages((unsigned long)shm->vaddr, get_order(shm->size));
++		shm->vaddr = NULL;
++	}
++}
++
+ static int smcinvoke_object_post_process(void)
+ {
+ 	struct smcinvoke_object_release_pending_list *entry = NULL;
+@@ -553,14 +594,14 @@
+ 	int ret = 0;
+ 	struct qtee_shm in_shm = {0}, out_shm = {0};
+ 
+-	ret = qtee_shmbridge_allocate_shm(SMCINVOKE_TZ_MIN_BUF_SIZE, &in_shm);
++	ret = smcinvoke_alloc_msg(SMCINVOKE_TZ_MIN_BUF_SIZE, &in_shm);
+ 	if (ret) {
+ 		ret = -ENOMEM;
+ 		pr_err("shmbridge alloc failed for in msg in object release\n");
+ 		goto out;
+ 	}
+ 
+-	ret = qtee_shmbridge_allocate_shm(SMCINVOKE_TZ_MIN_BUF_SIZE, &out_shm);
++	ret = smcinvoke_alloc_msg(SMCINVOKE_TZ_MIN_BUF_SIZE, &out_shm);
+ 	if (ret) {
+ 		ret = -ENOMEM;
+ 		pr_err("shmbridge alloc failed for out msg in object release\n");
+@@ -591,8 +632,8 @@
+ 	} while (1);
+ 
+ out:
+-	qtee_shmbridge_free_shm(&in_shm);
+-	qtee_shmbridge_free_shm(&out_shm);
++	smcinvoke_free_msg(&in_shm);
++	smcinvoke_free_msg(&out_shm);
+ 
+ 	return ret;
+ }
+@@ -2508,7 +2549,7 @@
+ 	}
+ 
+ 	inmsg_size = compute_in_msg_size(&req, args_buf);
+-	ret = qtee_shmbridge_allocate_shm(inmsg_size, &in_shm);
++	ret = smcinvoke_alloc_msg(inmsg_size, &in_shm);
+ 	if (ret) {
+ 		ret = -ENOMEM;
+ 		pr_err("shmbridge alloc failed for in msg in invoke req\n");
+@@ -2519,7 +2560,7 @@
+ 	mutex_lock(&g_smcinvoke_lock);
+ 	outmsg_size = PAGE_ALIGN(g_max_cb_buf_size);
+ 	mutex_unlock(&g_smcinvoke_lock);
+-	ret = qtee_shmbridge_allocate_shm(outmsg_size, &out_shm);
++	ret = smcinvoke_alloc_msg(outmsg_size, &out_shm);
+ 	if (ret) {
+ 		ret = -ENOMEM;
+ 		pr_err("shmbridge alloc failed for out msg in invoke req\n");
+@@ -2589,8 +2630,8 @@
+ 	release_filp(filp_to_release, OBJECT_COUNTS_MAX_OO);
+ 	if (ret)
+ 		release_tzhandles(tzhandles_to_release, OBJECT_COUNTS_MAX_OO);
+-	qtee_shmbridge_free_shm(&in_shm);
+-	qtee_shmbridge_free_shm(&out_shm);
++	smcinvoke_free_msg(&in_shm);
++	smcinvoke_free_msg(&out_shm);
+ 	kfree(args_buf);
+ 
+ 	if (ret)
+@@ -2735,14 +2776,14 @@
+ 		goto out;
+ 	}
+ 
+-	ret = qtee_shmbridge_allocate_shm(SMCINVOKE_TZ_MIN_BUF_SIZE, &in_shm);
++	ret = smcinvoke_alloc_msg(SMCINVOKE_TZ_MIN_BUF_SIZE, &in_shm);
+ 	if (ret) {
+ 		pr_err("shmbridge alloc failed for in msg in object release"
+ 				"with ret %d\n", ret);
+ 		goto out;
+ 	}
+ 
+-	ret = qtee_shmbridge_allocate_shm(SMCINVOKE_TZ_MIN_BUF_SIZE, &out_shm);
++	ret = smcinvoke_alloc_msg(SMCINVOKE_TZ_MIN_BUF_SIZE, &out_shm);
+ 	if (ret) {
+ 		pr_err("shmbridge alloc failed for out msg in object release"
+ 				"with ret:%d\n", ret);
+@@ -2770,8 +2811,8 @@
+ 	}
+ 
+ out:
+-	qtee_shmbridge_free_shm(&in_shm);
+-	qtee_shmbridge_free_shm(&out_shm);
++	smcinvoke_free_msg(&in_shm);
++	smcinvoke_free_msg(&out_shm);
+ 	kfree(filp->private_data);
+ 	filp->private_data = NULL;
+ 

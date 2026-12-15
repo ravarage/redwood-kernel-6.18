@@ -1,0 +1,31 @@
+--- a/dsp/adsprpc.c
++++ b/dsp/adsprpc.c
+@@ -46,6 +46,7 @@
+ #include <soc/qcom/minidump.h>
+ #include <soc/qcom/secure_buffer.h>
+ #include <linux/delay.h>
++#include <linux/timekeeping.h>
+ #include <linux/debugfs.h>
+ #include <linux/pm_qos.h>
+ #include <linux/stat.h>
+@@ -4638,6 +4639,20 @@
+ 		}
+ 	}
+ 
++	/* Keep ADSP sensor listeners out of Redwood's early boot window. */
++	if (cid == ADSP_DOMAIN_ID && init->flags == FASTRPC_INIT_ATTACH_SENSORS) {
++		s64 remaining_ms = 45000 - ktime_to_ms(ktime_get_boottime());
++
++		if (remaining_ms > 0) {
++			pr_info_ratelimited("redwood: deferring ADSP sensor attach until 45 s uptime\n");
++			do {
++				if (msleep_interruptible((unsigned int)remaining_ms))
++					return -ERESTARTSYS;
++				remaining_ms = 45000 - ktime_to_ms(ktime_get_boottime());
++			} while (remaining_ms > 0);
++		}
++	}
++
+ 	fastrpc_set_servloc(fl, init);
+ 	err = fastrpc_set_tvm_remote_domain(fl, init);
+ 	if (err)

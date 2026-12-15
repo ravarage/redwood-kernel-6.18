@@ -1,0 +1,47 @@
+From 5715cdbc9e9e164128cf35ab4485f1592391dd8f Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 27 Nov 2026 22:25:56 +0300
+Subject: [PATCH 128/180] Revert "redwood: no syscall-audit context without
+ audit rules (5.4 had AUDITSYSCALL=n); redwood_audit_syscall=1 restores"
+
+This reverts commit 3fa091c3e9d98f081ec5bd6fc68e294b82931294.
+---
+ kernel/auditsc.c | 15 ---------------
+ 1 file changed, 15 deletions(-)
+
+diff --git a/kernel/auditsc.c b/kernel/auditsc.c
+index d01b1f883c3ba..3e42d32ebb285 100644
+--- a/kernel/auditsc.c
++++ b/kernel/auditsc.c
+@@ -1054,9 +1054,6 @@ static inline struct audit_context *audit_alloc_context(enum audit_state state)
+  * specified task.  This is called from copy_process, so no lock is
+  * needed.
+  */
+-static bool redwood_audit_syscall;
+-core_param(redwood_audit_syscall, redwood_audit_syscall, bool, 0644);
+-
+ int audit_alloc(struct task_struct *tsk)
+ {
+ 	struct audit_context *context;
+@@ -1066,18 +1063,6 @@ int audit_alloc(struct task_struct *tsk)
+ 	if (likely(!audit_ever_enabled))
+ 		return 0;
+ 
+-	/*
+-	 * redwood: Android enables audit (logd) but loads no syscall/task rules. Every task
+-	 * then got a BUILD context and the slow syscall entry/exit path (5.4 had
+-	 * AUDITSYSCALL=n). Without rules no syscall record is ever emitted, so skip the
+-	 * context. SELinux AVC records do not need it. redwood_audit_syscall=1 restores
+-	 * upstream behaviour; any loaded syscall rule (audit_n_rules) also does.
+-	 */
+-	if (!redwood_audit_syscall && !audit_n_rules) {
+-		clear_task_syscall_work(tsk, SYSCALL_AUDIT);
+-		return 0;
+-	}
+-
+ 	state = audit_filter_task(tsk, &key);
+ 	if (state == AUDIT_STATE_DISABLED) {
+ 		clear_task_syscall_work(tsk, SYSCALL_AUDIT);
+-- 
+2.56.1
+

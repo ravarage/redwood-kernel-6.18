@@ -1,0 +1,51 @@
+diff --git a/drivers/iommu/arm/arm-smmu/arm-smmu.c b/drivers/iommu/arm/arm-smmu/arm-smmu.c
+index 328389452..c3ea9be75 100644
+--- a/drivers/iommu/arm/arm-smmu/arm-smmu.c
++++ b/drivers/iommu/arm/arm-smmu/arm-smmu.c
+@@ -2102,6 +2102,9 @@ static int arm_smmu_device_dt_probe(struct arm_smmu_device *smmu,
+ 	if (of_dma_is_coherent(dev->of_node))
+ 		smmu->features |= ARM_SMMU_FEAT_COHERENT_WALK;
+ 
++	smmu->skip_resume_reset = of_property_read_bool(dev->of_node,
++							"qcom,skip-init");
++
+ 	return 0;
+ }
+ 
+@@ -2359,6 +2362,19 @@ static int __maybe_unused arm_smmu_pm_resume(struct device *dev)
+ 	if (pm_runtime_suspended(dev))
+ 		return 0;
+ 
++	/*
++	 * A full arm_smmu_device_reset() rewrites every SMR/S2CR and context
++	 * bank from Linux's shadow state, clobbering entries owned by other
++	 * execution environments (remote processors set up via the hypervisor
++	 * after probe). The vendor kernels skip that on qcom,skip-init SMMUs.
++	 */
++	if (smmu->skip_resume_reset) {
++		ret = clk_bulk_enable(smmu->num_clks, smmu->clks);
++		if (ret)
++			clk_bulk_unprepare(smmu->num_clks, smmu->clks);
++		return ret;
++	}
++
+ 	ret = arm_smmu_runtime_resume(dev);
+ 	if (ret)
+ 		clk_bulk_unprepare(smmu->num_clks, smmu->clks);
+diff --git a/drivers/iommu/arm/arm-smmu/arm-smmu.h b/drivers/iommu/arm/arm-smmu/arm-smmu.h
+index 26d2e33cd..578593f76 100644
+--- a/drivers/iommu/arm/arm-smmu/arm-smmu.h
++++ b/drivers/iommu/arm/arm-smmu/arm-smmu.h
+@@ -333,6 +333,12 @@ struct arm_smmu_device {
+ 
+ 	int				num_context_irqs;
+ 	int				num_clks;
++	/*
++	 * qcom,skip-init: stream mapping and context banks are shared with
++	 * other execution environments and the registers are retained over
++	 * system suspend, so do not reprogram them from Linux's view on resume.
++	 */
++	bool				skip_resume_reset;
+ 	unsigned int			*irqs;
+ 	struct clk_bulk_data		*clks;
+ 

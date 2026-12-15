@@ -1,0 +1,50 @@
+--- out/xiaomi-charge-67w/qcom_battmgr.c	2026-11-24 00:24:40.830733262 +0300
++++ out/battlag-20261212/battmgr/qcom_battmgr.c	2026-12-12 12:34:10.357599416 +0300
+@@ -433,6 +433,9 @@
+ /* raw (unshifted) Xiaomi battery property: BATT_CONSTANT_CURRENT, value in uA */
+ #define BATT_RAW_CONSTANT_CURRENT	12
+ 
++#define XM_FG1_RM			80	/* uAh */
++#define XM_FG1_FCC			81	/* uAh */
++
+ #define XM_DIGEST_LEN			32
+ #define XM_SS_WORDS			4
+ 
+@@ -1790,6 +1793,24 @@
+ 	return ret;
+ }
+ 
++/*
++ * redwood: the charger firmware refreshes its percentage only every 5-10 min on battery and then
++ * moves it by 1 %, so under load it shows up to 24 % too much. Use the fuel gauge's remaining /
++ * full charge, which is right at every refresh; 97 % of full is the firmware's own 100 %.
++ * The firmware keeps the last word on empty and full.
++ * shortcut: still up to one refresh old, integrate current_now if that is ever visible.
++ */
++static unsigned int xm_percent(unsigned int fw, u32 rm, u32 fcc)
++{
++	unsigned int soc;
++
++	if (!fw || fw > 100 || fcc < 1000000 || fcc > 10000000 || rm > fcc + fcc / 10)
++		return fw;
++
++	soc = DIV_ROUND_CLOSEST(rm / 1000 * 100, fcc / 1000 * 97 / 100);
++	return clamp(soc, 1U, fw == 100 ? 100U : 99U);
++}
++
+ static int qcom_battmgr_bat_get_property(struct power_supply *psy,
+ 					 enum power_supply_property psp,
+ 					 union power_supply_propval *val)
+@@ -1893,6 +1914,12 @@
+ 		if (battmgr->status.percent == (unsigned int)-1)
+ 			return -ENODATA;
+ 		val->intval = battmgr->status.percent;
++		if (battmgr->xiaomi_bat_ids && battmgr->variant == QCOM_BATTMGR_SM8350) {
++			u32 rm, fcc;
++
++			if (!xm_get(battmgr, XM_FG1_RM, &rm) && !xm_get(battmgr, XM_FG1_FCC, &fcc))
++				val->intval = xm_percent(val->intval, rm, fcc);
++		}
+ 		break;
+ 	case POWER_SUPPLY_PROP_TEMP:
+ 		val->intval = battmgr->status.temperature;

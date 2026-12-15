@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * redwood 6.18 (2026-11-13, UCSI=1 in tools/build-redwood-m4.sh; not runtime-tested):
+ * USB-C connector on pmic-glink + dwc3 role switch, as sm7325-nothing-spacewar (same SoC, USB 2.0 only).
+ * Since m1 the port was dr_mode = "peripheral" with no connector and CONFIG_UCSI_PMIC_GLINK off ("could
+ * switch the USB role and drop adb"), so the kernel cannot see a cable unplug: VBUS-valid stays forced,
+ * the controller keeps its votes, and USB host mode cannot work. Needs CONFIG_UCSI_PMIC_GLINK=m and
+ * ucsi_glink.ko (both set by UCSI=1). First test with the cable in: adb must come up.
+ * SBU switch (FSA4480, stock fsa4480@42) not ported: only needed for analog audio / DP alt mode.
+ */
+
+&{/pmic-glink} {
+	connector@0 {
+		compatible = "usb-c-connector";
+		reg = <0>;
+		power-role = "dual";
+		data-role = "dual";
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				pmic_glink_hs_in: endpoint {
+					remote-endpoint = <&usb_1_dwc3_hs>;
+				};
+			};
+		};
+	};
+};
+
+&usb_1 {
+	dr_mode = "otg";
+	usb-role-switch;
+	/* 2026-11-15 boot181: with UCSI loaded (insmod ucsi_glink.ko at 8.9 s) USB vanished from the PC (no adb, no
+	 * fastboot) until the 360 s restart. Start in device mode so the test harness keeps adb while UCSI settles. */
+	role-switch-default-mode = "peripheral";
+};
+
+/* was linked to the (disabled) EUD in sc7280.dtsi */
+&usb_1_dwc3_hs {
+	remote-endpoint = <&pmic_glink_hs_in>;
+};

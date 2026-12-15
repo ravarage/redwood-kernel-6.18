@@ -1,0 +1,534 @@
+diff --color -ruN -x '*.o' -x '*.ko' -x '*.cmd' -x '*.mod*' -x modules.order -x Module.symvers -x SOURCE.md -x '.*' android_kernel_xiaomi_redwood-6.12/techpack/securemsm/crypto-qti/qce50.c src/secure-6.18/crypto-qti/qce50.c
+--- android_kernel_xiaomi_redwood-6.12/techpack/securemsm/crypto-qti/qce50.c	2026-10-31 17:10:08.910260125 +0300
++++ src/secure-6.18/crypto-qti/qce50.c	2026-11-13 23:00:48.280676497 +0300
+@@ -2938,7 +2938,7 @@
+ 
+ static void qce_multireq_timeout(struct timer_list *data)
+ {
+-	struct qce_device *pce_dev = from_timer(pce_dev, data, timer);
++	struct qce_device *pce_dev = timer_container_of(pce_dev, data, timer);
+ 	int ret = 0;
+ 	int last_seq;
+ 	unsigned long flags;
+diff --color -ruN -x '*.o' -x '*.ko' -x '*.cmd' -x '*.mod*' -x modules.order -x Module.symvers -x SOURCE.md -x '.*' android_kernel_xiaomi_redwood-6.12/techpack/securemsm/Kbuild src/secure-6.18/Kbuild
+--- android_kernel_xiaomi_redwood-6.12/techpack/securemsm/Kbuild	2026-10-31 17:10:08.910152736 +0300
++++ src/secure-6.18/Kbuild	2026-11-14 07:35:46.270578950 +0300
+@@ -1,5 +1,16 @@
+-ccflags-y += -I$(srctree)/techpack/securemsm -I$(srctree)/techpack/securemsm/linux \
+-	-I$(srctree)/techpack/securemsm/include/uapi -I$(srctree)/techpack/securemsm/include/uapi/linux
++ccflags-y += -I$(src) -I$(src)/linux \
++	-I$(src)/include/uapi -I$(src)/include/uapi/linux \
++	-DCONFIG_QTEE_SHM_BRIDGE=1
++
++# External build: the Kconfig symbols are make variables only; the sources test
++# IS_ENABLED(CONFIG_QSEECOM) for the in-kernel client API.
++ifeq ($(CONFIG_QSEECOM),m)
++ccflags-y += -DCONFIG_QSEECOM_MODULE=1
++endif
++
++# qtee_shmbridge API on the mainline tzmem allocator (see the file header)
++obj-$(CONFIG_QSEECOM) += qtee_shmbridge_redwood.o
++qtee_shmbridge_redwood-y := shmbridge/qtee_shmbridge_redwood.o
+ 
+ obj-$(CONFIG_QSEECOM) += qseecom_dlkm.o
+ qseecom_dlkm-y := qseecom/qseecom.o
+@@ -14,4 +25,4 @@
+ 
+ obj-$(CONFIG_QCOM_SMCINVOKE) += smcinvoke_dlkm.o
+ smcinvoke_dlkm-objs := smcinvoke/smcinvoke_kernel.o smcinvoke/smcinvoke.o
+-CFLAGS_smcinvoke/smcinvoke.o := -DSMCINVOKE_TRACE_INCLUDE_PATH=../../techpack/securemsm/smcinvoke
++CFLAGS_smcinvoke/smcinvoke.o := -DSMCINVOKE_TRACE_INCLUDE_PATH=$(src)/smcinvoke
+diff --color -ruN -x '*.o' -x '*.ko' -x '*.cmd' -x '*.mod*' -x modules.order -x Module.symvers -x SOURCE.md -x '.*' android_kernel_xiaomi_redwood-6.12/techpack/securemsm/qseecom/qseecom.c src/secure-6.18/qseecom/qseecom.c
+--- android_kernel_xiaomi_redwood-6.12/techpack/securemsm/qseecom/qseecom.c	2026-10-31 17:10:08.910926067 +0300
++++ src/secure-6.18/qseecom/qseecom.c	2026-11-14 07:34:24.454203184 +0300
+@@ -2424,7 +2424,7 @@
+ 			send_data_rsp.status = status;
+ 			if (table) {
+ 				send_data_rsp.sglistinfo_ptr =
+-					(uint32_t)virt_to_phys(table);
++					(uint32_t)ptr_svc->sglistinfo_shm.paddr;
+ 				send_data_rsp.sglistinfo_len =
+ 					SGLISTINFO_TABLE_SIZE;
+ 				qtee_shmbridge_flush_shm_buf(
+@@ -2437,7 +2437,7 @@
+ 			send_data_rsp_64bit.status = status;
+ 			if (table) {
+ 				send_data_rsp_64bit.sglistinfo_ptr =
+-					virt_to_phys(table);
++					ptr_svc->sglistinfo_shm.paddr;
+ 				send_data_rsp_64bit.sglistinfo_len =
+ 					SGLISTINFO_TABLE_SIZE;
+ 				qtee_shmbridge_flush_shm_buf(
+@@ -2749,7 +2749,7 @@
+ 			send_data_rsp.status = status;
+ 			if (table) {
+ 				send_data_rsp.sglistinfo_ptr =
+-					(uint32_t)virt_to_phys(table);
++					(uint32_t)ptr_svc->sglistinfo_shm.paddr;
+ 				send_data_rsp.sglistinfo_len =
+ 						SGLISTINFO_TABLE_SIZE;
+ 				qtee_shmbridge_flush_shm_buf(
+@@ -2762,7 +2762,7 @@
+ 			send_data_rsp_64bit.status = status;
+ 			if (table) {
+ 				send_data_rsp_64bit.sglistinfo_ptr =
+-					virt_to_phys(table);
++					ptr_svc->sglistinfo_shm.paddr;
+ 				send_data_rsp_64bit.sglistinfo_len =
+ 					SGLISTINFO_TABLE_SIZE;
+ 				qtee_shmbridge_flush_shm_buf(
+@@ -7776,7 +7776,7 @@
+ 		ireq.resp_ptr = (uint32_t)__qseecom_uvirt_to_kphys(data,
+ 						(uintptr_t)resp_ptr);
+ 		ireq.resp_len = req->resp_len;
+-		ireq.sglistinfo_ptr = (uint32_t)virt_to_phys(table);
++		ireq.sglistinfo_ptr = (uint32_t)data->sglistinfo_shm.paddr;
+ 		ireq.sglistinfo_len = SGLISTINFO_TABLE_SIZE;
+ 		qtee_shmbridge_flush_shm_buf(&data->sglistinfo_shm);
+ 		cmd_buf = (void *)&ireq;
+@@ -7801,7 +7801,7 @@
+ 				ireq_64bit.resp_ptr, ireq_64bit.resp_len);
+ 			return -EFAULT;
+ 		}
+-		ireq_64bit.sglistinfo_ptr = (uint64_t)virt_to_phys(table);
++		ireq_64bit.sglistinfo_ptr = (uint64_t)data->sglistinfo_shm.paddr;
+ 		ireq_64bit.sglistinfo_len = SGLISTINFO_TABLE_SIZE;
+ 		qtee_shmbridge_flush_shm_buf(&data->sglistinfo_shm);
+ 		cmd_buf = (void *)&ireq_64bit;
+@@ -7981,7 +7981,7 @@
+ 		ireq.resp_len = req.resp_len;
+ 		cmd_buf = (void *)&ireq;
+ 		cmd_len = sizeof(struct qseecom_qteec_ireq);
+-		ireq.sglistinfo_ptr = (uint32_t)virt_to_phys(table);
++		ireq.sglistinfo_ptr = (uint32_t)data->sglistinfo_shm.paddr;
+ 		ireq.sglistinfo_len = SGLISTINFO_TABLE_SIZE;
+ 		qtee_shmbridge_flush_shm_buf(&data->sglistinfo_shm);
+ 	} else {
+@@ -7994,7 +7994,7 @@
+ 		ireq_64bit.resp_len = req.resp_len;
+ 		cmd_buf = (void *)&ireq_64bit;
+ 		cmd_len = sizeof(struct qseecom_qteec_64bit_ireq);
+-		ireq_64bit.sglistinfo_ptr = (uint64_t)virt_to_phys(table);
++		ireq_64bit.sglistinfo_ptr = (uint64_t)data->sglistinfo_shm.paddr;
+ 		ireq_64bit.sglistinfo_len = SGLISTINFO_TABLE_SIZE;
+ 		qtee_shmbridge_flush_shm_buf(&data->sglistinfo_shm);
+ 	}
+diff --color -ruN -x '*.o' -x '*.ko' -x '*.cmd' -x '*.mod*' -x modules.order -x Module.symvers -x SOURCE.md -x '.*' android_kernel_xiaomi_redwood-6.12/techpack/securemsm/shmbridge/qtee_shmbridge_redwood.c src/secure-6.18/shmbridge/qtee_shmbridge_redwood.c
+--- android_kernel_xiaomi_redwood-6.12/techpack/securemsm/shmbridge/qtee_shmbridge_redwood.c	1970-01-01 03:00:00.000000000 +0300
++++ src/secure-6.18/shmbridge/qtee_shmbridge_redwood.c	2026-11-14 07:33:50.211637555 +0300
+@@ -0,0 +1,217 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * redwood: qtee_shmbridge API (linux/qtee_shmbridge.h) for the downstream
++ * securemsm modules on top of the mainline 6.18 qcom_tzmem allocator.
++ *
++ * Follows the Qualcomm 6.12 vendor wrapper (drivers/firmware/qcom/
++ * qtee_shmbridge.c), with the vendor-only tzmem extensions replaced:
++ *  - Bridge state: mainline does not export whether the SHM bridge was
++ *    enabled at boot; CONFIG_QCOM_TZMEM_MODE_SHMBRIDGE decides here. With
++ *    the generic mode no bridge exists and QTEE accepts plain addresses,
++ *    so register/deregister do nothing (as the stock 5.4 driver does when
++ *    the bridge is disabled).
++ *  - Mainline creates bridges for HLOS read/write only. Any other VM list
++ *    is refused instead of being silently narrowed.
++ *  - Pool memory comes from dma_alloc_coherent() on the SCM device, so the
++ *    flush/invalidate calls have nothing to do.
++ */
++#define pr_fmt(fmt) "shmbridge-redwood: " fmt
++
++#include <linux/module.h>
++#include <linux/list.h>
++#include <linux/mutex.h>
++#include <linux/sizes.h>
++#include <linux/slab.h>
++#include <linux/firmware/qcom/qcom_scm.h>
++#include <linux/firmware/qcom/qcom_tzmem.h>
++#include <linux/qtee_shmbridge.h>
++
++struct rw_bridge {
++	struct list_head list;
++	phys_addr_t paddr;
++	u64 qtee_handle;
++	u32 index;
++	int refs;
++};
++
++static struct qcom_tzmem_pool *rw_pool;
++static LIST_HEAD(rw_bridges);
++static DEFINE_MUTEX(rw_lock);
++static u32 rw_next_index = 1;
++
++static struct rw_bridge *rw_find_paddr(phys_addr_t paddr)
++{
++	struct rw_bridge *b;
++
++	list_for_each_entry(b, &rw_bridges, list)
++		if (b->paddr == paddr)
++			return b;
++	return NULL;
++}
++
++bool qtee_shmbridge_is_enabled(void)
++{
++	return IS_ENABLED(CONFIG_QCOM_TZMEM_MODE_SHMBRIDGE);
++}
++EXPORT_SYMBOL(qtee_shmbridge_is_enabled);
++
++/* Vendor semantics: 0 = no bridge starts at paddr, -EEXIST = one does. */
++int32_t qtee_shmbridge_query(phys_addr_t paddr)
++{
++	int32_t ret;
++
++	mutex_lock(&rw_lock);
++	ret = rw_find_paddr(paddr) ? -EEXIST : 0;
++	mutex_unlock(&rw_lock);
++	return ret;
++}
++EXPORT_SYMBOL(qtee_shmbridge_query);
++
++int32_t qtee_shmbridge_register(phys_addr_t paddr, size_t size,
++				uint32_t *ns_vmid_list,
++				uint32_t *ns_vm_perm_list,
++				uint32_t ns_vmid_num, uint32_t tz_perm,
++				uint64_t *handle)
++{
++	struct rw_bridge *b;
++	int ret = 0;
++
++	if (!handle || !ns_vmid_list || !ns_vm_perm_list)
++		return -EINVAL;
++
++	if (!qtee_shmbridge_is_enabled()) {
++		*handle = 0;
++		return 0;
++	}
++
++	if (ns_vmid_num != 1 || ns_vmid_list[0] != VMID_HLOS ||
++	    ns_vm_perm_list[0] != (PERM_READ | PERM_WRITE) ||
++	    tz_perm != (PERM_READ | PERM_WRITE)) {
++		pr_err("unsupported bridge: %u VMs, vmid %u perm %#x tz %#x\n",
++		       ns_vmid_num, ns_vmid_list[0], ns_vm_perm_list[0],
++		       tz_perm);
++		return -EOPNOTSUPP;
++	}
++
++	mutex_lock(&rw_lock);
++	b = rw_find_paddr(paddr);
++	if (!b) {
++		b = kzalloc(sizeof(*b), GFP_KERNEL);
++		if (!b) {
++			ret = -ENOMEM;
++			goto out;
++		}
++		ret = qcom_tzmem_shm_bridge_create(paddr, size,
++						   &b->qtee_handle);
++		if (ret) {
++			kfree(b);
++			goto out;
++		}
++		b->paddr = paddr;
++		b->index = rw_next_index++;
++		list_add_tail(&b->list, &rw_bridges);
++	}
++	b->refs++;
++	*handle = b->index;
++out:
++	mutex_unlock(&rw_lock);
++	return ret;
++}
++EXPORT_SYMBOL(qtee_shmbridge_register);
++
++int32_t qtee_shmbridge_deregister(uint64_t handle)
++{
++	struct rw_bridge *b;
++
++	if (!qtee_shmbridge_is_enabled())
++		return 0;
++
++	mutex_lock(&rw_lock);
++	list_for_each_entry(b, &rw_bridges, list) {
++		if (b->index != handle)
++			continue;
++		if (--b->refs == 0) {
++			qcom_tzmem_shm_bridge_delete(b->qtee_handle);
++			list_del(&b->list);
++			kfree(b);
++		}
++		mutex_unlock(&rw_lock);
++		return 0;
++	}
++	mutex_unlock(&rw_lock);
++	pr_err("no bridge for handle %llx\n", handle);
++	return 0;
++}
++EXPORT_SYMBOL(qtee_shmbridge_deregister);
++
++int32_t qtee_shmbridge_allocate_shm(size_t size, struct qtee_shm *shm)
++{
++	if (!shm || !size)
++		return -EINVAL;
++
++	shm->size = PAGE_ALIGN(size);
++	shm->vaddr = qcom_tzmem_alloc(rw_pool, shm->size, GFP_KERNEL);
++	if (!shm->vaddr)
++		return -ENOMEM;
++	shm->paddr = qcom_tzmem_to_phys(shm->vaddr);
++	return 0;
++}
++EXPORT_SYMBOL(qtee_shmbridge_allocate_shm);
++
++void qtee_shmbridge_free_shm(struct qtee_shm *shm)
++{
++	if (IS_ERR_OR_NULL(shm) || !shm->vaddr)
++		return;
++	qcom_tzmem_free(shm->vaddr);
++	shm->vaddr = NULL;
++}
++EXPORT_SYMBOL(qtee_shmbridge_free_shm);
++
++void qtee_shmbridge_flush_shm_buf(struct qtee_shm *shm)
++{
++}
++EXPORT_SYMBOL(qtee_shmbridge_flush_shm_buf);
++
++void qtee_shmbridge_inv_shm_buf(struct qtee_shm *shm)
++{
++}
++EXPORT_SYMBOL(qtee_shmbridge_inv_shm_buf);
++
++static int __init rw_shmbridge_init(void)
++{
++	struct qcom_tzmem_pool_config cfg = {
++		.initial_size = SZ_512K,
++		.policy = QCOM_TZMEM_POLICY_STATIC,
++		.max_size = SZ_512K,
++	};
++
++	if (!qcom_scm_is_available())
++		return -EPROBE_DEFER;
++
++	rw_pool = qcom_tzmem_pool_new(&cfg);
++	if (IS_ERR(rw_pool))
++		return PTR_ERR(rw_pool);
++
++	pr_info("512K pool ready, bridge %s\n",
++		qtee_shmbridge_is_enabled() ? "enabled" : "not used");
++	return 0;
++}
++
++static void __exit rw_shmbridge_exit(void)
++{
++	struct rw_bridge *b, *n;
++
++	mutex_lock(&rw_lock);
++	list_for_each_entry_safe(b, n, &rw_bridges, list) {
++		qcom_tzmem_shm_bridge_delete(b->qtee_handle);
++		list_del(&b->list);
++		kfree(b);
++	}
++	mutex_unlock(&rw_lock);
++	qcom_tzmem_pool_free(rw_pool);
++}
++
++module_init(rw_shmbridge_init);
++module_exit(rw_shmbridge_exit);
++MODULE_DESCRIPTION("qtee_shmbridge API on mainline qcom_tzmem (redwood)");
++MODULE_LICENSE("GPL");
+diff --color -ruN -x '*.o' -x '*.ko' -x '*.cmd' -x '*.mod*' -x modules.order -x Module.symvers -x SOURCE.md -x '.*' android_kernel_xiaomi_redwood-6.12/techpack/securemsm/smcinvoke/IQSEEComCompatAppLoader.h src/secure-6.18/smcinvoke/IQSEEComCompatAppLoader.h
+--- android_kernel_xiaomi_redwood-6.12/techpack/securemsm/smcinvoke/IQSEEComCompatAppLoader.h	1970-01-01 03:00:00.000000000 +0300
++++ src/secure-6.18/smcinvoke/IQSEEComCompatAppLoader.h	2026-11-14 07:32:10.943882881 +0300
+@@ -0,0 +1,99 @@
++/* SPDX-License-Identifier: GPL-2.0-only
++ *
++ * Copyright (c) 2021 The Linux Foundation. All rights reserved.
++ */
++
++#include "smcinvoke_object.h"
++
++#define IQSEEComCompatAppLoader_ERROR_INVALID_BUFFER INT32_C(10)
++#define IQSEEComCompatAppLoader_ERROR_PIL_ROLLBACK_FAILURE INT32_C(11)
++#define IQSEEComCompatAppLoader_ERROR_ELF_SIGNATURE_ERROR INT32_C(12)
++#define IQSEEComCompatAppLoader_ERROR_METADATA_INVALID INT32_C(13)
++#define IQSEEComCompatAppLoader_ERROR_MAX_NUM_APPS INT32_C(14)
++#define IQSEEComCompatAppLoader_ERROR_NO_NAME_IN_METADATA INT32_C(15)
++#define IQSEEComCompatAppLoader_ERROR_ALREADY_LOADED INT32_C(16)
++#define IQSEEComCompatAppLoader_ERROR_EMBEDDED_IMAGE_NOT_FOUND INT32_C(17)
++#define IQSEEComCompatAppLoader_ERROR_TZ_HEAP_MALLOC_FAILURE INT32_C(18)
++#define IQSEEComCompatAppLoader_ERROR_TA_APP_REGION_MALLOC_FAILURE INT32_C(19)
++#define IQSEEComCompatAppLoader_ERROR_CLIENT_CRED_PARSING_FAILURE INT32_C(20)
++#define IQSEEComCompatAppLoader_ERROR_APP_UNTRUSTED_CLIENT INT32_C(21)
++#define IQSEEComCompatAppLoader_ERROR_APP_NOT_LOADED INT32_C(22)
++#define IQSEEComCompatAppLoader_ERROR_NOT_QSEECOM_COMPAT_APP INT32_C(23)
++#define IQSEEComCompatAppLoader_ERROR_FILENAME_TOO_LONG INT32_C(24)
++
++#define IQSEEComCompatAppLoader_OP_loadFromRegion 0
++#define IQSEEComCompatAppLoader_OP_loadFromBuffer 1
++#define IQSEEComCompatAppLoader_OP_lookupTA 2
++
++
++static inline int32_t
++IQSEEComCompatAppLoader_release(struct Object self)
++{
++	return Object_invoke(self, Object_OP_release, 0, 0);
++}
++
++static inline int32_t
++IQSEEComCompatAppLoader_retain(struct Object self)
++{
++	return Object_invoke(self, Object_OP_retain, 0, 0);
++}
++
++static inline int32_t
++IQSEEComCompatAppLoader_loadFromRegion(struct Object self,
++			struct Object appElf_val, const void *filename_ptr,
++			size_t filename_len, struct Object *appCompat_ptr)
++{
++	union ObjectArg a[3];
++	int32_t result;
++
++	a[1].o = appElf_val;
++	a[0].bi = (struct ObjectBufIn) { filename_ptr, filename_len * 1 };
++
++	result = Object_invoke(self, IQSEEComCompatAppLoader_OP_loadFromRegion, a,
++			ObjectCounts_pack(1, 0, 1, 1));
++
++	*appCompat_ptr = a[2].o;
++
++	return result;
++}
++
++static inline int32_t
++IQSEEComCompatAppLoader_loadFromBuffer(struct Object self,
++			const void *appElf_ptr, size_t appElf_len,
++			const void *filename_ptr, size_t filename_len,
++			void *distName_ptr, size_t distName_len,
++			size_t *distName_lenout, struct Object *appCompat_ptr)
++{
++	union ObjectArg a[4];
++	int32_t result;
++
++	a[0].bi = (struct ObjectBufIn) { appElf_ptr, appElf_len * 1 };
++	a[1].bi = (struct ObjectBufIn) { filename_ptr, filename_len * 1 };
++	a[2].b = (struct ObjectBuf) { distName_ptr, distName_len * 1 };
++
++	result = Object_invoke(self, IQSEEComCompatAppLoader_OP_loadFromBuffer,
++			a, ObjectCounts_pack(2, 1, 0, 1));
++
++	*distName_lenout = a[2].b.size / 1;
++	*appCompat_ptr = a[3].o;
++
++	return result;
++}
++
++static inline int32_t
++IQSEEComCompatAppLoader_lookupTA(struct Object self, const void *appName_ptr,
++			size_t appName_len, struct Object *appCompat_ptr)
++{
++	union ObjectArg a[2];
++	int32_t result;
++
++	a[0].bi = (struct ObjectBufIn) { appName_ptr, appName_len * 1 };
++
++	result = Object_invoke(self, IQSEEComCompatAppLoader_OP_lookupTA,
++			a, ObjectCounts_pack(1, 0, 0, 1));
++
++	*appCompat_ptr = a[1].o;
++
++	return result;
++}
++
+diff --color -ruN -x '*.o' -x '*.ko' -x '*.cmd' -x '*.mod*' -x modules.order -x Module.symvers -x SOURCE.md -x '.*' android_kernel_xiaomi_redwood-6.12/techpack/securemsm/smcinvoke/IQSEEComCompat.h src/secure-6.18/smcinvoke/IQSEEComCompat.h
+--- android_kernel_xiaomi_redwood-6.12/techpack/securemsm/smcinvoke/IQSEEComCompat.h	1970-01-01 03:00:00.000000000 +0300
++++ src/secure-6.18/smcinvoke/IQSEEComCompat.h	2026-11-14 07:32:10.943882881 +0300
+@@ -0,0 +1,71 @@
++/* SPDX-License-Identifier: GPL-2.0-only
++ *
++ * Copyright (c) 2021 The Linux Foundation. All rights reserved.
++ */
++
++#include "smcinvoke_object.h"
++
++#define IQSEEComCompat_ERROR_APP_UNAVAILABLE INT32_C(10)
++#define IQSEEComCompat_OP_sendRequest 0
++#define IQSEEComCompat_OP_disconnect 1
++#define IQSEEComCompat_OP_unload 2
++
++
++static inline int32_t
++IQSEEComCompat_release(struct Object self)
++{
++	return Object_invoke(self, Object_OP_release, 0, 0);
++}
++
++static inline int32_t
++IQSEEComCompat_retain(struct Object self)
++{
++	return Object_invoke(self, Object_OP_retain, 0, 0);
++}
++
++static inline int32_t
++IQSEEComCompat_sendRequest(struct Object self,
++		const void *reqIn_ptr, size_t reqIn_len,
++		const void *rspIn_ptr, size_t rspIn_len,
++		void *reqOut_ptr, size_t reqOut_len, size_t *reqOut_lenout,
++		void *rspOut_ptr, size_t rspOut_len, size_t *rspOut_lenout,
++		const uint32_t *embeddedBufOffsets_ptr,
++		size_t embeddedBufOffsets_len, uint32_t is64_val,
++		struct Object smo1_val, struct Object smo2_val,
++		struct Object smo3_val, struct Object smo4_val)
++{
++	union ObjectArg a[10];
++	int32_t result;
++
++	a[0].bi = (struct ObjectBufIn) { reqIn_ptr, reqIn_len * 1 };
++	a[1].bi = (struct ObjectBufIn) { rspIn_ptr, rspIn_len * 1 };
++	a[4].b = (struct ObjectBuf) { reqOut_ptr, reqOut_len * 1 };
++	a[5].b = (struct ObjectBuf) { rspOut_ptr, rspOut_len * 1 };
++	a[2].bi = (struct ObjectBufIn) { embeddedBufOffsets_ptr,
++			embeddedBufOffsets_len * sizeof(uint32_t) };
++	a[3].b = (struct ObjectBuf) { &is64_val, sizeof(uint32_t) };
++	a[6].o = smo1_val;
++	a[7].o = smo2_val;
++	a[8].o = smo3_val;
++	a[9].o = smo4_val;
++
++	result = Object_invoke(self, IQSEEComCompat_OP_sendRequest, a,
++			ObjectCounts_pack(4, 2, 4, 0));
++
++	*reqOut_lenout = a[4].b.size / 1;
++	*rspOut_lenout = a[5].b.size / 1;
++
++	return result;
++}
++
++static inline int32_t
++IQSEEComCompat_disconnect(struct Object self)
++{
++	return Object_invoke(self, IQSEEComCompat_OP_disconnect, 0, 0);
++}
++
++static inline int32_t
++IQSEEComCompat_unload(struct Object self)
++{
++	return Object_invoke(self, IQSEEComCompat_OP_unload, 0, 0);
++}
+diff --color -ruN -x '*.o' -x '*.ko' -x '*.cmd' -x '*.mod*' -x modules.order -x Module.symvers -x SOURCE.md -x '.*' android_kernel_xiaomi_redwood-6.12/techpack/securemsm/smcinvoke/smcinvoke.c src/secure-6.18/smcinvoke/smcinvoke.c
+--- android_kernel_xiaomi_redwood-6.12/techpack/securemsm/smcinvoke/smcinvoke.c	2026-10-31 17:10:08.911161895 +0300
++++ src/secure-6.18/smcinvoke/smcinvoke.c	2026-11-14 07:34:24.455135956 +0300
+@@ -1465,7 +1465,7 @@
+ 	case SMCINVOKE_CB_RSP_CMD:
+ 		if (legacy_smc_call)
+ 			qtee_shmbridge_flush_shm_buf(out_shm);
+-		ret = qcom_scm_invoke_callback_response(virt_to_phys(out_buf), out_buf_len,
++		ret = qcom_scm_invoke_callback_response(out_paddr, out_buf_len,
+ 				result, response_type, data);
+ 		if (legacy_smc_call) {
+ 			qtee_shmbridge_inv_shm_buf(in_shm);
+@@ -2959,5 +2959,5 @@
+ 
+ MODULE_LICENSE("GPL v2");
+ MODULE_DESCRIPTION("SMC Invoke driver");
+-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
+-MODULE_IMPORT_NS(DMA_BUF);
++MODULE_IMPORT_NS("ANDROID_GKI_VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
++MODULE_IMPORT_NS("DMA_BUF");

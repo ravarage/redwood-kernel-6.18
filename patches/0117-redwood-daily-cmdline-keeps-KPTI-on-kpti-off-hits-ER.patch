@@ -1,0 +1,24 @@
+From 0ad52ee4b5dffb3630c90308140ed7661f36144e Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Thu, 26 Nov 2026 20:02:40 +0300
+Subject: [PATCH 117/180] redwood: daily cmdline keeps KPTI on (kpti=off hits
+ EROFS read corruption on 6.18.33+) and threaded UFS completions
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/configs/redwood_m4.fragment | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/arm64/configs/redwood_m4.fragment b/arch/arm64/configs/redwood_m4.fragment
+index d40e124f6fb5e..d025ffd9e9e41 100644
+--- a/arch/arm64/configs/redwood_m4.fragment
++++ b/arch/arm64/configs/redwood_m4.fragment
+@@ -50,4 +50,4 @@ CONFIG_QCOM_IPA=y
+ # 2026-11-25 daily perf: CASS task placement (as the Vajra 5.4 kernel the ROM ran on; kernel/sched/cass.c)
+ CONFIG_SCHED_CASS=y
+ # 2026-11-25 daily perf: the Vajra 5.4 performance boot flags, built in (redwood ABL drops header extra_cmdline past 512 bytes)
+-CONFIG_CMDLINE="console=ttynull stack_depot_disable=on cgroup_disable=pressure kasan.stacktrace=off kvm-arm.mode=protected bootconfig kpti=off rcupdate.rcu_expedited=1 rcu_nocbs=0-7 noirqdebug"
++CONFIG_CMDLINE="console=ttynull stack_depot_disable=on cgroup_disable=pressure kasan.stacktrace=off kvm-arm.mode=protected bootconfig rcupdate.rcu_expedited=1 rcu_nocbs=0-7 noirqdebug ufs_qcom.redwood_hardirq_compl=0"
+-- 
+2.56.1
+

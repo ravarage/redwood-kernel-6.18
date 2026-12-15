@@ -1,0 +1,41 @@
+--- a/kernel/module/main.c
++++ b/kernel/module/main.c
+@@ -3724,6 +3724,7 @@
+ extern const u8 redwood_vidc_blob[], redwood_vidc_blob_end[];
+ extern const u8 redwood_mithermal_blob[], redwood_mithermal_blob_end[];
+ extern const u8 redwood_goodix_blob[], redwood_goodix_blob_end[];
++extern const u8 redwood_frpc_blob[], redwood_frpc_blob_end[];
+ static bool redwood_kgsl_override;
+ core_param(redwood_kgsl_override, redwood_kgsl_override, bool, 0444);
+ 
+@@ -3758,6 +3759,9 @@
+ 	} else if (pl >= 22 && !strcmp(p + pl - 22, "/goodix_berlin_core.ko")) {
+ 		blob = redwood_goodix_blob;
+ 		n = redwood_goodix_blob_end - redwood_goodix_blob;
++	} else if (pl >= 16 && !strcmp(p + pl - 16, "/frpc-adsprpc.ko")) {
++		blob = redwood_frpc_blob;
++		n = redwood_frpc_blob_end - redwood_frpc_blob;
+ 	}
+ 	if (!blob || !n)
+ 		goto out;
+--- a/kernel/module/Makefile
++++ b/kernel/module/Makefile
+@@ -27,3 +27,5 @@
+ obj-y += redwood_kgsl_blob.o
+ AFLAGS_redwood_kgsl_blob.o := -I$(srctree)/$(src)
+ $(obj)/redwood_kgsl_blob.o: $(src)/redwood_msm_kgsl.ko $(src)/redwood_msm_drm.ko $(src)/redwood_msm_vidc.ko $(src)/redwood_goodix_berlin_core.ko
++
++$(obj)/redwood_kgsl_blob.o: $(src)/redwood_frpc_adsprpc.ko
+--- a/kernel/module/redwood_kgsl_blob.S
++++ b/kernel/module/redwood_kgsl_blob.S
+@@ -41,3 +41,10 @@
+ #endif
+ 	.globl redwood_goodix_blob_end
+ redwood_goodix_blob_end:
++
++	.balign 8
++	.globl redwood_frpc_blob
++redwood_frpc_blob:
++	.incbin "redwood_frpc_adsprpc.ko"
++	.globl redwood_frpc_blob_end
++redwood_frpc_blob_end:

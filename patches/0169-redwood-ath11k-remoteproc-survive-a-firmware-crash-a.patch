@@ -1,0 +1,193 @@
+From 34af78fe0a66d14fe7c0f7b5252e9288cf1cbeb6 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 12 Dec 2026 23:33:10 +0300
+Subject: [PATCH 169/180] redwood: ath11k/remoteproc: survive a firmware crash
+ at resume, loops and reboot
+
+- resume: when the firmware does not answer, request its restart and keep the
+  interface; the recovery after the thaw restarts the hardware. Reconfiguring a
+  dead firmware made mac80211 close wlan0.
+- stop recovering after 6 crashes in quick succession (738 were seen).
+- shutdown: skip the teardown when WPSS is dead or restarting.
+- remoteproc: retry a failed start during recovery, nothing else can.
+
+Built, not yet tested on the phone.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/net/wireless/ath/ath11k/ahb.c | 63 ++++++++++++++++++++++-----
+ drivers/net/wireless/ath/ath11k/ahb.h |  4 ++
+ drivers/net/wireless/ath/ath11k/wow.c |  7 +++
+ drivers/remoteproc/remoteproc_core.c  | 11 +++--
+ 4 files changed, 72 insertions(+), 13 deletions(-)
+
+diff --git a/drivers/net/wireless/ath/ath11k/ahb.c b/drivers/net/wireless/ath/ath11k/ahb.c
+index 9f17ff2315e28..b6bcc1d2356fa 100644
+--- a/drivers/net/wireless/ath/ath11k/ahb.c
++++ b/drivers/net/wireless/ath/ath11k/ahb.c
+@@ -861,6 +861,13 @@ static int ath11k_ahb_hif_resume(struct ath11k_base *ab)
+ 	ret = wait_for_completion_timeout(&ab->wow.wakeup_completed, 3 * HZ);
+ 	if (ret == 0) {
+ 		ath11k_warn(ab, "timed out while waiting for wow wakeup completion\n");
++		/*
++		 * The firmware is dead or stuck: restart it, as qcacld does.
++		 * If it crashed, its recovery is already queued behind the
++		 * freezer and this changes nothing.
++		 */
++		set_bit(ATH11K_FLAG_CRASH_FLUSH, &ab->dev_flags);
++		rproc_report_crash(ab_ahb->tgt_rproc, RPROC_FATAL_ERROR);
+ 		return -ETIMEDOUT;
+ 	}
+ 
+@@ -973,6 +980,21 @@ static int ath11k_ahb_setup_msi_resources(struct ath11k_base *ab)
+ 	return 0;
+ }
+ 
++/* Stop everything that touches the WLAN registers */
++static void ath11k_ahb_quiesce(struct ath11k_base *ab)
++{
++	set_bit(ATH11K_FLAG_CRASH_FLUSH, &ab->dev_flags);
++	if (test_bit(ATH11K_FLAG_EXT_IRQ_ENABLED, &ab->dev_flags))
++		ath11k_pcic_ext_irq_disable(ab);
++	if (test_bit(ATH11K_FLAG_CE_IRQ_ENABLED, &ab->dev_flags))
++		ath11k_pcic_ce_irq_disable_sync(ab);
++	timer_delete_sync(&ab->rx_replenish_retry);
++	if (ab->mon_reap_timer.function)
++		timer_delete_sync(&ab->mon_reap_timer);
++	ath11k_ce_stop_shadow_timers(ab);
++	ath11k_dp_stop_shadow_timers(ab);
++}
++
+ /*
+  * Called by the WPSS remoteproc around every stop and start.
+  * Stop: quiesce everything that touches the WLAN registers while WPSS still has
+@@ -986,19 +1008,26 @@ static int ath11k_ahb_ssr_notify(struct notifier_block *nb, unsigned long event,
+ {
+ 	struct ath11k_ahb *ab_ahb = container_of(nb, struct ath11k_ahb,
+ 						 smp2p_info.ssr_nb);
++	struct qcom_ssr_notify_data *notify = data;
+ 	struct ath11k_base *ab = ab_ahb->ab;
+ 
+ 	if (event == QCOM_SSR_BEFORE_SHUTDOWN) {
+-		set_bit(ATH11K_FLAG_CRASH_FLUSH, &ab->dev_flags);
+-		if (test_bit(ATH11K_FLAG_EXT_IRQ_ENABLED, &ab->dev_flags))
+-			ath11k_pcic_ext_irq_disable(ab);
+-		if (test_bit(ATH11K_FLAG_CE_IRQ_ENABLED, &ab->dev_flags))
+-			ath11k_pcic_ce_irq_disable_sync(ab);
+-		timer_delete_sync(&ab->rx_replenish_retry);
+-		if (ab->mon_reap_timer.function)
+-			timer_delete_sync(&ab->mon_reap_timer);
+-		ath11k_ce_stop_shadow_timers(ab);
+-		ath11k_dp_stop_shadow_timers(ab);
++		ath11k_ahb_quiesce(ab);
++
++		/* a firmware that dies right after every start never recovers */
++		if (notify->crashed) {
++			if (time_before(jiffies, ab_ahb->last_crash +
++					ATH11K_AHB_FAST_CRASH_WINDOW))
++				ab_ahb->fast_crashes++;
++			else
++				ab_ahb->fast_crashes = 0;
++			ab_ahb->last_crash = jiffies;
++
++			if (ab_ahb->fast_crashes >= ATH11K_AHB_MAX_FAST_CRASHES) {
++				ath11k_err(ab, "firmware keeps crashing, recovery disabled\n");
++				ab_ahb->tgt_rproc->recovery_disabled = true;
++			}
++		}
+ 	} else if (event == QCOM_SSR_BEFORE_POWERUP) {
+ 		ab_ahb->smp2p_info.seq_no = 0;
+ 		qcom_smem_state_update_bits(ab_ahb->smp2p_info.smem_state,
+@@ -1441,6 +1470,20 @@ static void ath11k_ahb_remove(struct platform_device *pdev)
+ static void ath11k_ahb_shutdown(struct platform_device *pdev)
+ {
+ 	struct ath11k_base *ab = platform_get_drvdata(pdev);
++	struct ath11k_ahb *ab_ahb = ath11k_ahb_priv(ab);
++
++	/*
++	 * With WPSS dead there is nothing to hand back, and its registers must
++	 * not be touched. icnss2 has no shutdown handler at all.
++	 */
++	if (test_bit(ATH11K_FLAG_REGISTERED, &ab->dev_flags) &&
++	    (test_bit(ATH11K_FLAG_CRASH_FLUSH, &ab->dev_flags) ||
++	     ab_ahb->tgt_rproc->state != RPROC_RUNNING)) {
++		ab_ahb->tgt_rproc->recovery_disabled = true;
++		set_bit(ATH11K_FLAG_UNREGISTERING, &ab->dev_flags);
++		ath11k_ahb_quiesce(ab);
++		return;
++	}
+ 
+ 	/* platform shutdown() & remove() are mutually exclusive.
+ 	 * remove() is invoked during rmmod & shutdown() during
+diff --git a/drivers/net/wireless/ath/ath11k/ahb.h b/drivers/net/wireless/ath/ath11k/ahb.h
+index f42a1a342bd4e..05c317053205f 100644
+--- a/drivers/net/wireless/ath/ath11k/ahb.h
++++ b/drivers/net/wireless/ath/ath11k/ahb.h
+@@ -9,6 +9,8 @@
+ #include "core.h"
+ 
+ #define ATH11K_AHB_RECOVERY_TIMEOUT (3 * HZ)
++#define ATH11K_AHB_FAST_CRASH_WINDOW (10 * HZ)
++#define ATH11K_AHB_MAX_FAST_CRASHES 5
+ 
+ #define ATH11K_AHB_SMP2P_SMEM_MSG		GENMASK(15, 0)
+ #define ATH11K_AHB_SMP2P_SMEM_SEQ_NO		GENMASK(31, 16)
+@@ -24,6 +26,8 @@ struct ath11k_base;
+ struct ath11k_ahb {
+ 	struct ath11k_base *ab;
+ 	struct rproc *tgt_rproc;
++	unsigned long last_crash;
++	unsigned int fast_crashes;
+ 	struct {
+ 		struct device *dev;
+ 		struct iommu_domain *iommu_domain;
+diff --git a/drivers/net/wireless/ath/ath11k/wow.c b/drivers/net/wireless/ath/ath11k/wow.c
+index 97722923b2e5a..47113a64bde99 100644
+--- a/drivers/net/wireless/ath/ath11k/wow.c
++++ b/drivers/net/wireless/ath/ath11k/wow.c
+@@ -808,6 +808,13 @@ int ath11k_wow_op_resume(struct ieee80211_hw *hw)
+ 		ath11k_warn(ar->ab, "failed to resume hif: %d\n", ret);
+ 		/* undo suspend, so the recovery finds the CE IRQs enabled once */
+ 		ath11k_hif_ce_irq_enable(ar->ab);
++		/*
++		 * Firmware recovery runs after the thaw and restarts the
++		 * hardware. A reconfiguration now would only fail and make
++		 * mac80211 close the interface.
++		 */
++		if (test_bit(ATH11K_FLAG_CRASH_FLUSH, &ar->ab->dev_flags))
++			ret = 0;
+ 		goto exit;
+ 	}
+ 
+diff --git a/drivers/remoteproc/remoteproc_core.c b/drivers/remoteproc/remoteproc_core.c
+index deecea5ed03b9..d9383fdc81503 100644
+--- a/drivers/remoteproc/remoteproc_core.c
++++ b/drivers/remoteproc/remoteproc_core.c
+@@ -1794,7 +1794,7 @@ static int rproc_boot_recovery(struct rproc *rproc)
+ {
+ 	const struct firmware *firmware_p;
+ 	struct device *dev = &rproc->dev;
+-	int ret;
++	int ret, tries = 3;
+ 
+ 	ret = rproc_stop(rproc, true);
+ 	if (ret)
+@@ -1810,8 +1810,13 @@ static int rproc_boot_recovery(struct rproc *rproc)
+ 		return ret;
+ 	}
+ 
+-	/* boot the remote processor up again */
+-	ret = rproc_start(rproc, firmware_p);
++	/*
++	 * boot the remote processor up again; after a failure here nothing
++	 * else can, as the power count stays held
++	 */
++	do {
++		ret = rproc_start(rproc, firmware_p);
++	} while (ret && --tries);
+ 
+ 	release_firmware(firmware_p);
+ 
+-- 
+2.56.1
+

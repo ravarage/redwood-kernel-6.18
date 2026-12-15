@@ -1,0 +1,56 @@
+From a0c94a099d4457f927e57b9a084236cc23c42b40 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 17 Oct 2026 20:04:22 +0300
+Subject: [PATCH 007/180] arm64: dts: qcom: sm7325-redwood: align memory and
+ splash_region nodes with stock ABL requirements
+
+- Delete /memory@80000000 and define /memory with reg = <0 0 0 0> and
+  device_type = "memory" to satisfy ABL FdtPathOffset(fdt, "/memory").
+- Rename /reserved-memory/cont-splash@e1000000 to splash_region with
+  label = "cont_splash_region" so ABL UpdateSplashMemInfo does not call
+  DisableDisplay() and turn off the screen.
+
+(cherry picked from commit d8365dd8cd549a65ee5f0c9951be33c774ac92f4)
+---
+ arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 1744498d6bf6a..0dc1f80c5fa66 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -21,6 +21,7 @@
+ /delete-node/ &cdsp_mem;
+ /delete-node/ &video_mem;
+ /delete-node/ &reserved_xbl_uefi_log;
++/delete-node/ &{/memory@80000000};
+ 
+ / {
+ 	model = "Xiaomi POCO X5 Pro 5G (redwood)";
+@@ -30,6 +31,11 @@ / {
+ 	qcom,msm-id = <0x1db 0x10000>, <0x203 0x10000>;
+ 	qcom,board-id = <0x0 0x0>;
+ 
++	memory {
++		device_type = "memory";
++		reg = <0x0 0x0 0x0 0x0>;
++	};
++
+ 	aliases {
+ 		serial0 = &uart5;
+ 	};
+@@ -126,9 +132,10 @@ removed_mem: removed@c0000000 {
+ 			no-map;
+ 		};
+ 
+-		cont_splash_mem: cont-splash@e1000000 {
++		splash_region: splash_region {
+ 			reg = <0x0 0xe1000000 0x0 0x2300000>;
+ 			no-map;
++			label = "cont_splash_region";
+ 		};
+ 
+ 		dfps_data_mem: dfps@e3300000 {
+-- 
+2.56.1
+

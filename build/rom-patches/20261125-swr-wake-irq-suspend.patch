@@ -1,0 +1,118 @@
+From 7fce0ac81d4bb72089688d16a7c6bdd60f25c3f8 Mon Sep 17 00:00:00 2001
+From: ravarage <noreply@localhost>
+Date: Wed, 25 Nov 2026 18:16:35 +0300
+Subject: [PATCH] redwood 6.18: swr wake IRQ armed only while enabled (6.18 PDC
+ force-enables disabled wake IRQs at suspend -> swr_wake_irq aborted nearly
+ every suspend)
+
+---
+ soc/swr-mstr-ctrl.c | 51 +++++++++++++++++++++++++++++++++------------
+ 1 file changed, 38 insertions(+), 13 deletions(-)
+
+diff --git a/soc/swr-mstr-ctrl.c b/soc/swr-mstr-ctrl.c
+index cd97f5e..de54b87 100644
+--- a/soc/swr-mstr-ctrl.c
++++ b/soc/swr-mstr-ctrl.c
+@@ -2784,6 +2784,39 @@ exit:
+ 	return ret;
+ }
+ 
++/*
++ * redwood 6.18: the 6.18 PDC irqchip sets IRQCHIP_ENABLE_WAKEUP_ON_SUSPEND (the 5.4 one did not), so genirq
++ * force-enables a wake-marked IRQ for system suspend even when this driver disabled it. The wake IRQ is
++ * disabled whenever the master is active (bus running, e.g. a sound-trigger capture), and that busy data line
++ * then fired it at once: "Wakeup pending. Abort CPU freeze", nearly every suspend attempt aborted by
++ * swr_wake_irq. Keep the wake mark in step with the enable state: armed only while the IRQ is enabled
++ * (clock stop), which is how 5.4 behaved. Slave alerts while the bus runs still come through swr_master_irq.
++ * Arm before enabling and disarm after disabling, so the IRQ is never enabled while unarmed nor armed while
++ * disabled. Callers serialise as before (irq_lock / runtime PM).
++ */
++static void swrm_wake_irq_disable(struct swr_mstr_ctrl *swrm)
++{
++	struct irq_data *d = irq_get_irq_data(swrm->wake_irq);
++
++	if (!d)
++		return;
++	if (!irqd_irq_disabled(d))
++		disable_irq_nosync(swrm->wake_irq);
++	if (irqd_is_wakeup_set(d))
++		disable_irq_wake(swrm->wake_irq);
++}
++
++static void swrm_wake_irq_enable(struct swr_mstr_ctrl *swrm)
++{
++	struct irq_data *d = irq_get_irq_data(swrm->wake_irq);
++
++	if (!d || !irqd_irq_disabled(d))
++		return;
++	if (!irqd_is_wakeup_set(d))
++		enable_irq_wake(swrm->wake_irq);
++	enable_irq(swrm->wake_irq);
++}
++
+ static irqreturn_t swrm_wakeup_interrupt(int irq, void *dev)
+ {
+ 	struct swr_mstr_ctrl *swrm = dev;
+@@ -2803,9 +2836,7 @@ static irqreturn_t swrm_wakeup_interrupt(int irq, void *dev)
+ 				return IRQ_NONE;
+ 			}
+ 			mutex_lock(&swrm->irq_lock);
+-			if (!irqd_irq_disabled(
+-			    irq_get_irq_data(swrm->wake_irq)))
+-				disable_irq_nosync(swrm->wake_irq);
++			swrm_wake_irq_disable(swrm);
+ 			mutex_unlock(&swrm->irq_lock);
+ 		}
+ 		mutex_unlock(&swrm->devlock);
+@@ -2822,9 +2853,7 @@ static irqreturn_t swrm_wakeup_interrupt(int irq, void *dev)
+ 			return IRQ_NONE;
+ 		}
+ 		mutex_lock(&swrm->irq_lock);
+-		if (!irqd_irq_disabled(
+-		    irq_get_irq_data(swrm->wake_irq)))
+-			disable_irq_nosync(swrm->wake_irq);
++		swrm_wake_irq_disable(swrm);
+ 		mutex_unlock(&swrm->irq_lock);
+ 	}
+ 	pm_runtime_get_sync(swrm->dev);
+@@ -3831,6 +3860,7 @@ static int swrm_remove(struct platform_device *pdev)
+ 		}
+ 		free_irq(swrm->irq, swrm);
+ 	} else if (swrm->wake_irq > 0) {
++		swrm_wake_irq_disable(swrm);
+ 		free_irq(swrm->wake_irq, swrm);
+ 	}
+ 	cancel_work_sync(&swrm->wakeup_work);
+@@ -3919,9 +3949,7 @@ static int swrm_runtime_resume(struct device *dev)
+ 					return IRQ_NONE;
+ 				}
+ 				mutex_lock(&swrm->irq_lock);
+-				if (!irqd_irq_disabled(
+-				    irq_get_irq_data(swrm->wake_irq)))
+-					disable_irq_nosync(swrm->wake_irq);
++				swrm_wake_irq_disable(swrm);
+ 				mutex_unlock(&swrm->irq_lock);
+ 			}
+ 			if (swrm->ipc_wakeup)
+@@ -4030,7 +4058,6 @@ static int swrm_runtime_suspend(struct device *dev)
+ 	struct swr_master *mstr = &swrm->master;
+ 	struct swr_device *swr_dev;
+ 	int current_state = 0;
+-	struct irq_data *irq_data = NULL;
+ 
+ 	dev_dbg(dev, "%s: pm_runtime: suspend state: %d\n",
+ 		__func__, swrm->state);
+@@ -4114,9 +4141,7 @@ chk_lnk_status:
+ 
+ 		if (swrm->clk_stop_mode0_supp) {
+ 			if (swrm->wake_irq > 0) {
+-				irq_data = irq_get_irq_data(swrm->wake_irq);
+-				if (irq_data && irqd_irq_disabled(irq_data))
+-					enable_irq(swrm->wake_irq);
++				swrm_wake_irq_enable(swrm);
+ 			} else if (swrm->ipc_wakeup) {
+ 				//msm_aud_evt_blocking_notifier_call_chain(
+ 				//	SWR_WAKE_IRQ_REGISTER, (void *)swrm);
+-- 
+2.56.1
+

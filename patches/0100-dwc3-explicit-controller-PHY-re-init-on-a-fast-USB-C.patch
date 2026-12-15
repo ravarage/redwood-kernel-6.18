@@ -1,0 +1,94 @@
+From 1fe1de32561a22eb2e0bf5b71b6ce3e38ad1b663 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Tue, 17 Nov 2026 20:30:10 +0300
+Subject: [PATCH 100/180] dwc3: explicit controller+PHY re-init on a fast USB-C
+ replug
+
+A replug within ~2 s (UCSI disconnect->connect 1.85 s, boot249) returned to role DEVICE before
+runtime PM had suspended the controller, and the HS link stayed in U3 after every host reset.
+Remember a DEVICE->NONE transition and, if no runtime suspend happened before the role returns to
+DEVICE, run the same suspend/resume cycle (core+PHY exit/init) from drd_work.
+Module param redwood_replug_reinit (default on). boot250: "fast replug ... re-init rc=0",
+PC re-enumerated 3 s after the unplug.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 238248782b2bd124a7043b21d6bc5400b596a04b)
+---
+ drivers/usb/dwc3/core.c | 34 ++++++++++++++++++++++++++++++++++
+ drivers/usb/dwc3/core.h |  1 +
+ 2 files changed, 35 insertions(+)
+
+diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
+index dc92288c4c3e1..2d51778c3827a 100644
+--- a/drivers/usb/dwc3/core.c
++++ b/drivers/usb/dwc3/core.c
+@@ -48,6 +48,14 @@
+ 
+ #define DWC3_DEFAULT_AUTOSUSPEND_DELAY	5000 /* ms */
+ 
++static bool redwood_replug_reinit = true;
++module_param(redwood_replug_reinit, bool, 0644);
++MODULE_PARM_DESC(redwood_replug_reinit,
++	"Re-init controller+PHY on role NONE->DEVICE when no runtime suspend happened in between");
++
++static int dwc3_suspend_common(struct dwc3 *dwc, pm_message_t msg);
++static int dwc3_resume_common(struct dwc3 *dwc, pm_message_t msg);
++
+ static bool redwood_gadget_pm_probe;
+ module_param(redwood_gadget_pm_probe, bool, 0600);
+ MODULE_PARM_DESC(redwood_gadget_pm_probe,
+@@ -191,6 +199,30 @@ static void __dwc3_set_mode(struct work_struct *work)
+ 	if (notify_glue)
+ 		dwc3_pre_set_role(dwc, requested_role);
+ 
++	/*
++	 * redwood 2026-11-17 (boot249): after an unplug the HS link only completes
++	 * the next bus reset if the controller and PHY were re-initialised in
++	 * between (stock dwc3-msm does that per cable). Runtime PM normally does it
++	 * (autosuspend 1 s, boot230), but a replug within ~2 s (UCSI: 1.85 s) comes
++	 * back before the controller suspended and the link stays in U3 forever.
++	 * Do the same suspend/resume cycle explicitly in that case.
++	 */
++	if (notify_glue && redwood_replug_reinit) {
++		if (requested_role == USB_ROLE_NONE) {
++			dwc->redwood_need_reinit = true;
++		} else if (requested_role == USB_ROLE_DEVICE && dwc->redwood_need_reinit &&
++			   dwc->current_dr_role == DWC3_GCTL_PRTCAP_DEVICE &&
++			   !pm_runtime_suspended(dwc->dev)) {
++			ret = dwc3_suspend_common(dwc, PMSG_AUTO_SUSPEND);
++			if (!ret)
++				ret = dwc3_resume_common(dwc, PMSG_AUTO_RESUME);
++			dev_info(dwc->dev, "redwood: fast replug, controller+PHY re-init rc=%d\n", ret);
++			dwc->redwood_need_reinit = false;
++		} else if (requested_role == USB_ROLE_DEVICE) {
++			dwc->redwood_need_reinit = false;
++		}
++	}
++
+ 	if (dwc->current_dr_role == DWC3_GCTL_PRTCAP_OTG)
+ 		dwc3_otg_update(dwc, 0);
+ 
+@@ -2674,6 +2706,8 @@ int dwc3_runtime_suspend(struct dwc3 *dwc)
+ 	if (ret)
+ 		return ret;
+ 
++	/* a real power cycle happened: no explicit re-init needed on replug */
++	dwc->redwood_need_reinit = false;
+ 	return 0;
+ }
+ EXPORT_SYMBOL_GPL(dwc3_runtime_suspend);
+diff --git a/drivers/usb/dwc3/core.h b/drivers/usb/dwc3/core.h
+index 4d0e410e62c58..495d808f9d7fc 100644
+--- a/drivers/usb/dwc3/core.h
++++ b/drivers/usb/dwc3/core.h
+@@ -1256,6 +1256,7 @@ struct dwc3 {
+ 	u32			desired_dr_role;
+ 	enum usb_role		requested_role;
+ 	bool			requested_role_pending;
++	bool			redwood_need_reinit;
+ 	struct extcon_dev	*edev;
+ 	struct notifier_block	edev_nb;
+ 	enum usb_phy_interface	hsphy_mode;
+-- 
+2.56.1
+

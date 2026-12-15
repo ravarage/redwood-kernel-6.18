@@ -1,0 +1,45 @@
+diff --git a/crypto-qti/qce50.c b/crypto-qti/qce50.c
+index 168ea4e..b5a42cd 100644
+--- a/crypto-qti/qce50.c
++++ b/crypto-qti/qce50.c
+@@ -1735,6 +1735,8 @@ static int qce_sps_set_irqs(struct qce_device *pce_dev, bool enable)
+ 
+ int qce_set_irqs(void *handle, bool enable)
+ {
++	if (!IS_ENABLED(CONFIG_SPS))
++		return 0;
+ 	return qce_sps_set_irqs(handle, enable);
+ }
+ EXPORT_SYMBOL(qce_set_irqs);
+@@ -2827,6 +2829,11 @@ static int qce_sps_init(struct qce_device *pce_dev)
+ {
+ 	int rc = 0, i = 0;
+ 
++	if (!IS_ENABLED(CONFIG_SPS)) {
++		pr_info("qce50: SPS disabled; skipping BAM init (map-only mode)\n");
++		return 0;
++	}
++
+ 	rc = qce_sps_get_bam(pce_dev);
+ 	if (rc)
+ 		return rc;
+@@ -3093,6 +3100,9 @@ static void qce_sps_exit(struct qce_device *pce_dev)
+ {
+ 	int i = 0;
+ 
++	if (!IS_ENABLED(CONFIG_SPS))
++		return;
++
+ 	for (i = 0; i < QCE_PIPE_LAST; i++) {
+ 		if (i == QCE_PIPE_KERNEL_KERNEL && !(pce_dev->kernel_pipes_support))
+ 			continue;
+@@ -6472,7 +6482,8 @@ void *qce_open(struct platform_device *pdev, int *rc)
+ 	*rc  = qce_sps_init(pce_dev);
+ 	if (*rc)
+ 		goto err;
+-	qce_setup_ce_sps_data(pce_dev);
++	if (IS_ENABLED(CONFIG_SPS))
++		qce_setup_ce_sps_data(pce_dev);
+ 	qce_disable_clk(pce_dev);
+ 	setup_recovery_req(pce_dev);
+ 	setup_dummy_req(pce_dev);

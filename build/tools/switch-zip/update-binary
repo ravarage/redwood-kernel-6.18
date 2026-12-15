@@ -1,0 +1,25 @@
+#!/system/bin/sh
+# Redwood kernel switch: writes only boot of the running slot, and only on the ROM build it was made for.
+FD=$2; ZIP=$3
+say() { echo "ui_print $*" > /proc/self/fd/$FD; echo "ui_print" > /proc/self/fd/$FD; }
+die() { say "STOPPED: $*"; rm -rf "$T"; exit 1; }
+T=/tmp/redwood-switch; rm -rf $T; mkdir -p $T || exit 1
+unzip -o "$ZIP" boot.img info.sh -d $T >/dev/null || die "cannot read the zip"
+. $T/info.sh
+say "Redwood kernel switch: $NAME"
+[ "$(getprop ro.product.device)" = redwood ] || [ "$(getprop ro.build.product)" = redwood ] || die "this is not a redwood phone"
+have=$(getprop ro.build.version.incremental)
+[ "$have" = "$BUILD" ] || die "made for ROM build $BUILD, this recovery is from build ${have:-unknown}. Nothing was written. If you just installed the ROM, restart to recovery first."
+slot=$(getprop ro.boot.slot_suffix)
+case "$slot" in _a|_b) ;; *) die "unknown slot '$slot'";; esac
+dev=/dev/block/by-name/boot$slot
+[ -e "$dev" ] || die "$dev not found"
+sum() { head -c "$SIZE" "$1" | sha256sum | cut -d' ' -f1; }
+[ "$(sum $T/boot.img)" = "$SHA" ] || die "the boot image in the zip is damaged. Nothing was written."
+say "Writing boot$slot"
+dd if=$T/boot.img of="$dev" bs=1048576 conv=notrunc,fsync 2>/dev/null; sync
+echo 3 > /proc/sys/vm/drop_caches 2>/dev/null
+[ "$(sum "$dev")" = "$SHA" ] || die "the written data does not match. DO NOT RESTART: install the zip again, or flash boot with fastboot."
+rm -rf $T
+say "Done. Your data was not touched. Restart the phone."
+exit 0

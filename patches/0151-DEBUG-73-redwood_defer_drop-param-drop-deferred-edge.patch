@@ -1,0 +1,39 @@
+From ec6fba9cde2c7ed34b509ad672129669b688a52d Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 11 Dec 2026 19:48:46 +0300
+Subject: [PATCH 151/180] DEBUG #73: redwood_defer_drop param (drop deferred
+ edge IRQs instead of retrigger)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel/irq/pm.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/kernel/irq/pm.c b/kernel/irq/pm.c
+index 8c0b77ec86502..0031f9735b82b 100644
+--- a/kernel/irq/pm.c
++++ b/kernel/irq/pm.c
+@@ -152,6 +152,9 @@ void suspend_device_irqs(void)
+  */
+ static bool redwood_defer_replay = true;
+ core_param(redwood_defer_replay, redwood_defer_replay, bool, 0644);
++/* redwood debug 2026-12-11: drop deferred edges instead of hw-retriggering them (wake-freeze test) */
++static bool redwood_defer_drop;
++core_param(redwood_defer_drop, redwood_defer_drop, bool, 0644);
+ 
+ #define REDWOOD_DEFER_MAX 32
+ static unsigned int redwood_deferred[REDWOOD_DEFER_MAX];
+@@ -196,6 +199,10 @@ void irq_pm_replay_deferred(void)
+ 		guard(raw_spinlock_irqsave)(&desc->lock);
+ 		if (!desc->action || irqd_irq_disabled(&desc->irq_data))
+ 			continue;	/* re-latches at the GIC/PDC if still asserted */
++		if (READ_ONCE(redwood_defer_drop)) {
++			pmring_log("DROP irq=%u", irqs[i]);
++			continue;
++		}
+ 		desc->istate |= IRQS_PENDING;
+ 		pmring_log("REPLAY irq=%u", irqs[i]);
+ 		check_irq_resend(desc, false);
+-- 
+2.56.1
+

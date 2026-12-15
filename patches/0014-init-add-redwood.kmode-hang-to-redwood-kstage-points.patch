@@ -1,0 +1,74 @@
+From 090eca4af26e6e23cfcd2e44531cca7651e2e4d8 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Mon, 19 Oct 2026 19:39:08 +0300
+Subject: [PATCH 014/180] init: add redwood.kmode=hang to redwood-kstage points
+
+Power-off can fail on redwood (bootloop instead of staying off), so add
+a hang mode: redwood.kmode=hang disables IRQs and spins forever at the
+selected point instead of calling PSCI SYSTEM_OFF. Default remains
+power-off.
+
+(cherry picked from commit f2114624f4a63c50e7ac82e0061ac6539924277d)
+---
+ init/redwood_kstage.c | 21 ++++++++++++++++++++-
+ 1 file changed, 20 insertions(+), 1 deletion(-)
+
+diff --git a/init/redwood_kstage.c b/init/redwood_kstage.c
+index 83130460bc424..8356bb2abc8e9 100644
+--- a/init/redwood_kstage.c
++++ b/init/redwood_kstage.c
+@@ -4,10 +4,13 @@
+  *
+  * With redwood.kstage=N on the kernel command line, redwood_kstage(N)
+  * prints a message and powers the machine off (phone stays off = that
+- * point was reached). Without the parameter every call is a no-op.
++ * point was reached). With redwood.kmode=hang it disables IRQs and
++ * spins forever instead (phone freezes = that point was reached).
++ * Without the parameter every call is a no-op.
+  */
+ #include <linux/arm-smccc.h>
+ #include <linux/init.h>
++#include <linux/irqflags.h>
+ #include <linux/kernel.h>
+ #include <linux/pm.h>
+ #include <linux/printk.h>
+@@ -16,6 +19,7 @@
+ #include <uapi/linux/psci.h>
+ 
+ static int redwood_kstage_point;
++static bool redwood_kstage_hang;
+ 
+ static int __init early_redwood_kstage(char *arg)
+ {
+@@ -30,6 +34,14 @@ static int __init early_redwood_kstage(char *arg)
+ }
+ early_param("redwood.kstage", early_redwood_kstage);
+ 
++static int __init early_redwood_kmode(char *arg)
++{
++	if (arg && !strcmp(arg, "hang"))
++		redwood_kstage_hang = true;
++	return 0;
++}
++early_param("redwood.kmode", early_redwood_kmode);
++
+ void redwood_kstage(int n)
+ {
+ 	struct arm_smccc_res res;
+@@ -38,6 +50,13 @@ void redwood_kstage(int n)
+ 	if (redwood_kstage_point != n)
+ 		return;
+ 
++	if (redwood_kstage_hang) {
++		local_irq_disable();
++		pr_emerg("redwood-kstage: point %d reached, hanging\n", n);
++		for (;;)
++			cpu_relax();
++	}
++
+ 	pr_emerg("redwood-kstage: point %d reached, powering off\n", n);
+ 
+ 	/*
+-- 
+2.56.1
+

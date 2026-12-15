@@ -1,0 +1,50 @@
+diff --git a/sound/soc/soc-pcm.c b/sound/soc/soc-pcm.c
+index 99299364c..529518e5b 100644
+--- a/sound/soc/soc-pcm.c
++++ b/sound/soc/soc-pcm.c
+@@ -25,6 +25,15 @@
+ #include <sound/soc-dpcm.h>
+ #include <sound/soc-link.h>
+ #include <sound/initval.h>
++#include <linux/moduleparam.h>
++
++/*
++ * redwood 6.18: allow a DPCM FE to open with no BE connected yet (5.4 semantics;
++ * the check moves to prepare). snd_soc_core.redwood_fe_open_no_be=0 restores upstream.
++ */
++static bool redwood_fe_open_no_be = true;
++module_param(redwood_fe_open_no_be, bool, 0644);
++MODULE_PARM_DESC(redwood_fe_open_no_be, "redwood: allow DPCM FE open with no BE (check at prepare)");
+ 
+ #define soc_pcm_ret(rtd, ret) _soc_pcm_ret(rtd, __func__, ret)
+ static inline int _soc_pcm_ret(struct snd_soc_pcm_runtime *rtd,
+@@ -2510,6 +2519,14 @@ static int dpcm_fe_dai_prepare(struct snd_pcm_substream *substream)
+ 
+ 	dpcm_set_fe_update_state(fe, stream, SND_SOC_DPCM_UPDATE_FE);
+ 
++	/* redwood: the open-time BE check is relaxed, so check here as 5.4 did */
++	if (redwood_fe_open_no_be && list_empty(&fe->dpcm[stream].be_clients)) {
++		dev_err_ratelimited(fe->dev, "ASoC: no backend DAIs enabled for %s\n",
++				    fe->dai_link->name);
++		ret = -EINVAL;
++		goto out;
++	}
++
+ 	ret = dpcm_be_dai_prepare(fe, stream);
+ 	if (ret < 0)
+ 		goto out;
+@@ -2765,8 +2782,12 @@ static int dpcm_fe_dai_open(struct snd_pcm_substream *fe_substream)
+ 	/* calculate valid and active FE <-> BE dpcms */
+ 	dpcm_add_paths(fe, stream, &list);
+ 
+-	/* There is no point starting up this FE if there are no BEs. */
+-	if (list_empty(&fe->dpcm[stream].be_clients)) {
++	/*
++	 * There is no point starting up this FE if there are no BEs.
++	 * redwood: the QTI sound trigger HAL opens the LSM FE before it sets the
++	 * mixer route; 5.4 allowed that and refused only at prepare (below).
++	 */
++	if (list_empty(&fe->dpcm[stream].be_clients) && !redwood_fe_open_no_be) {
+ 		/* dev_err_once() for visibility, dev_dbg() for debugging UCM profiles. */
+ 		dev_err_once(fe->dev, "ASoC: no backend DAIs enabled for %s, possibly missing ALSA mixer-based routing or UCM profile\n",
+ 			     fe->dai_link->name);

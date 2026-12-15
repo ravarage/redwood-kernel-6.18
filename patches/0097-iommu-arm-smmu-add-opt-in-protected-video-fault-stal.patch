@@ -1,0 +1,121 @@
+From 98cb2672f509ea5d4fd8acfe1834575bc0085d49 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sun, 15 Nov 2026 21:50:42 +0300
+Subject: [PATCH 097/180] iommu/arm-smmu: add opt-in protected video fault
+ stall diagnostic
+
+Qualcomm's video context banks stall on faults by default, while the
+mainline context setup returns an abort immediately. On redwood an encoder
+ETB resets the device before any host fault is logged. This difference
+leaves a possible race between the abort and fault reporting.
+
+Add the default-off arm_smmu.cp_fault_stall parameter for protected VIDC
+banks. Read back SCTLR and print the raw fault syndrome before callbacks
+can terminate the transaction. Preserve normal fault termination and
+respect stall-disable. This is a diagnostic candidate, not a confirmed
+encoder fix.
+
+Signed-off-by: ravarage <ravyar_baban@hotmail.com>
+(cherry picked from commit a5a55d3e6b4bd88f06b9d7045677ff9aa186e58f)
+---
+ drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c | 16 ++++++++++++++++
+ drivers/iommu/arm/arm-smmu/arm-smmu.c      | 15 +++++++++++++++
+ drivers/iommu/arm/arm-smmu/arm-smmu.h      |  1 +
+ 3 files changed, 32 insertions(+)
+
+diff --git a/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c b/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c
+index ae7fc9fecdec5..cca73193d5839 100644
+--- a/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c
++++ b/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c
+@@ -8,6 +8,7 @@
+ #include <linux/delay.h>
+ #include <linux/of_device.h>
+ #include <linux/firmware/qcom/qcom_scm.h>
++#include <linux/moduleparam.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_runtime.h>
+ 
+@@ -16,6 +17,11 @@
+ 
+ #define QCOM_DUMMY_VAL	-1
+ 
++static bool cp_fault_stall;
++module_param(cp_fault_stall, bool, 0444);
++MODULE_PARM_DESC(cp_fault_stall,
++	"Stall protected video context-bank faults before returning an abort (diagnostic)");
++
+ /*
+  * SMMU-500 TRM defines BIT(0) as CMTLB (Enable context caching in the
+  * macro TLB) and BIT(1) as CPRE (Enable context caching in the prefetch
+@@ -405,6 +411,16 @@ static int qcom_smmu_init_context(struct arm_smmu_domain *smmu_domain,
+ 
+ 	smmu_domain->cfg.flush_walk_prefer_tlbiasid = true;
+ 
++	/* Qualcomm kernels stall faults unless the client requests stall-disable. */
++	if (cp_fault_stall && dev && dev->of_node &&
++	    of_device_is_compatible(dev->of_node, "qcom,msm-vidc,context-bank") &&
++	    of_property_read_bool(dev->of_node, "qcom,secure-context-bank") &&
++	    of_property_match_string(dev->of_node, "qcom,iommu-faults",
++				     "stall-disable") < 0) {
++		smmu_domain->cfg.stall_on_fault = true;
++		dev_info(dev, "CP fault diagnostic armed: cb=%d\n", cbndx);
++	}
++
+ 	client_match = qsmmu->data->client_match;
+ 
+ 	if (client_match)
+diff --git a/drivers/iommu/arm/arm-smmu/arm-smmu.c b/drivers/iommu/arm/arm-smmu/arm-smmu.c
+index 328389452d04d..ac5338c985e34 100644
+--- a/drivers/iommu/arm/arm-smmu/arm-smmu.c
++++ b/drivers/iommu/arm/arm-smmu/arm-smmu.c
+@@ -416,6 +416,13 @@ void arm_smmu_read_context_fault_info(struct arm_smmu_device *smmu, int idx,
+ 	cfi->fsr = arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_FSR);
+ 	cfi->fsynr = arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_FSYNR0);
+ 	cfi->cbfrsynra = arm_smmu_gr1_read(smmu, ARM_SMMU_GR1_CBFRSYNRA(idx));
++
++	/* Preserve the syndrome before a client callback can terminate the fault. */
++	if (smmu->cbs[idx].cfg && smmu->cbs[idx].cfg->stall_on_fault &&
++	    (cfi->fsr & ARM_SMMU_CB_FSR_FAULT)) {
++		dev_emerg(smmu->dev, "CP fault diagnostic: cb=%d\n", idx);
++		arm_smmu_print_context_fault_info(smmu, idx, cfi);
++	}
+ }
+ 
+ void arm_smmu_print_context_fault_info(struct arm_smmu_device *smmu, int idx,
+@@ -653,6 +660,8 @@ void arm_smmu_write_context_bank(struct arm_smmu_device *smmu, int idx)
+ 	      ARM_SMMU_SCTLR_TRE | ARM_SMMU_SCTLR_M;
+ 	if (stage1)
+ 		reg |= ARM_SMMU_SCTLR_S1_ASIDPNE;
++	if (cfg->stall_on_fault)
++		reg |= ARM_SMMU_SCTLR_CFCFG;
+ 	if (IS_ENABLED(CONFIG_CPU_BIG_ENDIAN))
+ 		reg |= ARM_SMMU_SCTLR_E;
+ 
+@@ -660,6 +669,12 @@ void arm_smmu_write_context_bank(struct arm_smmu_device *smmu, int idx)
+ 		smmu->impl->write_sctlr(smmu, idx, reg);
+ 	else
+ 		arm_smmu_cb_write(smmu, idx, ARM_SMMU_CB_SCTLR, reg);
++
++	if (cfg->stall_on_fault) {
++		reg = arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_SCTLR);
++		dev_info(smmu->dev, "CP fault diagnostic: cb=%d SCTLR=%#x (CFCFG=%u)\n",
++			 idx, reg, !!(reg & ARM_SMMU_SCTLR_CFCFG));
++	}
+ }
+ 
+ static int arm_smmu_alloc_context_bank(struct arm_smmu_domain *smmu_domain,
+diff --git a/drivers/iommu/arm/arm-smmu/arm-smmu.h b/drivers/iommu/arm/arm-smmu/arm-smmu.h
+index 26d2e33cd328b..8d9c836346c3e 100644
+--- a/drivers/iommu/arm/arm-smmu/arm-smmu.h
++++ b/drivers/iommu/arm/arm-smmu/arm-smmu.h
+@@ -359,6 +359,7 @@ struct arm_smmu_cfg {
+ 	enum arm_smmu_cbar_type		cbar;
+ 	enum arm_smmu_context_fmt	fmt;
+ 	bool				flush_walk_prefer_tlbiasid;
++	bool				stall_on_fault;
+ };
+ #define ARM_SMMU_INVALID_IRPTNDX	0xff
+ 
+-- 
+2.56.1
+

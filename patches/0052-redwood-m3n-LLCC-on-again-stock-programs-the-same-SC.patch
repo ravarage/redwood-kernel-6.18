@@ -1,0 +1,33 @@
+From e9060ff8d045189c0423ee33f64f716da200dc87 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 30 Oct 2026 12:02:36 +0300
+Subject: [PATCH 052/180] redwood m3n: LLCC on again (stock programs the same
+ SCT)
+
+(cherry picked from commit 10af18699d51984268607b9140bc156facaf1088)
+---
+ arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 9e289b1e611ba..d9a9677840659 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -890,10 +890,10 @@ &videocc {
+ 	status = "disabled";
+ };
+ 
+-/* --- LLCC: stock uses yupik-llcc with locked slice regs; mainline reprograms + EDAC --- */
+-&{/soc/system-cache-controller@9200000} {
+-	status = "disabled";
+-};
++/*
++ * --- LLCC: enabled again in m3n. The stock 5.4 kernel programs the same SCT itself (llcc-qcom.c yupik_data =
++ * mainline sc7280_data), so the slice registers are not locked; EDAC_QCOM stays off like stock.
++ */
+ 
+ /* --- GPU TBUs point to disabled adreno_smmu --- */
+ &gfx_0_tbu {
+-- 
+2.56.1
+

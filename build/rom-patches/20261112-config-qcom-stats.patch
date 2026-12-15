@@ -1,0 +1,9 @@
+diff --git a/arch/arm64/configs/redwood_m1.fragment b/arch/arm64/configs/redwood_m1.fragment
+index eeba212eb..e5aabd67f 100644
+--- a/arch/arm64/configs/redwood_m1.fragment
++++ b/arch/arm64/configs/redwood_m1.fragment
+@@ -100,3 +100,4 @@ CONFIG_PRINTK_TIME=y
+ # CONFIG_FTRACE is not set
+ # CONFIG_KPROBES is not set
+ 
++CONFIG_QCOM_STATS=y

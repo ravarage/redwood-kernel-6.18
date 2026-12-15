@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * redwood 6.18 (2026-11-23): keep the Linux-side votes for QUPv3_1 SE14 (spi@a98000), which TrustZone drives for the
+ * Goodix fingerprint sensor (gfred TA: qsee_spi_open(14)). Same resources as the disabled &spi14 node; the
+ * redwood_tz_qup driver (src/tzqup-6.18) enables them once and never touches SE14. Without it, sync_state (~42-45 s)
+ * drops the boot votes and the TZ SPI access can hit an unvoted bus -> silent SoC reset (pureason 0x80110,
+ * FINDINGS 2026-11-22 23:55). Tested first as a DTB edit (perf24/perf25).
+ */
+#include <dt-bindings/clock/qcom,gcc-sc7280.h>
+#include <dt-bindings/interconnect/qcom,sc7280.h>
+#include <dt-bindings/power/qcom,rpmhpd.h>
+
+&soc {
+	redwood-tz-qup-keepalive {
+		compatible = "redwood,tz-se-keepalive";
+		clocks = <&gcc GCC_QUPV3_WRAP_1_M_AHB_CLK>,
+			 <&gcc GCC_QUPV3_WRAP_1_S_AHB_CLK>,
+			 <&gcc GCC_QUPV3_WRAP1_S6_CLK>;
+		clock-names = "m-ahb", "s-ahb", "se";
+		power-domains = <&rpmhpd SC7280_CX>;
+		required-opps = <&rpmhpd_opp_low_svs>;
+		interconnects = <&clk_virt MASTER_QUP_CORE_1 0 &clk_virt SLAVE_QUP_CORE_1 0>,
+				<&gem_noc MASTER_APPSS_PROC 0 &cnoc2 SLAVE_QUP_1 0>;
+		interconnect-names = "qup-core", "qup-config";
+	};
+};

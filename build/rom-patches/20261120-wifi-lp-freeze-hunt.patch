@@ -1,0 +1,304 @@
+diff --git a/drivers/net/wireless/ath/ath11k/core.h b/drivers/net/wireless/ath/ath11k/core.h
+index 614b08915..7be46633b 100644
+--- a/drivers/net/wireless/ath/ath11k/core.h
++++ b/drivers/net/wireless/ath/ath11k/core.h
+@@ -1256,6 +1256,15 @@ extern const struct ce_pipe_config ath11k_target_ce_config_wlan_qcn9074[];
+ extern const struct service_to_pipe ath11k_target_service_to_ce_map_wlan_qcn9074[];
+ int ath11k_core_qmi_firmware_ready(struct ath11k_base *ab);
+ extern bool ath11k_lowpower;
++/* Redwood 2026-11-20 Wi-Fi LP freeze hunt: stock WLAN_EN delay (HOST_CAP TLV 0x2b), host delay before BDF, and
++ * boundary markers at warn level (reach the console = the 5.4 "pmsg" pstore file after a reset). */
++extern unsigned int ath11k_wlan_en_delay_ms;
++extern unsigned int ath11k_lp_bdf_delay_ms;
++extern unsigned int ath11k_lp_cycle;
++#define ath11k_lpmark(ab, fmt, ...) do {						\
++	if ((ab)->lowpower_restarting)							\
++		ath11k_warn(ab, "LPMARK c%u " fmt "\n", ath11k_lp_cycle, ##__VA_ARGS__);	\
++} while (0)
+ bool ath11k_core_any_pdevs_on(struct ath11k_base *ab);
+ void ath11k_core_lowpower_enter(struct ath11k_base *ab);
+ int ath11k_core_lowpower_exit(struct ath11k_base *ab);
+diff --git a/drivers/net/wireless/ath/ath11k/qmi.c b/drivers/net/wireless/ath/ath11k/qmi.c
+index 593388ad4..275471dc4 100644
+--- a/drivers/net/wireless/ath/ath11k/qmi.c
++++ b/drivers/net/wireless/ath/ath11k/qmi.c
+@@ -275,6 +275,24 @@ static const struct qmi_elem_info qmi_wlanfw_host_cap_req_msg_v01_ei[] = {
+ 		.offset		= offsetof(struct qmi_wlanfw_host_cap_req_msg_v01,
+ 					   mem_cfg_mode),
+ 	},
++	{
++		.data_type	= QMI_OPT_FLAG,
++		.elem_len	= 1,
++		.elem_size	= sizeof(u8),
++		.array_type	= NO_ARRAY,
++		.tlv_type	= 0x2B,
++		.offset		= offsetof(struct qmi_wlanfw_host_cap_req_msg_v01,
++					   wlan_enable_delay_valid),
++	},
++	{
++		.data_type	= QMI_UNSIGNED_4_BYTE,
++		.elem_len	= 1,
++		.elem_size	= sizeof(u32),
++		.array_type	= NO_ARRAY,
++		.tlv_type	= 0x2B,
++		.offset		= offsetof(struct qmi_wlanfw_host_cap_req_msg_v01,
++					   wlan_enable_delay),
++	},
+ 	{
+ 		.data_type	= QMI_EOTI,
+ 		.array_type	= NO_ARRAY,
+@@ -1722,6 +1740,11 @@ int ath11k_qmi_host_cap_send(struct ath11k_base *ab)
+ 	req.num_clients = 1;
+ 	req.mem_cfg_mode = ab->qmi.target_mem_mode;
+ 	req.mem_cfg_mode_valid = 1;
++	if (ab->hw_rev == ATH11K_HW_WCN6750_HW10 && ath11k_wlan_en_delay_ms >= 100) {
++		req.wlan_enable_delay_valid = 1;
++		req.wlan_enable_delay = ath11k_wlan_en_delay_ms;
++	}
++	ath11k_lpmark(ab, "host_cap (wlan_enable_delay %u)", req.wlan_enable_delay_valid ? req.wlan_enable_delay : 0);
+ 	req.bdf_support_valid = 1;
+ 	req.bdf_support = 1;
+ 
+@@ -2965,6 +2988,7 @@ static int ath11k_qmi_event_load_bdf(struct ath11k_qmi *qmi)
+ 	int ret;
+ 
+ 	ret = ath11k_qmi_request_target_cap(ab);
++	ath11k_lpmark(ab, "target_cap rc %d", ret);
+ 	if (ret < 0) {
+ 		ath11k_warn(ab, "failed to request qmi target capabilities: %d\n",
+ 			    ret);
+@@ -2972,15 +2996,20 @@ static int ath11k_qmi_event_load_bdf(struct ath11k_qmi *qmi)
+ 	}
+ 
+ 	ret = ath11k_qmi_request_device_info(ab);
++	ath11k_lpmark(ab, "device_info rc %d bar %pK", ret, ab->mem);
+ 	if (ret < 0) {
+ 		ath11k_warn(ab, "failed to request qmi device info: %d\n", ret);
+ 		return ret;
+ 	}
+ 
++	if (ab->lowpower_restarting && ath11k_lp_bdf_delay_ms)
++		msleep(ath11k_lp_bdf_delay_ms);
+ 	if (ab->hw_params.supports_regdb)
+ 		ath11k_qmi_load_bdf_qmi(ab, true);
++	ath11k_lpmark(ab, "regdb done");
+ 
+ 	ret = ath11k_qmi_load_bdf_qmi(ab, false);
++	ath11k_lpmark(ab, "bdf done rc %d", ret);
+ 	if (ret < 0) {
+ 		ath11k_warn(ab, "failed to load board data file: %d\n", ret);
+ 		return ret;
+@@ -3257,6 +3286,7 @@ static void ath11k_qmi_driver_event_work(struct work_struct *work)
+ 			}
+ 
+ 			ret = ath11k_qmi_wlanfw_m3_info_send(ab);
++			ath11k_lpmark(ab, "m3 info rc %d", ret);
+ 			if (ret < 0) {
+ 				ath11k_warn(ab,
+ 					    "failed to send qmi m3 info req: %d\n", ret);
+@@ -3265,6 +3295,7 @@ static void ath11k_qmi_driver_event_work(struct work_struct *work)
+ 
+ 			break;
+ 		case ATH11K_QMI_EVENT_FW_INIT_DONE:
++			ath11k_lpmark(ab, "FW_INIT_DONE event");
+ 			clear_bit(ATH11K_FLAG_QMI_FAIL, &ab->dev_flags);
+ 			if (ab->lowpower_restarting) {
+ 				complete(&ab->lowpower_ready);
+diff --git a/drivers/net/wireless/ath/ath11k/qmi.h b/drivers/net/wireless/ath/ath11k/qmi.h
+index 7968ab122..f72c6a8bb 100644
+--- a/drivers/net/wireless/ath/ath11k/qmi.h
++++ b/drivers/net/wireless/ath/ath11k/qmi.h
+@@ -147,7 +147,7 @@ struct ath11k_qmi {
+ 	wait_queue_head_t cold_boot_waitq;
+ };
+ 
+-#define QMI_WLANFW_HOST_CAP_REQ_MSG_V01_MAX_LEN		261
++#define QMI_WLANFW_HOST_CAP_REQ_MSG_V01_MAX_LEN		268	/* +7: Redwood TLV 0x2b */
+ #define QMI_WLANFW_HOST_CAP_REQ_V01			0x0034
+ #define QMI_WLANFW_HOST_CAP_RESP_MSG_V01_MAX_LEN	7
+ #define QMI_WLFW_HOST_CAP_RESP_V01			0x0034
+@@ -187,6 +187,9 @@ struct qmi_wlanfw_host_cap_req_msg_v01 {
+ 	u32 mem_bucket;
+ 	u8 mem_cfg_mode_valid;
+ 	u8 mem_cfg_mode;
++	/* Redwood: vendor WLFW TLV 0x2b, the stock icnss2 sends 1000 ms (init.vendor.wlan.rc wlan_en_delay) */
++	u8 wlan_enable_delay_valid;
++	u32 wlan_enable_delay;
+ };
+ 
+ struct qmi_wlanfw_host_cap_resp_msg_v01 {
+diff --git a/drivers/remoteproc/qcom_q6v5_pas.c b/drivers/remoteproc/qcom_q6v5_pas.c
+index 158bcd6cc..398fcbddc 100644
+--- a/drivers/remoteproc/qcom_q6v5_pas.c
++++ b/drivers/remoteproc/qcom_q6v5_pas.c
+@@ -64,6 +64,9 @@ struct qcom_pas_data {
+ struct qcom_pas {
+ 	struct device *dev;
+ 	struct rproc *rproc;
++	/* Redwood: deferred WPSS proxy-vote release (wpss_proxy_hold_ms) */
++	struct delayed_work proxy_work;
++	bool proxy_held;
+ 
+ 	struct qcom_q6v5 q6v5;
+ 
+@@ -366,10 +369,18 @@ static int qcom_pas_start(struct rproc *rproc)
+ 	return ret;
+ }
+ 
+-static void qcom_pas_handover(struct qcom_q6v5 *q6v5)
+-{
+-	struct qcom_pas *pas = container_of(q6v5, struct qcom_pas, q6v5);
++/*
++ * Redwood (2026-11-20, Wi-Fi low-power freeze ~1 per 12-15 WPSS cold boots, research reports/{codex,agy}-research-wifi-lp-20261120.md):
++ * upstream drops the CX/MX/XO proxy votes at the handover interrupt, while WLAN firmware still runs BDF download and
++ * calibration. Stock PIL keeps them for a 10 s proxy timeout. wpss_proxy_hold_ms > 0 defers the release for WPSS by
++ * that many ms (0 = upstream behaviour). Stop always releases a still-held vote first.
++ */
++static unsigned int wpss_proxy_hold_ms;
++module_param(wpss_proxy_hold_ms, uint, 0644);
++MODULE_PARM_DESC(wpss_proxy_hold_ms, "Redwood: keep WPSS proxy votes this many ms after handover (0 = upstream)");
+ 
++static void qcom_pas_proxy_release(struct qcom_pas *pas)
++{
+ 	if (pas->px_supply)
+ 		regulator_disable(pas->px_supply);
+ 	if (pas->cx_supply)
+@@ -379,12 +390,43 @@ static void qcom_pas_handover(struct qcom_q6v5 *q6v5)
+ 	qcom_pas_pds_disable(pas, pas->proxy_pds, pas->proxy_pd_count);
+ }
+ 
++static void qcom_pas_proxy_work(struct work_struct *work)
++{
++	struct qcom_pas *pas = container_of(to_delayed_work(work), struct qcom_pas, proxy_work);
++
++	if (pas->proxy_held) {
++		pas->proxy_held = false;
++		dev_info(pas->dev, "redwood: deferred proxy votes released\n");
++		qcom_pas_proxy_release(pas);
++	}
++}
++
++static void qcom_pas_handover(struct qcom_q6v5 *q6v5)
++{
++	struct qcom_pas *pas = container_of(q6v5, struct qcom_pas, q6v5);
++	unsigned int hold = READ_ONCE(wpss_proxy_hold_ms);
++
++	if (hold && pas->info_name && !strcmp(pas->info_name, "wpss")) {
++		pas->proxy_held = true;
++		dev_info(pas->dev, "redwood: handover, proxy votes held %u ms\n", hold);
++		schedule_delayed_work(&pas->proxy_work, msecs_to_jiffies(hold));
++		return;
++	}
++	qcom_pas_proxy_release(pas);
++}
++
+ static int qcom_pas_stop(struct rproc *rproc)
+ {
+ 	struct qcom_pas *pas = rproc->priv;
+ 	int handover;
+ 	int ret;
+ 
++	cancel_delayed_work_sync(&pas->proxy_work);
++	if (pas->proxy_held) {	/* stop before the hold ended: release now, balanced with the start votes */
++		pas->proxy_held = false;
++		qcom_pas_proxy_release(pas);
++	}
++
+ 	ret = qcom_q6v5_request_stop(&pas->q6v5, pas->sysmon);
+ 	if (ret == -ETIMEDOUT)
+ 		dev_err(pas->dev, "timed out on wait\n");
+@@ -404,7 +446,7 @@ static int qcom_pas_stop(struct rproc *rproc)
+ 
+ 	handover = qcom_q6v5_unprepare(&pas->q6v5);
+ 	if (handover)
+-		qcom_pas_handover(&pas->q6v5);
++		qcom_pas_proxy_release(pas);	/* Redwood: never defer on the stop path */
+ 
+ 	if (pas->smem_host_id)
+ 		ret = qcom_smem_bust_hwspin_lock_by_host(pas->smem_host_id);
+@@ -721,6 +763,7 @@ static int qcom_pas_probe(struct platform_device *pdev)
+ 
+ 	pas = rproc->priv;
+ 	pas->dev = &pdev->dev;
++	INIT_DELAYED_WORK(&pas->proxy_work, qcom_pas_proxy_work);
+ 	pas->rproc = rproc;
+ 	pas->minidump_id = desc->minidump_id;
+ 	pas->pas_id = desc->pas_id;
+@@ -808,6 +851,7 @@ static void qcom_pas_remove(struct platform_device *pdev)
+ 	struct qcom_pas *pas = platform_get_drvdata(pdev);
+ 
+ 	rproc_del(pas->rproc);
++	cancel_delayed_work_sync(&pas->proxy_work);
+ 
+ 	qcom_q6v5_deinit(&pas->q6v5);
+ 	qcom_pas_unassign_memory_region(pas);
+diff --git a/drivers/net/wireless/ath/ath11k/core.c b/drivers/net/wireless/ath/ath11k/core.c
+index 9e7011252..e61ebd946 100644
+--- a/drivers/net/wireless/ath/ath11k/core.c
++++ b/drivers/net/wireless/ath/ath11k/core.c
+@@ -38,6 +38,13 @@ bool ath11k_lowpower;
+ #define LP_STEP(ab, s) do { ath11k_dbg(ab, ATH11K_DBG_BOOT, "lp step: %s\n", s); msleep(30); } while (0)
+ module_param_named(lowpower, ath11k_lowpower, bool, 0644);
+ MODULE_PARM_DESC(lowpower, "WCN6750: firmware MODE OFF while all radios are down");
++unsigned int ath11k_wlan_en_delay_ms;
++module_param_named(wlan_en_delay_ms, ath11k_wlan_en_delay_ms, uint, 0644);
++MODULE_PARM_DESC(wlan_en_delay_ms, "WCN6750: WLAN_EN delay sent in HOST_CAP (TLV 0x2b, stock 1000; 0 = not sent)");
++unsigned int ath11k_lp_bdf_delay_ms;
++module_param_named(lp_bdf_delay_ms, ath11k_lp_bdf_delay_ms, uint, 0644);
++MODULE_PARM_DESC(lp_bdf_delay_ms, "WCN6750 low power: host sleep before the BDF download of a cold boot (0 = none)");
++unsigned int ath11k_lp_cycle;
+ 
+ static unsigned int ath11k_crypto_mode;
+ module_param_named(crypto_mode, ath11k_crypto_mode, uint, 0644);
+@@ -2426,6 +2433,9 @@ int ath11k_core_lowpower_exit(struct ath11k_base *ab)
+ 		msleep(20);
+ 
+ 	ab->lowpower_restarting = true;
++	ath11k_lp_cycle++;
++	ath11k_lpmark(ab, "exit start (server_gone %d, en_delay %u, bdf_delay %u)", ab->lowpower_server_gone,
++		      ath11k_wlan_en_delay_ms, ath11k_lp_bdf_delay_ms);
+ 	if (!ab->lowpower_server_gone) {
+ 		/* someone else still holds a WPSS power reference: firmware kept running in MODE OFF */
+ 		ath11k_warn(ab, "low power: WPSS still up, mission restart in place\n");
+@@ -2438,7 +2448,9 @@ int ath11k_core_lowpower_exit(struct ath11k_base *ab)
+ 		ath11k_err(ab, "low power: WPSS boot failed: %d\n", ret);
+ 		goto out;
+ 	}
++	ath11k_lpmark(ab, "wpss boot returned");
+ 	left = wait_for_completion_timeout(&ab->lowpower_ready, 20 * HZ);
++	ath11k_lpmark(ab, "fw_init_done wait left %lu", left);
+ 	if (!left) {
+ 		ath11k_err(ab, "low power: no FW_INIT_DONE after WPSS boot\n");
+ 		ret = -ETIMEDOUT;
+@@ -2450,6 +2462,7 @@ int ath11k_core_lowpower_exit(struct ath11k_base *ab)
+ 	clear_bit(ATH11K_FLAG_CRASH_FLUSH, &ab->dev_flags);
+ 	LP_STEP(ab, "exit: firmware ready (mission start + core start)");
+ 	ret = ath11k_core_qmi_firmware_ready(ab);
++	ath11k_lpmark(ab, "firmware_ready rc %d", ret);
+ 	if (!ret)
+ 		clear_bit(ATH11K_FLAG_RECOVERY, &ab->dev_flags);
+ out:
+@@ -2460,6 +2473,23 @@ int ath11k_core_lowpower_exit(struct ath11k_base *ab)
+ 		return ret;
+ 	}
+ 	ath11k_info(ab, "low power: WPSS back, mission mode\n");
++
++	/* The cold-booted firmware starts at its board default country; the mac
++	 * state goes OFF -> ON here (not RESTARTED), so reconfig_complete does not
++	 * send the user's country again. Do it here.
++	 */
++	if (ab->hw_params.current_cc_support) {
++		struct ath11k *ar = ab->pdevs[0].ar;
++
++		if (ar && ar->alpha2[0] != 0 && ar->alpha2[1] != 0) {
++			ret = ath11k_reg_set_cc(ar);
++			if (ret)
++				ath11k_warn(ab, "low power: failed to set country code: %d\n", ret);
++			else
++				ath11k_info(ab, "low power: country %c%c sent again\n",
++					    ar->alpha2[0], ar->alpha2[1]);
++		}
++	}
+ 	return 0;
+ }
+ 

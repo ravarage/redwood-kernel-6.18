@@ -1,0 +1,19 @@
+diff --git a/init/redwood_kstage.c b/init/redwood_kstage.c
+index ac097c786..26d01aec6 100644
+--- a/init/redwood_kstage.c
++++ b/init/redwood_kstage.c
+@@ -120,8 +120,13 @@ static int __init redwood_ktimeout_arm(void)
+ 	if (!redwood_ktimeout_secs)
+ 		return 0;
+ 
++	/*
++	 * 2026-11-17: BOOTTIME so suspended time counts (MONOTONIC stops in
++	 * suspend: boot237 outlived its 360 s timer while asleep). A suspended
++	 * phone still needs a wakeup for this to fire; init holds a wakelock.
++	 */
+ 	hrtimer_setup(&redwood_ktimeout_timer, redwood_ktimeout_fn,
+-		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
++		      CLOCK_BOOTTIME, HRTIMER_MODE_REL);
+ 	hrtimer_start(&redwood_ktimeout_timer,
+ 		      ktime_set(redwood_ktimeout_secs, 0), HRTIMER_MODE_REL);
+ 	pr_emerg("redwood-kstage: ktimeout armed, restart in %u s\n",

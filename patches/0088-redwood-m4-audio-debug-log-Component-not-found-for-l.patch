@@ -1,0 +1,27 @@
+From fb3bb8aa5c6697ec97eec1339538a4817f85636d Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 6 Nov 2026 21:35:40 +0300
+Subject: [PATCH 088/180] redwood m4-audio debug: log 'Component not found for
+ link' at info level
+
+(cherry picked from commit 91cb1967f043c50dc2510f7295f1052bade8b926)
+---
+ sound/soc/soc-core.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/sound/soc/soc-core.c b/sound/soc/soc-core.c
+index feecf3e4e38b4..d1396a2139146 100644
+--- a/sound/soc/soc-core.c
++++ b/sound/soc/soc-core.c
+@@ -1030,7 +1030,7 @@ static int soc_dai_link_sanity_check(struct snd_soc_card *card,
+ 	return -EINVAL;
+ 
+ component_not_found:
+-	dev_dbg(card->dev, "ASoC: Component %s not found for link %s\n", dlc->name, link->name);
++	dev_info(card->dev, "ASoC: Component %s not found for link %s\n", dlc->name, link->name);
+ 	return -EPROBE_DEFER;
+ 
+ dai_empty:
+-- 
+2.56.1
+

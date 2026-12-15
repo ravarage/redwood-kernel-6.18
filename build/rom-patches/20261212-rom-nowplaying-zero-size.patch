@@ -1,0 +1,23 @@
+diff --git a/src/com/android/systemui/fundamental/ambientmusic/AmbientIndicationContainer.java b/src/com/android/systemui/fundamental/ambientmusic/AmbientIndicationContainer.java
+index 152e540..26693d9 100644
+--- a/src/com/android/systemui/fundamental/ambientmusic/AmbientIndicationContainer.java
++++ b/src/com/android/systemui/fundamental/ambientmusic/AmbientIndicationContainer.java
+@@ -934,6 +934,18 @@ public final class AmbientIndicationContainer extends AutoReinflateContainer
+                     cached.smallIcon);
+             return;
+         }
++        if (width == 0 || height == 0) {
++            // Not laid out yet (e.g. expanded with the screen off): a 0x0 bitmap would throw.
++            mExtendedContainer.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
++                @Override
++                public void onLayoutChange(View v, int left, int top, int right, int bottom,
++                        int oldLeft, int oldTop, int oldRight, int oldBottom) {
++                    v.removeOnLayoutChangeListener(this);
++                    v.post(AmbientIndicationContainer.this::loadArtwork);
++                }
++            });
++            return;
++        }
+         final Context context = getContext();
+         mBackgroundExecutor.execute(() -> AmbientIndicationArtworkHelper.processArtwork(context,
+                 mImageLoader, albumArtUri, width, height, mHandler, this::updateColorScheme));

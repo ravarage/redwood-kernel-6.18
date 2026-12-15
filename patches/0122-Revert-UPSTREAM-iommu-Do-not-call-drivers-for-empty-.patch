@@ -1,0 +1,38 @@
+From 403046e355de57e97aefdd24c13f2a2b8678174c Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 27 Nov 2026 12:40:38 +0300
+Subject: [PATCH 122/180] Revert "UPSTREAM: iommu: Do not call drivers for
+ empty gathers"
+
+This reverts commit 0933c771fc3d612d022bc5cb509094c3c43b8156.
+
+The arm-smmu (MMU-500) leaf unmap path invalidates the TLB itself and never
+fills the gather, so the empty-gather check skipped iotlb_sync and with it the
+TLBSYNC completion wait on every strict DMA unmap. A freed IOVA could still
+translate to the previous page: on redwood this put NAT pages in the F2FS
+superblocks, returned zero or other blocks on reads, crashed the modem (IPA)
+and hard-reset the phone ~20 s into boot on 6.18.33 and 6.18.39. Upstream
+fixed it later in 7e0548525abd; the revert restores 6.18.32 behaviour.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ include/linux/iommu.h | 3 +--
+ 1 file changed, 1 insertion(+), 2 deletions(-)
+
+diff --git a/include/linux/iommu.h b/include/linux/iommu.h
+index 6e503fdff8eea..56a94de6d89d0 100644
+--- a/include/linux/iommu.h
++++ b/include/linux/iommu.h
+@@ -1008,8 +1008,7 @@ static inline void iommu_flush_iotlb_all(struct iommu_domain *domain)
+ static inline void iommu_iotlb_sync(struct iommu_domain *domain,
+ 				  struct iommu_iotlb_gather *iotlb_gather)
+ {
+-	if (domain->ops->iotlb_sync &&
+-	    likely(iotlb_gather->start < iotlb_gather->end))
++	if (domain->ops->iotlb_sync)
+ 		domain->ops->iotlb_sync(domain, iotlb_gather);
+ 
+ 	iommu_iotlb_gather_init(iotlb_gather);
+-- 
+2.56.1
+

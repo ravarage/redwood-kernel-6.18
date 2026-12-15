@@ -1,0 +1,32 @@
+From e138357a669a72e65b80469b49129ca59a97a3b0 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Tue, 17 Nov 2026 21:13:29 +0300
+Subject: [PATCH 102/180] arm64: dts: redwood: CLK_STRICT bootargs branch
+ without clk_ignore_unused
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 3a918cd5d3882728c49edf34dbe23304be123d9e)
+---
+ arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 416db931bc908..2630319306603 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -105,7 +105,11 @@ chosen {
+ 		 * "cpuidle on" images of 11-12/13 still ran with cpuidle off. It now lives only in
+ 		 * tools/build-redwood-m4.sh (dropped with LPM=1).
+ 		 */
+-#if defined(REDWOOD_SMMU_FAULT) && defined(REDWOOD_PD_STRICT)
++#if defined(REDWOOD_SMMU_FAULT) && defined(REDWOOD_PD_STRICT) && defined(REDWOOD_CLK_STRICT)
++		/* CLK_STRICT=1 (2026-11-17): also no clk_ignore_unused (unused clocks off at late init, as the other
++		 * developer's daily 6.18); candidate blocker for CX/AOSS collapse (boot108) */
++		bootargs = "panic=10 loglevel=8 ignore_loglevel reboot=warm printk.devkmsg=on";
++#elif defined(REDWOOD_SMMU_FAULT) && defined(REDWOOD_PD_STRICT)
+ 		/* SMMU_FAULT=1 + PD_STRICT=1: no SMMU bypass, unused power domains switched off at late init */
+ 		bootargs = "panic=10 loglevel=8 ignore_loglevel reboot=warm clk_ignore_unused printk.devkmsg=on";
+ #elif defined(REDWOOD_PD_STRICT)
+-- 
+2.56.1
+

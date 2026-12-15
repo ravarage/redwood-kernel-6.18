@@ -1,0 +1,169 @@
+ regulator                      use open bypass  opmode voltage current     min     max
+---------------------------------------------------------------------------------------
+ regulator-dummy                  6    9      0 unknown     0mV     0mA     0mV     0mV 
+    ae94400.qcom,mdss_dsi_phy0-gdsc   0                                 0mA     0mV     0mV
+    spi15.0-irda_regulator        0                                 0mA     0mV     0mV
+    1d87000.phy-vdda-pll          0                                18mA*    0mV     0mV
+    1d87000.phy-vdda-phy          0                                97mA*    0mV     0mV
+    vreg_l6b_1p2                  1    6      0  normal  1200mV     0mA  1200mV  1200mV 
+       ae94000.qcom,mdss_dsi_ctrl0-vdda-1p2   0                                 0mA     0mV  1200mV
+       ace8000.qcom,csiphy4-csi-vdd-1p2   0                                 0mA     0mV     0mV
+       ace6000.qcom,csiphy3-csi-vdd-1p2   0                                 0mA     0mV     0mV
+       ace4000.qcom,csiphy2-csi-vdd-1p2   0                                 0mA     0mV     0mV
+       ace2000.qcom,csiphy1-csi-vdd-1p2   0                                 0mA     0mV     0mV
+       ace0000.qcom,csiphy0-csi-vdd-1p2   0                                 0mA     0mV     0mV
+    vreg_l16b_1p232               1    1      0  normal  1232mV     0mA  1232mV  1256mV 
+       soc:qcom,dsi-display-primary-dvdd   0                                 0mA* 1232mV  1232mV
+    vreg_l2c_1p8                  1    1      0  normal  1800mV     0mA  1800mV  1800mV 
+       spi13.0-vddio              1                                 0mA     0mV     0mV
+    vreg_l13c_3p0                 1    1      0  normal  3000mV     0mA  3000mV  3000mV 
+       soc:qcom,dsi-display-primary-vdd   0                                 0mA     0mV  3000mV
+    vreg_l3c_3p3                  1    1      0  normal  3304mV     0mA  3304mV  3304mV 
+       soc:fingerprint_goodix-l3c_vdd   1                               200mA     0mV     0mV
+ vph_pwr                          6    5      0 unknown  3700mV     0mA  3700mV  3700mV 
+    vreg_s1b_1p856                3    5      0 unknown  1904mV     0mA  1840mV  2040mV 
+       soc:bt-wcn6750-qcom,bt-vdd-rfa1   1                                 0mA  1840mV  2040mV
+       vreg_l1c_1p8               1    1      0  normal  1800mV     0mA  1800mV  1976mV 
+          88e3000.phy-vdda18      1                                 0mA     0mV     0mV
+       vreg_l12c_1p8              1    1      0  normal  1800mV     0mA  1800mV  1800mV 
+          soc:qcom,dsi-display-primary-vddio   0                                 0mA*    0mV  1800mV
+       pm8008i_l5                 0    7      0 unknown  1704mV     0mA  1704mV  1896mV 
+          ac4b000.qcom,cci1:qcom,eeprom3-cam_vio   0                                 0mA  1704mV  1800mV
+          ac4a000.qcom,cci0:qcom,eeprom1-cam_vio   0                                 0mA  1704mV  1800mV
+          ac4a000.qcom,cci0:qcom,eeprom0-cam_vio   0                                 0mA  1704mV  1800mV
+          ac4b000.qcom,cci1:qcom,cam-sensor3-cam_vio   0                                 0mA  1704mV  1800mV
+          ac4a000.qcom,cci0:qcom,cam-sensor1-cam_vio   0                                 0mA  1704mV  1800mV
+          ac4a000.qcom,cci0:qcom,cam-sensor0-cam_vio   0                                 0mA  1704mV  1800mV
+          ac4a000.qcom,cci0:qcom,actuator0-cam_vio   0                                 0mA     0mV     0mV
+       pm8008i_l6                 0    2      0 unknown  1800mV     0mA  1800mV  1800mV 
+          ac4b000.qcom,cci1:qcom,eeprom2-cam_vdig   0                                 0mA     0mV  1800mV
+          ac4b000.qcom,cci1:qcom,cam-sensor2-cam_vdig   0                                 0mA     0mV  1800mV
+    vreg_s7b_0p952                5    5      0 unknown   536mV     0mA   536mV  1120mV 
+       soc:bt-wcn6750-qcom,bt-vdd-rfa-0p8   1                                 0mA   536mV  1120mV
+       soc:bt-wcn6750-qcom,bt-vdd-dig   1                                 0mA   536mV  1120mV
+       soc:bt-wcn6750-qcom,bt-vdd-rfacmn   1                                 0mA   536mV  1120mV
+       soc:bt-wcn6750-qcom,bt-vdd-aon   1                                 0mA   536mV  1120mV
+       vreg_l10c_0p88             1    7      0    idle   720mV     0mA   720mV  1048mV 
+          ae94400.qcom,mdss_dsi_phy0-vdda-0p9   0                                 0mA   720mV   880mV
+          ace8000.qcom,csiphy4-csi-vdd-0p9   0                                 0mA     0mV     0mV
+          ace6000.qcom,csiphy3-csi-vdd-0p9   0                                 0mA     0mV     0mV
+          ace4000.qcom,csiphy2-csi-vdd-0p9   0                                 0mA     0mV     0mV
+          ace2000.qcom,csiphy1-csi-vdd-0p9   0                                 0mA     0mV     0mV
+          ace0000.qcom,csiphy0-csi-vdd-0p9   0                                 0mA     0mV     0mV
+          88e3000.phy-vdda-pll    1                                 0mA     0mV     0mV
+    vreg_s8b_bt                   1    4      0 unknown  1256mV     0mA  1256mV  1496mV 
+       soc:bt-wcn6750-qcom,bt-vdd-rfa2   1                                 0mA  1256mV  1496mV
+       camera_ultra_dvdd_ldo      0    2      0 unknown  1200mV     0mA  1200mV  1200mV 
+          ac4b000.qcom,cci1:qcom,eeprom3-cam_vdig   0                                 0mA     0mV     0mV
+          ac4b000.qcom,cci1:qcom,cam-sensor3-cam_vdig   0                                 0mA     0mV  1200mV
+       pm8008i_l1                 0    2      0 unknown  1000mV     0mA  1000mV  1200mV 
+          ac4a000.qcom,cci0:qcom,eeprom0-cam_vdig   0                                 0mA     0mV     0mV
+          ac4a000.qcom,cci0:qcom,cam-sensor0-cam_vdig   0                                 0mA  1000mV  1000mV
+       pm8008i_l2                 0    2      0 unknown  1200mV     0mA  1200mV  1200mV 
+          ac4a000.qcom,cci0:qcom,eeprom1-cam_vdig   0                                 0mA     0mV     0mV
+          ac4a000.qcom,cci0:qcom,cam-sensor1-cam_vdig   0                                 0mA     0mV  1200mV
+    vreg_bob                      5   23      0  normal  3320mV     0mA  3032mV  3960mV 
+       ac4b000.qcom,cci1:qcom,eeprom3-cam_bob   0                                 0mA     0mV     0mV
+       ac4b000.qcom,cci1:qcom,eeprom2-cam_bob   0                                 0mA     0mV     0mV
+       ac4a000.qcom,cci0:qcom,eeprom1-cam_bob   0                                 0mA     0mV     0mV
+       ac4a000.qcom,cci0:qcom,eeprom0-cam_bob   0                                 0mA     0mV     0mV
+       ac4b000.qcom,cci1:qcom,cam-sensor3-cam_bob   0                                 0mA     0mV     0mV
+       ac4b000.qcom,cci1:qcom,cam-sensor3-cam_bob   0                                 0mA     0mV     0mV
+       ac4b000.qcom,cci1:qcom,cam-sensor2-cam_bob   0                                 0mA     0mV     0mV
+       ac4b000.qcom,cci1:qcom,cam-sensor2-cam_bob   0                                 0mA     0mV     0mV
+       ac4a000.qcom,cci0:qcom,cam-sensor1-cam_bob   0                                 0mA     0mV     0mV
+       ac4a000.qcom,cci0:qcom,cam-sensor1-cam_bob   0                                 0mA     0mV     0mV
+       ac4a000.qcom,cci0:qcom,cam-sensor0-cam_bob   0                                 0mA     0mV     0mV
+       ac4a000.qcom,cci0:qcom,cam-sensor0-cam_bob   0                                 0mA     0mV     0mV
+       wcd938x-codec-cdc-vdd-mic-bias   1                                30mA  3296mV  3320mV
+       vreg_l2b_3p072             1    1      0  normal  2704mV     0mA  2704mV  3544mV 
+          88e3000.phy-vdda33      1                                 0mA     0mV     0mV
+       vreg_l17b_1p8              0    1      0  normal  1800mV     0mA  1704mV  1896mV 
+          wcd938x-codec-cdc-vdd-buck   0                               600mA* 1800mV  1800mV
+       vreg_l18b_1p8              3    3      0  normal  1800mV     0mA  1800mV  2000mV 
+          wcd938x-codec-cdc-vddpx   1                                30mA  1800mV  1800mV
+          wcd938x-codec-cdc-vdd-rxtx   1                                30mA  1800mV  1800mV
+          4-0028-qcom,sn-vdd-1p8   1                                 0mA     0mV     0mV
+       vreg_l19b_bt               1    1      0 unknown  1800mV     0mA  1800mV  2000mV 
+          soc:bt-wcn6750-qcom,bt-vdd-io   1                                 0mA  1800mV  2000mV
+       camera_wide_vana_ldo       0    2      0 unknown  2800mV     0mA  2800mV  2800mV 
+          ac4a000.qcom,cci0:qcom,eeprom0-cam_vana   0                                 0mA     0mV     0mV
+          ac4a000.qcom,cci0:qcom,cam-sensor0-cam_vana   0                                 0mA     0mV  2800mV
+       vreg_l11c_bt               1    1      0 unknown  2800mV     0mA  2800mV  3544mV 
+          soc:bt-wcn6750-qcom,bt-vdd-asd   1                                 0mA  2800mV  3544mV
+       vreg_l9c_cam               0    2      0  normal  2704mV     0mA  2704mV  3544mV 
+          ac4a000.qcom,cci0:qcom,cam-sensor0-cam_vaf   0                                 0mA     0mV     0mV
+          ac4a000.qcom,cci0:qcom,actuator0-cam_vaf   0                                 0mA     0mV     0mV
+       pm8008i_l3                 0    2      0 unknown  2704mV     0mA  2704mV  3000mV 
+          ac4a000.qcom,cci0:qcom,eeprom1-cam_vana   0                                 0mA     0mV     0mV
+          ac4a000.qcom,cci0:qcom,cam-sensor1-cam_vana   0                                 0mA  2704mV  2800mV
+       pm8008i_l4                 0    2      0 unknown  2704mV     0mA  2704mV  2896mV 
+          ac4b000.qcom,cci1:qcom,eeprom3-cam_vana   0                                 0mA     0mV     0mV
+          ac4b000.qcom,cci1:qcom,cam-sensor3-cam_vana   0                                 0mA  2704mV  2800mV
+       pm8008i_l7                 0    2      0 unknown  2704mV     0mA  2704mV  3000mV 
+          ac4b000.qcom,cci1:qcom,eeprom2-cam_vana   0                                 0mA     0mV     0mV
+          ac4b000.qcom,cci1:qcom,cam-sensor2-cam_vana   0                                 0mA  2704mV  2800mV
+    vreg_s1c_bt                   1    1      0 unknown  2192mV     0mA  2192mV  2208mV 
+       soc:bt-wcn6750-qcom,bt-vdd-ipa-2p2   1                                 0mA  2192mV  2208mV
+ refgen                           1    5      0 unknown     0mV     0mA     0mV     0mV 
+    ace8000.qcom,csiphy4-refgen   0                                 0mA     0mV     0mV
+    ace6000.qcom,csiphy3-refgen   0                                 0mA     0mV     0mV
+    ace4000.qcom,csiphy2-refgen   0                                 0mA     0mV     0mV
+    ace2000.qcom,csiphy1-refgen   0                                 0mA     0mV     0mV
+    ace0000.qcom,csiphy0-refgen   0                                 0mA     0mV     0mV
+ ts_avdd                          1    1      0 unknown     0mV     0mA     0mV     0mV 
+    spi13.0-avdd                  1                                 0mA     0mV     0mV
+ gpu_cx_gdsc                      0    2      0 unknown     0mV     0mA     0mV     0mV 
+    3d6a000.qcom,gmu-vddcx        0                                 0mA     0mV     0mV
+    3da0000.qcom,kgsl-iommu-vddcx   0                                 0mA     0mV     0mV
+ gpu_gx_gdsc                      0    1      0 unknown     0mV     0mA     0mV     0mV 
+    3d6a000.qcom,gmu-vdd          0                                 0mA     0mV     0mV
+ video_cc_mvsc_gdsc               0    1      0 unknown     0mV     0mA     0mV     0mV 
+    aa00000.qcom,vidc-iris-ctl    0                                 0mA     0mV     0mV
+ video_cc_mvs0_gdsc               0    1      0 unknown     0mV     0mA     0mV     0mV 
+    aa00000.qcom,vidc-vcodec      0                                 0mA     0mV     0mV
+ cam_cc_titan_top_gdsc            0   31      0 unknown     0mV     0mA     0mV     0mV 
+    ac6b000.qcom,lrme-camss-vdd   0                                 0mA     0mV     0mV
+    ac52000.qcom,jpegdma-camss-vdd   0                                 0mA     0mV     0mV
+    ac4e000.qcom,jpegenc-camss-vdd   0                                 0mA     0mV     0mV
+    ac00000.qcom,a5-camss-vdd     0                                 0mA     0mV     0mV
+    ac4b000.qcom,cci1:qcom,eeprom3-cam_clk   0                                 0mA     0mV     0mV
+    ac4b000.qcom,cci1:qcom,eeprom2-cam_clk   0                                 0mA     0mV     0mV
+    ac4a000.qcom,cci0:qcom,eeprom1-cam_clk   0                                 0mA     0mV     0mV
+    ac4a000.qcom,cci0:qcom,eeprom0-cam_clk   0                                 0mA     0mV     0mV
+    ac4b000.qcom,cci1:qcom,cam-sensor3-cam_clk   0                                 0mA     0mV     0mV
+    ac4b000.qcom,cci1:qcom,cam-sensor2-cam_clk   0                                 0mA     0mV     0mV
+    ac4a000.qcom,cci0:qcom,cam-sensor1-cam_clk   0                                 0mA     0mV     0mV
+    ac4a000.qcom,cci0:qcom,cam-sensor0-cam_clk   0                                 0mA     0mV     0mV
+    ace8000.qcom,csiphy4-gdscr    0                                 0mA     0mV     0mV
+    ace6000.qcom,csiphy3-gdscr    0                                 0mA     0mV     0mV
+    ace4000.qcom,csiphy2-gdscr    0                                 0mA     0mV     0mV
+    ace2000.qcom,csiphy1-gdscr    0                                 0mA     0mV     0mV
+    ace0000.qcom,csiphy0-gdscr    0                                 0mA     0mV     0mV
+    ac4b000.qcom,cci1-gdscr       0                                 0mA     0mV     0mV
+    ac4a000.qcom,cci0-gdscr       0                                 0mA     0mV     0mV
+    accb000.qcom,vfe-lite1-camss   0                                 0mA     0mV     0mV
+    acc4000.qcom,vfe-lite0-camss   0                                 0mA     0mV     0mV
+    acbd000.qcom,vfe2-camss       0                                 0mA     0mV     0mV
+    acb6000.qcom,vfe1-camss       0                                 0mA     0mV     0mV
+    acaf000.qcom,vfe0-camss       0                                 0mA     0mV     0mV
+    accf000.qcom,csid-lite1-camss   0                                 0mA     0mV     0mV
+    acc8000.qcom,csid-lite0-camss   0                                 0mA     0mV     0mV
+    acc1000.qcom,csid2-camss      0                                 0mA     0mV     0mV
+    acba000.qcom,csid1-camss      0                                 0mA     0mV     0mV
+    acb3000.qcom,csid0-camss      0                                 0mA     0mV     0mV
+    ac48000.qcom,cpas-cdm0-camss   0                                 0mA     0mV     0mV
+    ac40000.qcom,cam-cpas-camss-vdd   0                                 0mA     0mV     0mV
+ cam_cc_bps_gdsc                  0    1      0 unknown     0mV     0mA     0mV     0mV 
+    ac6f000.qcom,bps-bps-vdd      0                                 0mA     0mV     0mV
+ cam_cc_ife_0_gdsc                0    2      0 unknown     0mV     0mA     0mV     0mV 
+    acaf000.qcom,vfe0-ife0        0                                 0mA     0mV     0mV
+    acb3000.qcom,csid0-ife0       0                                 0mA     0mV     0mV
+ cam_cc_ife_1_gdsc                0    2      0 unknown     0mV     0mA     0mV     0mV 
+    acb6000.qcom,vfe1-ife1        0                                 0mA     0mV     0mV
+    acba000.qcom,csid1-ife1       0                                 0mA     0mV     0mV
+ cam_cc_ife_2_gdsc                0    2      0 unknown     0mV     0mA     0mV     0mV 
+    acbd000.qcom,vfe2-ife2        0                                 0mA     0mV     0mV
+    acc1000.qcom,csid2-ife2       0                                 0mA     0mV     0mV
+ cam_cc_ipe_0_gdsc                0    1      0 unknown     0mV     0mA     0mV     0mV 
+    ac87000.qcom,ipe0-ipe0-vdd    0                                 0mA     0mV     0mV

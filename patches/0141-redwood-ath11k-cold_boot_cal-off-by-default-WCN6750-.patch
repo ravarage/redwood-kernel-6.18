@@ -1,0 +1,31 @@
+From 0a82a2894c6f33cf0f8575904bea10e723067970 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 5 Dec 2026 17:44:23 +0300
+Subject: [PATCH 141/180] redwood: ath11k: cold_boot_cal off by default
+ (WCN6750 post-calibration core start resets the SoC)
+
+---
+ drivers/net/wireless/ath/ath11k/qmi.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/net/wireless/ath/ath11k/qmi.c b/drivers/net/wireless/ath/ath11k/qmi.c
+index 275471dc4b69a..8a98cba6c49c9 100644
+--- a/drivers/net/wireless/ath/ath11k/qmi.c
++++ b/drivers/net/wireless/ath/ath11k/qmi.c
+@@ -25,7 +25,12 @@
+ 
+ #define FW_BUILD_ID_MASK "QC_IMAGE_VERSION_STRING="
+ 
+-bool ath11k_cold_boot_cal = 1;
++/*
++ * redwood (2026-12-05): default off. On WCN6750 under Gunyah the ath11k core start that follows the end of cold-boot
++ * calibration (~7 s after firmware start) silently resets the SoC (PS_HOLD warm reset) in about 3 of 4 boots; with
++ * calibration off, core start runs right after FW_INIT_DONE and no reset was seen (FINDINGS 12-05 17:45/18:00).
++ */
++bool ath11k_cold_boot_cal;
+ EXPORT_SYMBOL(ath11k_cold_boot_cal);
+ module_param_named(cold_boot_cal, ath11k_cold_boot_cal, bool, 0644);
+ MODULE_PARM_DESC(cold_boot_cal,
+-- 
+2.56.1
+

@@ -1,0 +1,28 @@
+From b5c42021494b19c9fe7029cd6a17d18b427b98ec Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Thu, 29 Oct 2026 18:59:01 +0300
+Subject: [PATCH 040/180] redwood m3l: qcom_pd_mapper: match qcom,yupik (sc7280
+ domains)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit a1ce09e22730eef756e5f43b5a61da374f0fe38c)
+---
+ drivers/soc/qcom/qcom_pd_mapper.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/drivers/soc/qcom/qcom_pd_mapper.c b/drivers/soc/qcom/qcom_pd_mapper.c
+index 6384f271953d4..e26c8026d5ada 100644
+--- a/drivers/soc/qcom/qcom_pd_mapper.c
++++ b/drivers/soc/qcom/qcom_pd_mapper.c
+@@ -561,6 +561,8 @@ static const struct of_device_id qcom_pdm_domains[] __maybe_unused = {
+ 	{ .compatible = "qcom,msm8998", .data = msm8998_domains, },
+ 	{ .compatible = "qcom,qcm2290", .data = qcm2290_domains, },
+ 	{ .compatible = "qcom,qcm6490", .data = sc7280_domains, },
++	/* redwood: ABL needs the stock root compatible "qcom,yupik-idp", "qcom,yupik" */
++	{ .compatible = "qcom,yupik", .data = sc7280_domains, },
+ 	{ .compatible = "qcom,qcs404", .data = qcs404_domains, },
+ 	{ .compatible = "qcom,sc7180", .data = sc7180_domains, },
+ 	{ .compatible = "qcom,sc7280", .data = sc7280_domains, },
+-- 
+2.56.1
+

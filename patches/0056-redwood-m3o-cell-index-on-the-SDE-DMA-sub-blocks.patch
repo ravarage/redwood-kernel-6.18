@@ -1,0 +1,33 @@
+From fd4fb2b0dbf4085ce59b1a51801eb644e9125498 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 30 Oct 2026 13:14:42 +0300
+Subject: [PATCH 056/180] redwood m3o: cell-index on the SDE DMA sub-blocks
+
+(cherry picked from commit 08325dd8acc206393cccb4f18baf3b361e06dafb)
+---
+ arch/arm64/boot/dts/qcom/sm7325-redwood-sde.dtsi | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-redwood-sde.dtsi b/arch/arm64/boot/dts/qcom/sm7325-redwood-sde.dtsi
+index d927b3dcd545a..f7ceb8b9111b6 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-redwood-sde.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm7325-redwood-sde.dtsi
+@@ -274,6 +274,7 @@ qcom,sde-sspp-vig-blocks {
+ 		qcom,sde-sspp-dma-blocks {
+ 
+ 			dgm@0 {
++				cell-index = <0>;
+ 				qcom,sde-dma-igc = <0x400 0x50000>;
+ 				qcom,sde-dma-gc = <0x600 0x50000>;
+ 				qcom,sde-dma-inverse-pma;
+@@ -281,6 +282,7 @@ dgm@0 {
+ 			};
+ 
+ 			dgm@1 {
++				cell-index = <1>;
+ 				qcom,sde-dma-igc = <0x1400 0x50000>;
+ 				qcom,sde-dma-gc = <0x600 0x50000>;
+ 				qcom,sde-dma-inverse-pma;
+-- 
+2.56.1
+

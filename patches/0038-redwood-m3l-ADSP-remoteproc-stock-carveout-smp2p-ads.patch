@@ -1,0 +1,42 @@
+From 45682da6e027b710a101429ed212455b88b6445e Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Thu, 29 Oct 2026 18:54:36 +0300
+Subject: [PATCH 038/180] redwood m3l: ADSP remoteproc (stock carveout),
+ smp2p-adsp
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 70095fe6a8aae28174b6055a58e8d2649284c347)
+---
+ arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index af41a3b04afc5..28c6c7d27e394 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -43,9 +43,7 @@ aliases {
+ 		serial0 = &uart5;
+ 	};
+ 
+-	smp2p-adsp {
+-		status = "disabled";
+-	};
++	/* m3l: ADSP on (smp2p-adsp default) */
+ 
+ 	smp2p-mpss {
+ 		status = "disabled";
+@@ -673,8 +671,10 @@ &pmk8350_vadc {
+ 	status = "disabled";
+ };
+ 
++/* m3l: audio DSP (stock carveout pil_adsp_mem 0x86700000, 0x4000000); started from /tmp/rootcmd. */
+ &remoteproc_adsp {
+-	status = "disabled";
++	firmware-name = "adsp.mdt";
++	status = "okay";
+ };
+ 
+ /*
+-- 
+2.56.1
+

@@ -1,0 +1,108 @@
+From 56e813564122bf9fd9903300477f3904678a5f5a Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 31 Oct 2026 09:28:34 +0300
+Subject: [PATCH 074/180] redwood m4-cal: venus probe: defer on missing
+ firmware, reach the firmware stage
+
+Item 5 of the audio/m4 unblock set (boot-triage item 5). Three pieces,
+verified against boot26 logs + the built DTB + the stock ROM DTB:
+
+1. venus_boot(): a venus.mdt load failure of -ENOENT now returns
+   -EPROBE_DEFER so the driver core retries the probe after the firmware
+   partition is mounted (was: hard -EINVAL, probe died permanently).
+
+2. Verified correction of the report's diagnosis: the boot26 line
+   'probe with driver qcom-venus failed with error -2' is NOT the
+   firmware request - it is core_clks_get()'s devm_clk_get on the
+   DISABLED videocc provider (clk.c of_clk_get_hw_from_clkspec returns
+   -ENOENT for a disabled clock-provider node). venus_boot() translated
+   firmware errors to -EINVAL (-22) and no 'fail to load video firmware'
+   line exists in the log. So the firmware stage was never reached.
+   Fix: re-enable &videocc (disabled in the milestone-1 'disable unneeded
+   peripherals' sweep; stock rom-live.dts/dtb0.dts keep their videocc
+   enabled) and build its driver (CONFIG_SC_VIDEOCC_7280=y - was not set,
+   so no clock provider would have registered even when enabled).
+
+3. firmware-name = "venus.mdt" on &venus: the stock partition files are
+   venus.mdt + venus.bNN (stock PIL node qcom,firmware-name = "venus",
+   peripheral-loader.c snprintf '%s.mdt'/'%s.b%02d'; mainline mdt_loader
+   derives the same segment names). The upstream default
+   qcom/vpu-2.0/venus.mbn is not shipped by the ROM. GUESS: whether the
+   partition also ships vpu20_1v.mdt (stock vidc node
+   vidc,firmware-name = "vpu20_1v") - venus.mdt is the name the stock
+   PIL node and the report use.
+
+With this, first probe before the firmware mount defers instead of
+failing, and the retried probe finds the stock-named firmware; this is
+what clears the 'sync_state() pending due to aa00000.video-codec' lines.
+
+(cherry picked from commit 03dc1cf705c60df4ace38a245b5aefd185c0e974)
+---
+ .../arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts | 15 +++++++++++++++
+ arch/arm64/configs/redwood_m4.fragment            |  4 ++++
+ drivers/media/platform/qcom/venus/firmware.c      |  8 ++++++++
+ 3 files changed, 27 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+index 377907f80b1d5..379d19d5367cf 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood.dts
+@@ -1159,6 +1159,21 @@ qcom,modem_glink_ssr {
+    from /vendor/firmware like the other DSPs */
+ &venus {
+ 	status = "okay";
++	/* stock PIL name (stock venus node qcom,firmware-name = "venus"):
++	 * venus.mdt + venus.bNN segments on the firmware partition. The
++	 * upstream default (qcom/vpu-2.0/venus.mbn) is not what the ROM ships.
++	 */
++	firmware-name = "venus.mdt";
++};
++
++/* The clocks/GDSCs of venus come from videocc (sc7280.dtsi); it was
++   disabled in the milestone-1 "disable unneeded peripherals" sweep and
++   stock keeps its own videocc enabled (rom-live.dts clock-controller@aaf0000).
++   Without it every venus clock lookup returns -ENOENT
++   (clk.c of_clk_get_hw_from_clkspec: disabled provider node) and the probe
++   fails before the firmware stage. */
++&videocc {
++	status = "okay";
+ };
+ 
+ &sound {
+diff --git a/arch/arm64/configs/redwood_m4.fragment b/arch/arm64/configs/redwood_m4.fragment
+index c8fe0a30634eb..d1261354115cd 100644
+--- a/arch/arm64/configs/redwood_m4.fragment
++++ b/arch/arm64/configs/redwood_m4.fragment
+@@ -23,6 +23,10 @@ CONFIG_REDWOOD_WLAN_CTRL=y
+ CONFIG_IR_SPI=y
+ # Venus video codec (mainline qcom,sc7280-venus; node already in sc7280.dtsi)
+ CONFIG_VIDEO_QCOM_VENUS=y
++# venus clocks/GDSCs live in videocc; without this driver every venus clock
++# lookup fails with -ENOENT (disabled provider) and the probe never reaches
++# the firmware stage
++CONFIG_SC_VIDEOCC_7280=y
+ # NFC: QTI SN1xx char driver /dev/nq-nci (stock drivers/nfc/qti, no NFC core needed)
+ CONFIG_NFC_QTI_I2C=y
+ # Haptics: awinic hv (stock techpack/vibrator/hv_haptics, aw869x+aw8692x)
+diff --git a/drivers/media/platform/qcom/venus/firmware.c b/drivers/media/platform/qcom/venus/firmware.c
+index af0ac40bec9b9..70f15adf700b0 100644
+--- a/drivers/media/platform/qcom/venus/firmware.c
++++ b/drivers/media/platform/qcom/venus/firmware.c
+@@ -236,6 +236,14 @@ int venus_boot(struct venus_core *core)
+ 		fwpath = core->res->fwname;
+ 
+ 	ret = venus_load_fw(core, fwpath, &mem_phys, &mem_size);
++	if (ret == -ENOENT) {
++		/*
++		 * venus.mdt not on disk yet: the firmware partition is mounted
++		 * from userspace after boot. Defer so the driver core retries
++		 * the probe once it is (redwood m4-cal).
++		 */
++		return -EPROBE_DEFER;
++	}
+ 	if (ret) {
+ 		dev_err(dev, "fail to load video firmware\n");
+ 		return -EINVAL;
+-- 
+2.56.1
+

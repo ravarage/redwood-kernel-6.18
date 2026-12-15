@@ -1,0 +1,93 @@
+From d2a6ddd58e07d9edf8a87e1b0a54d545b0c0b327 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 11 Dec 2026 19:59:17 +0300
+Subject: [PATCH 152/180] redwood #74: replay deferred resume edges via hard
+ irq_work + handle_irq_event (no GIC retrigger)
+
+A hardware retrigger (check_irq_resend -> GICD_ISPENDR) of an edge latched while suspended
+(Wi-Fi ce2, fingerprint, IPA) right after resume stalls the whole SoC: #69-#72 froze with the
+last PMRING entry REPLAY + SUSP_FIN+, no handler ran; #73 with the edges dropped: 9 wakes
+(6 by ce2), no freeze. Call the handlers from hard-IRQ context instead, as 5.4's sw resend did.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel/irq/pm.c | 37 ++++++++++++++++++++++++++-----------
+ 1 file changed, 26 insertions(+), 11 deletions(-)
+
+diff --git a/kernel/irq/pm.c b/kernel/irq/pm.c
+index 0031f9735b82b..2f630102e187e 100644
+--- a/kernel/irq/pm.c
++++ b/kernel/irq/pm.c
+@@ -12,6 +12,7 @@
+ #include <linux/syscore_ops.h>
+ #include <linux/pstore.h>
+ #include <linux/kernel.h>
++#include <linux/irq_work.h>
+ 
+ #include "internals.h"
+ 
+@@ -176,16 +177,16 @@ static void redwood_defer_replay_note(struct irq_desc *desc)
+ 	pmring_log("DEFER irq=%u", irq_desc_get_irq(desc));
+ }
+ 
+-/**
+- * irq_pm_replay_deferred - replay edge IRQs held back by resume_device_irqs()
+- *
+- * Called after dpm_resume_end(), with every device fully resumed.
++/*
++ * Runs in hard-IRQ context (IRQ_WORK_INIT_HARD): call the handlers directly instead of
++ * check_irq_resend(). A GIC/PDC hardware retrigger of a latched edge right after resume
++ * stalls the whole SoC on redwood (Wi-Fi ce2/fingerprint/IPA; #69-#73 tests, 2026-12-11).
+  */
+-void irq_pm_replay_deferred(void)
++static void redwood_replay_fn(struct irq_work *work)
+ {
+ 	unsigned int irqs[REDWOOD_DEFER_MAX], n, i;
+ 
+-	scoped_guard(raw_spinlock_irqsave, &redwood_defer_lock) {
++	scoped_guard(raw_spinlock, &redwood_defer_lock) {
+ 		n = redwood_ndeferred;
+ 		memcpy(irqs, redwood_deferred, n * sizeof(irqs[0]));
+ 		redwood_ndeferred = 0;
+@@ -196,19 +197,33 @@ void irq_pm_replay_deferred(void)
+ 
+ 		if (!desc)
+ 			continue;
+-		guard(raw_spinlock_irqsave)(&desc->lock);
+-		if (!desc->action || irqd_irq_disabled(&desc->irq_data))
+-			continue;	/* re-latches at the GIC/PDC if still asserted */
++		guard(raw_spinlock)(&desc->lock);
++		/* disabled: dropped, like a masked edge; no PENDING, which would hw-retrigger on enable */
++		if (!desc->action || irqd_irq_disabled(&desc->irq_data) ||
++		    irqd_irq_inprogress(&desc->irq_data))
++			continue;
+ 		if (READ_ONCE(redwood_defer_drop)) {
+ 			pmring_log("DROP irq=%u", irqs[i]);
+ 			continue;
+ 		}
+-		desc->istate |= IRQS_PENDING;
+ 		pmring_log("REPLAY irq=%u", irqs[i]);
+-		check_irq_resend(desc, false);
++		kstat_incr_irqs_this_cpu(desc);
++		handle_irq_event(desc);
+ 	}
+ }
+ 
++static struct irq_work redwood_replay_work = IRQ_WORK_INIT_HARD(redwood_replay_fn);
++
++/**
++ * irq_pm_replay_deferred - replay edge IRQs held back by resume_device_irqs()
++ *
++ * Called after dpm_resume_end(), with every device fully resumed.
++ */
++void irq_pm_replay_deferred(void)
++{
++	irq_work_queue(&redwood_replay_work);
++}
++
+ static void resume_irq(struct irq_desc *desc)
+ {
+ 	struct irq_data *irqd = &desc->irq_data;
+-- 
+2.56.1
+

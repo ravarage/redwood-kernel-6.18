@@ -1,0 +1,53 @@
+From 94102d767570b620d127a8f4d070728b66c9444d Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 27 Nov 2026 12:40:38 +0300
+Subject: [PATCH 121/180] redwood: PTSHARE off unless ptshare=on
+
+MAP_PT_SHARED is ignored (private page tables), as on a kernel without
+PTSHARE. 6.18.32, the working daily, has no PTSHARE.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ mm/ptshare.c | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/mm/ptshare.c b/mm/ptshare.c
+index 221cbbb9b0515..d4f3fb85af995 100644
+--- a/mm/ptshare.c
++++ b/mm/ptshare.c
+@@ -286,11 +286,32 @@ unsigned long __ptshare_get_unmapped_area(unsigned long addr, unsigned long len,
+ 	return area;
+ }
+ 
++/*
++ * redwood: page table sharing is off unless the command line says ptshare=on.
++ * 6.18.33 and 6.18.39 reset on the daily ROM right after zygote starts forking,
++ * and 6.18.32 (no PTSHARE) does not. Requests then use private page tables,
++ * the same fallback as the page size emulation case below.
++ */
++static bool redwood_ptshare_enabled;
++
++static int __init redwood_ptshare_setup(char *arg)
++{
++	redwood_ptshare_enabled = arg && !strcmp(arg, "on");
++	return 0;
++}
++early_param("ptshare", redwood_ptshare_setup);
++
+ int __ptshare_validate_mmap(struct file *file, unsigned long addr,
+ 			    unsigned long len, vm_flags_t *vm_flags)
+ {
+ 	struct ptshare_desc *desc;
+ 
++	/* Disabled: ignore MAP_PT_SHARED, as a kernel without PTSHARE does. */
++	if (!redwood_ptshare_enabled) {
++		*vm_flags &= ~VM_PT_SHARED;
++		return 0;
++	}
++
+ 	/* Re-checked on the final vm_file in ptshare_install_vma(). */
+ 	if (unlikely(!ptshare_file_supported(file)))
+ 		return -EINVAL;
+-- 
+2.56.1
+

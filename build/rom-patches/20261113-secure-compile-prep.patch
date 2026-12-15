@@ -1,0 +1,37 @@
+--- a/Kbuild
++++ b/Kbuild
+@@ -1,5 +1,5 @@
+-ccflags-y += -I$(srctree)/techpack/securemsm -I$(srctree)/techpack/securemsm/linux \
+-	-I$(srctree)/techpack/securemsm/include/uapi -I$(srctree)/techpack/securemsm/include/uapi/linux
++ccflags-y += -I$(src) -I$(src)/linux \
++	-I$(src)/include/uapi -I$(src)/include/uapi/linux
+ 
+ obj-$(CONFIG_QSEECOM) += qseecom_dlkm.o
+ qseecom_dlkm-y := qseecom/qseecom.o
+@@ -14,4 +14,4 @@
+ 
+ obj-$(CONFIG_QCOM_SMCINVOKE) += smcinvoke_dlkm.o
+ smcinvoke_dlkm-objs := smcinvoke/smcinvoke_kernel.o smcinvoke/smcinvoke.o
+-CFLAGS_smcinvoke/smcinvoke.o := -DSMCINVOKE_TRACE_INCLUDE_PATH=../../techpack/securemsm/smcinvoke
++CFLAGS_smcinvoke/smcinvoke.o := -DSMCINVOKE_TRACE_INCLUDE_PATH=$(src)/smcinvoke
+--- a/crypto-qti/qce50.c
++++ b/crypto-qti/qce50.c
+@@ -2938,7 +2938,7 @@
+ 
+ static void qce_multireq_timeout(struct timer_list *data)
+ {
+-	struct qce_device *pce_dev = from_timer(pce_dev, data, timer);
++	struct qce_device *pce_dev = timer_container_of(pce_dev, data, timer);
+ 	int ret = 0;
+ 	int last_seq;
+ 	unsigned long flags;
+--- a/smcinvoke/smcinvoke.c
++++ b/smcinvoke/smcinvoke.c
+@@ -2959,5 +2959,5 @@
+ 
+ MODULE_LICENSE("GPL v2");
+ MODULE_DESCRIPTION("SMC Invoke driver");
+-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
+-MODULE_IMPORT_NS(DMA_BUF);
++MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
++MODULE_IMPORT_NS("DMA_BUF");

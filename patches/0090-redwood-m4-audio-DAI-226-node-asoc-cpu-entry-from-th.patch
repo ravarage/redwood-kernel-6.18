@@ -1,0 +1,340 @@
+From 0656b8bf9b1de65e0c484c0b780de52745782193 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Fri, 6 Nov 2026 22:02:35 +0300
+Subject: [PATCH 090/180] redwood m4-audio: DAI 226 node + asoc-cpu entry from
+ the generator (6.12 afe_pcm_rx1 link)
+
+(cherry picked from commit fe676d35a1d3702bff4a6e778bcb6cbfd553dddd)
+---
+ .../dts/qcom/sm7325-redwood-audio-dl.dtsi     | 275 +++++++++---------
+ .../qcom/sm7325-xiaomi-redwood-dlaudio.dts    |  10 +-
+ 2 files changed, 142 insertions(+), 143 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-redwood-audio-dl.dtsi b/arch/arm64/boot/dts/qcom/sm7325-redwood-audio-dl.dtsi
+index 99e57ca24766d..d42df2f2c2b62 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-redwood-audio-dl.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm7325-redwood-audio-dl.dtsi
+@@ -286,6 +286,11 @@ qcom,msm-lsm-client {
+ 	};
+ 	qcom,msm-dai-q6 {
+ 		compatible = "qcom,msm-dai-q6";
++		qcom,msm-dai-q6-be-afe-pcm-rx-1 {
++			compatible = "qcom,msm-dai-q6-dev";
++			qcom,msm-dai-q6-dev-id = <0xe2>;
++			phandle = <0x4ea>;
++		};
+ 		qcom,msm-dai-q6-sb-7-rx {
+ 			compatible = "qcom,msm-dai-q6-dev";
+ 			qcom,msm-dai-q6-dev-id = <0x400e>;
+@@ -2312,8 +2317,8 @@ sound {
+ 				clocks = <0x148 0x00>;
+ 				asoc-platform = <0x167 0x168 0x169 0x16a 0x16b 0x16c 0x16d 0x16e 0x16f 0x170 0x171 0x172 0x173>;
+ 				asoc-platform-names = "msm-pcm-dsp.0", "msm-pcm-dsp.1", "msm-pcm-dsp.2", "msm-voip-dsp", "msm-pcm-voice", "msm-pcm-loopback", "msm-compress-dsp", "msm-pcm-hostless", "msm-pcm-afe", "msm-lsm-client", "msm-pcm-routing", "msm-compr-dsp", "msm-pcm-dsp-noirq";
+-				asoc-cpu = <0x174 0x175 0x176 0x177 0x178 0x179 0x17a 0x17b 0x17c 0x17d 0x17e 0x17f 0x180 0x181 0x182 0x183 0x184 0x185 0x186 0x187 0x188 0x189 0x18a 0x18b 0x18c 0x18d 0x18e 0x18f 0x190 0x191 0x192 0x193 0x194 0x195 0x196 0x197 0x198 0x199 0x19a 0x19b 0x19c 0x19d 0x19e 0x19f 0x1a0 0x1a1 0x1a2 0x1a3 0x1a4 0x1a5 0x1a6 0x1a7 0x1a8 0x1a9 0x1aa 0x1ab 0x1ac 0x1ad 0x1ae 0x1af 0x1b0 0x1b1 0x1b2 0x1b3 0x1b4 0x1b5 0x1b6 0x1b7 0x1b8 0x1b9 0x1ba 0x1bb 0x1bc>;
+-				asoc-cpu-names = "msm-dai-q6-dp.0", "msm-dai-q6-dp.1", "msm-dai-q6-mi2s.0", "msm-dai-q6-mi2s.1", "msm-dai-q6-mi2s.2", "msm-dai-q6-mi2s.3", "msm-dai-q6-mi2s.4", "msm-dai-q6-mi2s.5", "msm-dai-q6-mi2s.6", "msm-dai-q6-mi2s.7", "msm-dai-q6-mi2s.8", "msm-dai-q6-mi2s.9", "msm-dai-q6-mi2s.10", "msm-dai-q6-mi2s.11", "msm-dai-q6-auxpcm.1", "msm-dai-q6-auxpcm.2", "msm-dai-q6-auxpcm.3", "msm-dai-q6-auxpcm.4", "msm-dai-q6-auxpcm.5", "msm-dai-q6-auxpcm.6", "msm-dai-q6-dev.224", "msm-dai-q6-dev.225", "msm-dai-q6-dev.241", "msm-dai-q6-dev.240", "msm-dai-q6-dev.32771", "msm-dai-q6-dev.32772", "msm-dai-q6-dev.32773", "msm-dai-q6-dev.32770", "msm-dai-q6-dev.242", "msm-dai-q6-dev.8194", "msm-dai-q6-dev.8195", "msm-dai-q6-dev.28672", "msm-dai-q6-dev.28673", "msm-dai-q6-dev.16398", "msm-dai-q6-dev.16399", "msm-dai-q6-dev.16401", "msm-dai-q6-tdm.36864", "msm-dai-q6-tdm.36865", "msm-dai-q6-tdm.36866", "msm-dai-q6-tdm.36867", "msm-dai-q6-tdm.36880", "msm-dai-q6-tdm.36881", "msm-dai-q6-tdm.36896", "msm-dai-q6-tdm.36897", "msm-dai-q6-tdm.36912", "msm-dai-q6-tdm.36913", "msm-dai-q6-tdm.36928", "msm-dai-q6-tdm.36929", "msm-dai-q6-tdm.36944", "msm-dai-q6-tdm.36945", "msm-dai-cdc-dma-dev.45056", "msm-dai-cdc-dma-dev.45057", "msm-dai-cdc-dma-dev.45058", "msm-dai-cdc-dma-dev.45059", "msm-dai-cdc-dma-dev.45061", "msm-dai-cdc-dma-dev.45089", "msm-dai-cdc-dma-dev.45091", "msm-dai-cdc-dma-dev.45093", "msm-dai-cdc-dma-dev.45104", "msm-dai-cdc-dma-dev.45105", "msm-dai-cdc-dma-dev.45106", "msm-dai-cdc-dma-dev.45107", "msm-dai-cdc-dma-dev.45108", "msm-dai-cdc-dma-dev.45109", "msm-dai-cdc-dma-dev.45110", "msm-dai-cdc-dma-dev.45111", "msm-dai-cdc-dma-dev.45112", "msm-dai-cdc-dma-dev.45113", "msm-dai-cdc-dma-dev.45114", "msm-dai-cdc-dma-dev.45115", "msm-dai-cdc-dma-dev.45116", "msm-dai-cdc-dma-dev.45118", "msm-dai-q6-dev.24577";
++				asoc-cpu = <0x174 0x175 0x176 0x177 0x178 0x179 0x17a 0x17b 0x17c 0x17d 0x17e 0x17f 0x180 0x181 0x182 0x183 0x184 0x185 0x186 0x187 0x188 0x189 0x18a 0x18b 0x18c 0x18d 0x18e 0x18f 0x190 0x191 0x192 0x193 0x194 0x195 0x196 0x197 0x198 0x199 0x19a 0x19b 0x19c 0x19d 0x19e 0x19f 0x1a0 0x1a1 0x1a2 0x1a3 0x1a4 0x1a5 0x1a6 0x1a7 0x1a8 0x1a9 0x1aa 0x1ab 0x1ac 0x1ad 0x1ae 0x1af 0x1b0 0x1b1 0x1b2 0x1b3 0x1b4 0x1b5 0x1b6 0x1b7 0x1b8 0x1b9 0x1ba 0x1bb 0x1bc 0x4ea>;
++				asoc-cpu-names = "msm-dai-q6-dp.0", "msm-dai-q6-dp.1", "msm-dai-q6-mi2s.0", "msm-dai-q6-mi2s.1", "msm-dai-q6-mi2s.2", "msm-dai-q6-mi2s.3", "msm-dai-q6-mi2s.4", "msm-dai-q6-mi2s.5", "msm-dai-q6-mi2s.6", "msm-dai-q6-mi2s.7", "msm-dai-q6-mi2s.8", "msm-dai-q6-mi2s.9", "msm-dai-q6-mi2s.10", "msm-dai-q6-mi2s.11", "msm-dai-q6-auxpcm.1", "msm-dai-q6-auxpcm.2", "msm-dai-q6-auxpcm.3", "msm-dai-q6-auxpcm.4", "msm-dai-q6-auxpcm.5", "msm-dai-q6-auxpcm.6", "msm-dai-q6-dev.224", "msm-dai-q6-dev.225", "msm-dai-q6-dev.241", "msm-dai-q6-dev.240", "msm-dai-q6-dev.32771", "msm-dai-q6-dev.32772", "msm-dai-q6-dev.32773", "msm-dai-q6-dev.32770", "msm-dai-q6-dev.242", "msm-dai-q6-dev.8194", "msm-dai-q6-dev.8195", "msm-dai-q6-dev.28672", "msm-dai-q6-dev.28673", "msm-dai-q6-dev.16398", "msm-dai-q6-dev.16399", "msm-dai-q6-dev.16401", "msm-dai-q6-tdm.36864", "msm-dai-q6-tdm.36865", "msm-dai-q6-tdm.36866", "msm-dai-q6-tdm.36867", "msm-dai-q6-tdm.36880", "msm-dai-q6-tdm.36881", "msm-dai-q6-tdm.36896", "msm-dai-q6-tdm.36897", "msm-dai-q6-tdm.36912", "msm-dai-q6-tdm.36913", "msm-dai-q6-tdm.36928", "msm-dai-q6-tdm.36929", "msm-dai-q6-tdm.36944", "msm-dai-q6-tdm.36945", "msm-dai-cdc-dma-dev.45056", "msm-dai-cdc-dma-dev.45057", "msm-dai-cdc-dma-dev.45058", "msm-dai-cdc-dma-dev.45059", "msm-dai-cdc-dma-dev.45061", "msm-dai-cdc-dma-dev.45089", "msm-dai-cdc-dma-dev.45091", "msm-dai-cdc-dma-dev.45093", "msm-dai-cdc-dma-dev.45104", "msm-dai-cdc-dma-dev.45105", "msm-dai-cdc-dma-dev.45106", "msm-dai-cdc-dma-dev.45107", "msm-dai-cdc-dma-dev.45108", "msm-dai-cdc-dma-dev.45109", "msm-dai-cdc-dma-dev.45110", "msm-dai-cdc-dma-dev.45111", "msm-dai-cdc-dma-dev.45112", "msm-dai-cdc-dma-dev.45113", "msm-dai-cdc-dma-dev.45114", "msm-dai-cdc-dma-dev.45115", "msm-dai-cdc-dma-dev.45116", "msm-dai-cdc-dma-dev.45118", "msm-dai-q6-dev.24577", "msm-dai-q6-dev.226";
+ 				phandle = <0x3dc>;
+ 				qcom,model = "lahaina-yupikidp-snd-card";
+ 				qcom,msm-mi2s-master = <0x01 0x01 0x01 0x01 0x01 0x01>;
+@@ -2982,139 +2987,6 @@ va_npl_clk {
+ };
+ 
+ &tlmm {
+-	top_smartpa_int_active {
+-		phandle = <0x49e>;
+-		mux {
+-			pins = "gpio102";
+-			function = "gpio";
+-		};
+-		config {
+-			pins = "gpio102";
+-			drive-strength = <0x02>;
+-			bias-pull-up;
+-			input-enable;
+-		};
+-	};
+-	top_smartpa_int_suspend {
+-		phandle = <0x49f>;
+-		mux {
+-			pins = "gpio102";
+-			function = "gpio";
+-		};
+-		config {
+-			pins = "gpio102";
+-			drive-strength = <0x02>;
+-			bias-pull-up;
+-			input-enable;
+-		};
+-	};
+-	bot_smartpa_int_active {
+-		phandle = <0x4a0>;
+-		mux {
+-			pins = "gpio45";
+-			function = "gpio";
+-		};
+-		config {
+-			pins = "gpio45";
+-			drive-strength = <0x02>;
+-			bias-pull-up;
+-			input-enable;
+-		};
+-	};
+-	bot_smartpa_int_suspend {
+-		phandle = <0x4a1>;
+-		mux {
+-			pins = "gpio45";
+-			function = "gpio";
+-		};
+-		config {
+-			pins = "gpio45";
+-			drive-strength = <0x02>;
+-			bias-pull-up;
+-			input-enable;
+-		};
+-	};
+-	spkr_1_sd_n {
+-		spkr_1_sd_n_sleep {
+-			phandle = <0x2bf>;
+-			mux {
+-				pins = "gpio63";
+-				function = "gpio";
+-			};
+-			config {
+-				pins = "gpio63";
+-				drive-strength = <0x02>;
+-				bias-pull-down;
+-				input-enable;
+-			};
+-		};
+-		spkr_1_sd_n_active {
+-			phandle = <0x2c0>;
+-			mux {
+-				pins = "gpio63";
+-				function = "gpio";
+-			};
+-			config {
+-				pins = "gpio63";
+-				drive-strength = <0x10>;
+-				bias-disable;
+-				output-high;
+-			};
+-		};
+-	};
+-	spkr_2_sd_n {
+-		spkr_2_sd_n_sleep {
+-			phandle = <0x2c1>;
+-			mux {
+-				pins = "gpio62";
+-				function = "gpio";
+-			};
+-			config {
+-				pins = "gpio62";
+-				drive-strength = <0x02>;
+-				bias-pull-down;
+-				input-enable;
+-			};
+-		};
+-		spkr_2_sd_n_active {
+-			phandle = <0x2c2>;
+-			mux {
+-				pins = "gpio62";
+-				function = "gpio";
+-			};
+-			config {
+-				pins = "gpio62";
+-				drive-strength = <0x10>;
+-				bias-disable;
+-				output-high;
+-			};
+-		};
+-	};
+-	wcd93xx_reset_active {
+-		phandle = <0x2c3>;
+-		mux {
+-			pins = "gpio83";
+-			function = "gpio";
+-		};
+-		config {
+-			pins = "gpio83";
+-			drive-strength = <0x10>;
+-			output-high;
+-		};
+-	};
+-	wcd93xx_reset_sleep {
+-		phandle = <0x2c4>;
+-		mux {
+-			pins = "gpio83";
+-			function = "gpio";
+-		};
+-		config {
+-			pins = "gpio83";
+-			drive-strength = <0x10>;
+-			bias-disable;
+-			output-low;
+-		};
+-	};
+ 	pri_tdm_clk {
+ 		pri_tdm_clk_sleep {
+ 			phandle = <0x2e9>;
+@@ -3306,6 +3178,139 @@ config {
+ 			};
+ 		};
+ 	};
++	top_smartpa_int_active {
++		phandle = <0x49e>;
++		mux {
++			pins = "gpio102";
++			function = "gpio";
++		};
++		config {
++			pins = "gpio102";
++			drive-strength = <0x02>;
++			bias-pull-up;
++			input-enable;
++		};
++	};
++	top_smartpa_int_suspend {
++		phandle = <0x49f>;
++		mux {
++			pins = "gpio102";
++			function = "gpio";
++		};
++		config {
++			pins = "gpio102";
++			drive-strength = <0x02>;
++			bias-pull-up;
++			input-enable;
++		};
++	};
++	bot_smartpa_int_active {
++		phandle = <0x4a0>;
++		mux {
++			pins = "gpio45";
++			function = "gpio";
++		};
++		config {
++			pins = "gpio45";
++			drive-strength = <0x02>;
++			bias-pull-up;
++			input-enable;
++		};
++	};
++	bot_smartpa_int_suspend {
++		phandle = <0x4a1>;
++		mux {
++			pins = "gpio45";
++			function = "gpio";
++		};
++		config {
++			pins = "gpio45";
++			drive-strength = <0x02>;
++			bias-pull-up;
++			input-enable;
++		};
++	};
++	spkr_1_sd_n {
++		spkr_1_sd_n_sleep {
++			phandle = <0x2bf>;
++			mux {
++				pins = "gpio63";
++				function = "gpio";
++			};
++			config {
++				pins = "gpio63";
++				drive-strength = <0x02>;
++				bias-pull-down;
++				input-enable;
++			};
++		};
++		spkr_1_sd_n_active {
++			phandle = <0x2c0>;
++			mux {
++				pins = "gpio63";
++				function = "gpio";
++			};
++			config {
++				pins = "gpio63";
++				drive-strength = <0x10>;
++				bias-disable;
++				output-high;
++			};
++		};
++	};
++	spkr_2_sd_n {
++		spkr_2_sd_n_sleep {
++			phandle = <0x2c1>;
++			mux {
++				pins = "gpio62";
++				function = "gpio";
++			};
++			config {
++				pins = "gpio62";
++				drive-strength = <0x02>;
++				bias-pull-down;
++				input-enable;
++			};
++		};
++		spkr_2_sd_n_active {
++			phandle = <0x2c2>;
++			mux {
++				pins = "gpio62";
++				function = "gpio";
++			};
++			config {
++				pins = "gpio62";
++				drive-strength = <0x10>;
++				bias-disable;
++				output-high;
++			};
++		};
++	};
++	wcd93xx_reset_active {
++		phandle = <0x2c3>;
++		mux {
++			pins = "gpio83";
++			function = "gpio";
++		};
++		config {
++			pins = "gpio83";
++			drive-strength = <0x10>;
++			output-high;
++		};
++	};
++	wcd93xx_reset_sleep {
++		phandle = <0x2c4>;
++		mux {
++			pins = "gpio83";
++			function = "gpio";
++		};
++		config {
++			pins = "gpio83";
++			drive-strength = <0x10>;
++			bias-disable;
++			output-low;
++		};
++	};
+ };
+ 
+ &i2c3 {
+diff --git a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood-dlaudio.dts b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood-dlaudio.dts
+index 261a44a110d26..2a963df900f4a 100644
+--- a/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood-dlaudio.dts
++++ b/arch/arm64/boot/dts/qcom/sm7325-xiaomi-redwood-dlaudio.dts
+@@ -100,11 +100,5 @@ &lpass_va_macro {
+ 	status = "disabled";
+ };
+ 
+-/* boot46: the 6.12 machine driver adds an afe_pcm_rx1 link on CPU DAI msm-dai-q6-dev.226; the node exists
+- * only in the 6.12 DT (neo.dts /soc/qcom,msm-dai-q6/qcom,msm-dai-q6-be-afe-pcm-rx-1), not in stock. */
+-&{/soc/qcom,msm-dai-q6} {
+-	qcom,msm-dai-q6-be-afe-pcm-rx-1 {
+-		compatible = "qcom,msm-dai-q6-dev";
+-		qcom,msm-dai-q6-dev-id = <0xe2>;
+-	};
+-};
++/* boot46/47: DAI 226 node + asoc-cpu entry now come from tools/dt/gen_dl_audio.py */
++
+-- 
+2.56.1
+
