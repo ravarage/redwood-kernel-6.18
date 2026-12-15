@@ -22,6 +22,7 @@ NFC switches on, but reading a card is untested. FocalTech-touch units have neve
 | `modules/` | Out-of-tree vendor module sources as built (camera, audio, video, display, GPU, data/IPA, FastRPC, secure, thermal, touch FTS, haptics, fingerprint, ...). `modules/SOURCES.txt` = tree, commit, branch, upstream |
 | `build/` | Build scripts (`build-111.sh`, older `build-110.sh`), kernel config, the embedded-module patch, boot image packer, install-zip maker, flashing helpers, the battery/fast-charge module source, ROM-side patches |
 | `build/embedded-ko/` | The exact module binaries that #111 links into the Image (SHA256SUMS inside; #110 differs only in `redwood_goodix_berlin_core.ko`) |
+| `test-kit/` | Tester guide (`README-TEST.md`: switching between 6.18 and 5.4 without touching data, emergency steps, checklist) and log collectors. The full kit with images is `redwood-618-test-kit-<tag>.zip` in Releases |
 | `docs/` | Hardware documentation: `HARDWARE.md` (start here), generated pin map, power rails, buses, devices; the live dump and the tools that produced them |
 
 ## Hardware documentation
