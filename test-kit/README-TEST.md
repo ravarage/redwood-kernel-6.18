@@ -1,37 +1,69 @@
 # redwood Linux 6.18 test kit (build #111, 2026-12-15)
 
-This kit lets you try the Linux 6.18 kernel on your POCO X5 Pro 5G / Redmi Note 12 Pro Speed (redwood) and go
-back to the normal 5.4 kernel at any time. Switching takes about 2 minutes in each direction. It changes only
+This kit has everything to try the Linux 6.18 kernel on a POCO X5 Pro 5G / Redmi Note 12 Pro Speed (redwood): the
+DerpFest ROM it is made for, the 6.18 kernel, the way back to the normal 5.4 kernel, and log tools. Once the ROM is
+installed, you can switch between 6.18 and 5.4 at any time. Switching takes about 2 minutes in each direction. It changes only
 the kernel (the `boot` partition of the slot you are on): your apps, data, settings and accounts are not
 touched, and you never need to wipe or factory reset.
 
-## 1. Before you start (check all of these)
+## Folder contents
+
+| Path | What |
+|---|---|
+| `1-rom/DerpFest-v17-20261212-redwood-Official-Stable.zip` | the ROM, Android 17, build `1797095764` (3.3 GB) |
+| `1-rom/boot.img`, `1-rom/vendor_boot.img`, `1-rom/dtbo.img` | the ROM's recovery and boot images, for installing the ROM (`boot.img` is the same file as `2-kernel/boot-5.4-20261215d.img`) |
+| `2-kernel/switch-to-6.18-20261215d.zip` | installs the 6.18 kernel |
+| `2-kernel/switch-to-5.4-20261215d.zip` | goes back to the normal 5.4 kernel |
+| `2-kernel/boot-5.4-20261215d.img` | emergency: the normal 5.4 boot image, for fastboot |
+| `2-kernel/boot-6.18-20261215d.img` | the 6.18 boot image, for fastboot users |
+| `3-logs/collect-logs.sh`, `3-logs/collect-logs.bat` | save logs for a bug report (Linux/macOS, Windows) |
+| `SHA256SUMS` | checksums: `sha256sum -c SHA256SUMS` (Linux/macOS), or compare with `certutil -hashfile <file> SHA256` (Windows) |
+
+Download the whole folder and check the checksums before flashing anything.
+
+## 0. Install the ROM (only if you are not on build 1797095764 yet)
+
+Already on DerpFest 20261212 with build `1797095764` (`adb shell getprop ro.build.version.incremental`)? Skip to
+section 1.
+
+From any other ROM this is a **clean install: it erases all data on the phone** (apps, photos, accounts). Back up
+first. This is the only step of the kit that erases anything, and you do it once.
+
+Firmware is not in this kit and is never written by it. The developer's phone runs Xiaomi HyperOS OS2.0.17.0 global
+firmware. If you are on much older firmware, update it first the way your current ROM's guide says.
+
+1. `adb reboot bootloader`
+2. `fastboot flash dtbo 1-rom/dtbo.img`
+3. `fastboot flash vendor_boot 1-rom/vendor_boot.img`
+4. `fastboot flash boot 1-rom/boot.img`
+5. `fastboot reboot recovery`
+6. In recovery: **Factory reset > Format data / factory reset**, confirm.
+7. **Apply update > Apply from ADB**, then on the PC: `adb sideload 1-rom/DerpFest-v17-20261212-redwood-Official-Stable.zip`
+   (it may stop at about 47 % on the PC with a harmless message; the phone screen says when it is done).
+8. **Reboot system now**. Set up the phone, turn on USB debugging (Settings > About phone > tap Build number 7 times,
+   then Developer options > USB debugging).
+
+The phone now runs DerpFest with the normal 5.4 kernel. Use it a day like this if you want a baseline to compare with.
+
+## 1. Before you switch (check all of these)
 
 | Check | How |
 |---|---|
 | Phone is redwood | Settings > About phone. Model POCO X5 Pro 5G or Redmi Note 12 Pro Speed |
-| ROM is **DerpFest 20261212**, build number `1797095764` | `adb shell getprop ro.build.version.incremental` must print `1797095764`. Any other ROM or build: **do not use this kit** (the zips refuse to install anyway, and nothing is written) |
+| ROM is **DerpFest 20261212**, build number `1797095764` | `adb shell getprop ro.build.version.incremental` must print `1797095764`. Any other ROM or build: install the ROM first (section 0); the switch zips refuse any other build and write nothing |
 | Unlocked bootloader, DerpFest recovery | as you installed the ROM |
 | A PC with `adb` and `fastboot` (Android platform-tools) and a USB cable | `adb devices` lists the phone |
 | Battery above 50 % | |
 | Backup of photos/important data | good practice; the switch does not touch data |
 
-Keep these files from the kit on the PC (check them with `sha256sum -c SHA256SUMS`):
-
-| File | Use |
-|---|---|
-| `switch-to-6.18-20261215d.zip` | installs the 6.18 kernel |
-| `switch-to-5.4-20261215d.zip` | goes back to the normal 5.4 kernel |
-| `boot-5.4-20261215d.img` | emergency only: the normal 5.4 boot image, for fastboot |
-| `boot-6.18-20261215d.img` | the 6.18 boot image, for fastboot users |
-| `collect-logs.sh` / `collect-logs.bat` | saves logs for a bug report (Linux/macOS / Windows) |
+Run the commands below from the kit folder.
 
 ## 2. Switch to 6.18 (about 2 minutes)
 
 1. Phone on, USB debugging on, connected to the PC.
 2. `adb reboot sideload` (the phone restarts into recovery, "ADB sideload" mode).
    If it only shows the recovery menu: choose **Apply update > Apply from ADB**.
-3. `adb sideload switch-to-6.18-20261215d.zip`
+3. `adb sideload 2-kernel/switch-to-6.18-20261215d.zip`
    The phone shows `Redwood kernel switch: Linux 6.18` ... `Writing boot_a` (or `boot_b`) ... `Done. Your data was not touched.`
    On the PC, adb may end with "Total xfer: 1.00x" or a harmless "(~47%)" message: the phone screen is what counts.
 4. In recovery choose **Reboot system now**.
@@ -41,11 +73,11 @@ The zip checks the phone model, the ROM build and the image before writing, writ
 slot you are on, and reads it back. If any check fails it prints `STOPPED: ...` and writes nothing.
 
 Fastboot instead of sideload (same result): `adb reboot bootloader`, then `fastboot getvar current-slot`, then
-`fastboot flash boot_a boot-6.18-20261215d.img` (use `boot_b` if the slot is b), then `fastboot reboot`.
+`fastboot flash boot_a 2-kernel/boot-6.18-20261215d.img` (use `boot_b` if the slot is b), then `fastboot reboot`.
 
 ## 3. Switch back to 5.4 (about 2 minutes)
 
-Same steps with the other zip: `adb reboot sideload`, `adb sideload switch-to-5.4-20261215d.zip`,
+Same steps with the other zip: `adb reboot sideload`, `adb sideload 2-kernel/switch-to-5.4-20261215d.zip`,
 **Reboot system now**. Kernel version shows 5.4 again (DerpFest's own kernel). Nothing else changes.
 
 ## 4. If something goes wrong
@@ -53,13 +85,14 @@ Same steps with the other zip: `adb reboot sideload`, `adb sideload switch-to-5.
 | What you see | What to do |
 |---|---|
 | A zip prints `STOPPED: made for ROM build ...` | wrong ROM build: nothing was written, just reboot |
-| Phone stuck on the boot logo for more than 3 minutes, or restarts in a loop | hold **Power + Volume down** until fastboot shows, then `fastboot getvar current-slot` and `fastboot flash boot_a boot-5.4-20261215d.img` (or `boot_b`), `fastboot reboot`. You are back on 5.4 with all data |
-| Phone goes to recovery by itself | choose **Reboot system now**, or install `switch-to-5.4-20261215d.zip` from there (step 3). **Never** choose Factory data reset / Format data |
+| Phone stuck on the boot logo for more than 3 minutes, or restarts in a loop | hold **Power + Volume down** until fastboot shows, then `fastboot getvar current-slot` and `fastboot flash boot_a 2-kernel/boot-5.4-20261215d.img` (or `boot_b`), `fastboot reboot`. You are back on 5.4 with all data |
+| Phone goes to recovery by itself | choose **Reboot system now**, or install `2-kernel/switch-to-5.4-20261215d.zip` from there (step 3). **Never** choose Factory data reset / Format data |
 | Black screen but phone vibrates or is warm | hold Power 15 s to restart, then as above |
 | A ROM update (OTA) is offered | switch back to 5.4 first, then update. The OTA brings its own 5.4 kernel; this 6.18 kit fits only build 1797095764 |
 
-Never flash anything other than `boot` (no `abl`, `xbl`, `modem`, `persist`, `fsg`, `modemst*`, `tz`, `hyp`,
-`keymaster`, `devcfg`, `dsp`, `bluetooth`, `frp`, `vendor_boot`, `dtbo`, `vbmeta`). The kit never needs them.
+Switching kernels only ever writes `boot`; installing the ROM (section 0) writes only `dtbo`, `vendor_boot` and
+`boot`. Never flash `abl`, `xbl`, `modem`, `persist`, `fsg`, `modemst*`, `tz`, `hyp`, `keymaster`, `devcfg`, `dsp`,
+`bluetooth`, `frp` or `vbmeta`: a wrong write there can brick the phone or lose its IMEI.
 
 ## 5. How to test without disturbing daily use
 
@@ -96,8 +129,8 @@ if touch does not work after switching, switch back with fastboot (section 4) an
 
 Right after the problem (or right after the phone is back, if it restarted by itself):
 
-- Linux/macOS: `sh collect-logs.sh`
-- Windows: `collect-logs.bat` (adb.exe in the same folder or on PATH)
+- Linux/macOS: `sh 3-logs/collect-logs.sh`
+- Windows: `3-logs\collect-logs.bat` (adb.exe on PATH)
 
 Allow the root prompt on the phone (KernelSU-Next manager app > Superuser > allow `Shell`); without root the
 script still saves logcat, but not the kernel log, which is the most useful part. The script makes a folder `redwood-logs-<time>`. Zip it and send it
