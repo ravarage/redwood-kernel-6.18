@@ -1,0 +1,108 @@
+From 8e780440180b06c84d9e1dfb973b01a983485dff Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Tue, 15 Dec 2026 20:06:47 +0300
+Subject: [PATCH] redwood: goodix-berlin: drop new contacts that jump >90 px on
+ their second frame
+
+Charger noise makes ghost contacts anywhere on the panel that move 100-330 px
+between their first two frames, then slide to fixed spots. Real touches moved
+at most 75 px there in every recording. Hold each new contact one frame and
+drop it until lift if it jumped; bottom/side edge starts are exempt.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../input/touchscreen/goodix_berlin_core.c    | 47 +++++++++++++++++--
+ 1 file changed, 44 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/input/touchscreen/goodix_berlin_core.c b/drivers/input/touchscreen/goodix_berlin_core.c
+index 799a3494ff8e0..73f17b6bdff16 100644
+--- a/drivers/input/touchscreen/goodix_berlin_core.c
++++ b/drivers/input/touchscreen/goodix_berlin_core.c
+@@ -198,6 +198,8 @@ struct goodix_berlin_core {
+ 	u8 edge_frames[GOODIX_BERLIN_MAX_TOUCH];
+ 	unsigned long edge_held;
+ 	unsigned long edge_seen;
++	unsigned long jump_held;	/* new contact waiting for its second frame */
++	unsigned long ghost;		/* dropped until lifted */
+ 
+ 	struct goodix_berlin_event event;
+ };
+@@ -496,6 +498,20 @@ static int goodix_berlin_get_remaining_contacts(struct goodix_berlin_core *cd,
+ #define GOODIX_BERLIN_EDGE_TRAVEL	600
+ #define GOODIX_BERLIN_EDGE_FRAMES	5
+ 
++/*
++ * redwood: on a charger the chip also makes ghost contacts anywhere on the
++ * panel that move 100-330 px between their first and second frame (8 ms),
++ * then slide to fixed spots. A finger, even a fast flick, moved at most 75 px
++ * there in every recording. So a new contact is reported from its second
++ * frame on, and dropped until lift if it jumped more than 90 px. Contacts that
++ * start at the bottom or side edges (navigation gestures enter moving) are
++ * not checked.
++ */
++#define GOODIX_BERLIN_JUMP		900	/* 90 px */
++#define GOODIX_BERLIN_GESTURE_Y		23000	/* bottom 100 px */
++#define GOODIX_BERLIN_GESTURE_X		400	/* left/right 40 px */
++#define GOODIX_BERLIN_MAX_X		10800
++
+ /* true: hold the contact back; *start: report it at its start point */
+ static bool goodix_berlin_edge_hold(struct goodix_berlin_core *cd, u8 id,
+ 				    u16 x, u16 y, bool *start)
+@@ -504,12 +520,33 @@ static bool goodix_berlin_edge_hold(struct goodix_berlin_core *cd, u8 id,
+ 
+ 	if (!test_bit(id, &cd->edge_seen)) {
+ 		/* new contact */
+-		if (y >= GOODIX_BERLIN_EDGE_Y)
+-			return false;
+-		__set_bit(id, &cd->edge_held);
+ 		cd->edge_x0[id] = x;
+ 		cd->edge_y0[id] = y;
+ 		cd->edge_frames[id] = 0;
++		if (y < GOODIX_BERLIN_EDGE_Y) {
++			__set_bit(id, &cd->edge_held);
++		} else if (y < GOODIX_BERLIN_GESTURE_Y &&
++			   x >= GOODIX_BERLIN_GESTURE_X &&
++			   x <= GOODIX_BERLIN_MAX_X - GOODIX_BERLIN_GESTURE_X) {
++			__set_bit(id, &cd->jump_held);
++			return true;
++		} else {
++			return false;
++		}
++	}
++
++	if (test_bit(id, &cd->ghost))
++		return true;
++
++	if (test_bit(id, &cd->jump_held)) {
++		int dx = x - cd->edge_x0[id], dy = y - cd->edge_y0[id];
++
++		__clear_bit(id, &cd->jump_held);
++		if (dx * dx + dy * dy > GOODIX_BERLIN_JUMP * GOODIX_BERLIN_JUMP) {
++			__set_bit(id, &cd->ghost);
++			return true;
++		}
++		return false;
+ 	}
+ 
+ 	if (!test_bit(id, &cd->edge_held))
+@@ -578,6 +615,8 @@ static void goodix_berlin_report_state(struct goodix_berlin_core *cd, int n)
+ 	/* lifted contacts start over */
+ 	cd->edge_seen &= seen;
+ 	cd->edge_held &= seen;
++	cd->jump_held &= seen;
++	cd->ghost &= seen;
+ 
+ 	input_mt_sync_frame(cd->input_dev);
+ 	input_sync(cd->input_dev);
+@@ -905,6 +944,8 @@ static int goodix_berlin_resume(struct device *dev)
+ ready:
+ 	cd->edge_seen = 0;
+ 	cd->edge_held = 0;
++	cd->jump_held = 0;
++	cd->ghost = 0;
+ 	cd->charger_sent = -1;
+ 	cd->suspended = false;
+ 	mutex_unlock(&cd->charger_lock);
+-- 
+2.56.1
+

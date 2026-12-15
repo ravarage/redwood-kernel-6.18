@@ -13,17 +13,21 @@ Status of kernel **#110** (2026-12-15): boots with SELinux enforcing. Working an
 
 NFC switches on, but reading a card is untested. FocalTech-touch units have never run this kernel.
 
+**#111 (in test, not yet in a release):** adds a second touch ghost filter. On a charger the chip also reports
+ghost contacts anywhere on the panel that jump 90-330 px between their first two frames (8 ms); a new contact is
+now held one frame and dropped if it jumped like that (patch 0181).
+
 Not released to anyone yet: the owner decides when it is ready.
 
 ## Repository layout
 
 | Path | What |
 |---|---|
-| `kernel/` | Full kernel source as built for #110 (snapshot of branch `redwood/109-top-edge-ghost-filter`, commit `096bb0f034c98`) |
-| `patches/` | Our 180 commits on top of ACK `android17-6.18` @ `0aa604df2bd0` (`patches/BASE`), as `git format-patch` files. Apply them to that commit to get `kernel/` with history |
+| `kernel/` | Full kernel source of the newest build, #111 (branch `redwood/111-ghost-jump-filter`, commit `8e780440180b0`). #110 = this tree without patch 0181 |
+| `patches/` | Our 181 commits on top of ACK `android17-6.18` @ `0aa604df2bd0` (`patches/BASE`), as `git format-patch` files. Apply them to that commit to get `kernel/` with history |
 | `modules/` | Out-of-tree vendor module sources as built (camera, audio, video, display, GPU, data/IPA, FastRPC, secure, thermal, touch FTS, haptics, fingerprint, ...). `modules/SOURCES.txt` = tree, commit, branch, upstream |
-| `build/` | Build scripts (`build-110.sh`), kernel config, the embedded-module patch, boot image packer, install-zip maker, flashing helpers, the battery/fast-charge module source, ROM-side patches |
-| `build/embedded-ko/` | The exact module binaries that #110 links into the Image (SHA256SUMS inside) |
+| `build/` | Build scripts (`build-111.sh`; `build-110.sh` for the release), kernel config, the embedded-module patch, boot image packer, install-zip maker, flashing helpers, the battery/fast-charge module source, ROM-side patches |
+| `build/embedded-ko/` | The exact module binaries that #111 links into the Image (SHA256SUMS inside; #110 differs only in `redwood_goodix_berlin_core.ko`) |
 | `docs/` | Hardware documentation: `HARDWARE.md` (start here), generated pin map, power rails, buses, devices; the live dump and the tools that produced them |
 
 ## Hardware documentation
@@ -42,7 +46,7 @@ from the booted device tree and a read-only dump of a running phone:
 
 See `build/BUILD.md`. In short: clang/LLD 23.1.5, `ARCH=arm64 LLVM=1 LOCALVERSION=""`, the config in
 `build/config-6.18.39-redwood`; the release string must be exactly `6.18.39-4k-g0ad52ee4b5df` or the ROM's
-modules will not load. `build/build-110.sh` embeds the vendor modules and builds the Image;
+modules will not load. `build/build-111.sh` embeds the vendor modules and builds the Image;
 `build/tools/switch-zip/make.sh` makes the boot image and the install zips.
 
 ## Installing
