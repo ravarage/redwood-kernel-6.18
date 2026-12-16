@@ -1,4 +1,4 @@
-# redwood Linux 6.18 test kit (build #111, 2026-12-15)
+# redwood Linux 6.18 test kit (build #118, 2026-12-16)
 
 This kit has everything to try the Linux 6.18 kernel on a POCO X5 Pro 5G / Redmi Note 12 Pro Speed (redwood): the
 DerpFest ROM it is made for, the 6.18 kernel, the way back to the normal 5.4 kernel, and log tools. Once the ROM is
@@ -6,17 +6,37 @@ installed, you can switch between 6.18 and 5.4 at any time. Switching takes abou
 the kernel (the `boot` partition of the slot you are on): your apps, data, settings and accounts are not
 touched, and you never need to wipe or factory reset.
 
+## What is new in #118 (since #111)
+
+- Touch (Goodix GT9916): each touch event is read in one transfer, like the stock driver, so no more broken
+  half-frames; a stuck "ghost" burst (5 or more fake fingers or jumping points within 3 s) resets the touch chip;
+  normal 3- and 4-finger gestures no longer trigger that reset.
+- Touch config handshake made exactly like the stock driver.
+- Everything from #111 stays: top-edge and jumping-ghost filters, 67 W fast charge that resumes after cooling and
+  re-plug, Wi-Fi/modem recovery fixes.
+
+## Known issues (read before installing)
+
+| Issue | What to do |
+|---|---|
+| **Do not power the phone off while a charger or USB cable is plugged in, and do not plug a charger into a phone that is off.** The phone then starts in "charging while off" mode, which can loop on a grey screen on 6.18. | Use **Restart** instead of Power off while on 6.18. If it loops: unplug the cable, hold **Power + Volume down** until fastboot shows, run `fastboot reboot`. Still looping: flash 5.4 (section 4) |
+| Phantom touches (taps you did not make), mostly on non-original replacement screens and while charging. On the developer's phone this was traced to a replacement screen whose touch chip runs a different config; 5.4 shows the same | Report it with: original or replaced screen, charger plugged or not, the time (section 6) |
+| FocalTech (FT3680) touch panels have never run this kernel | Wanted most, see section 5. Keep the PC and the 5.4 image at hand |
+| Wi-Fi reconnect after a long time with the screen off is not fully tested | Test it (section 5) |
+
 ## Folder contents
+
 
 | Path | What |
 |---|---|
 | `1-rom/DerpFest-v17-20261212-redwood-Official-Stable.zip` | the ROM, Android 17, build `1797095764` (3.3 GB) |
-| `1-rom/boot.img`, `1-rom/vendor_boot.img`, `1-rom/dtbo.img` | the ROM's recovery and boot images, for installing the ROM (`boot.img` is the same file as `2-kernel/boot-5.4-20261215d.img`) |
-| `2-kernel/switch-to-6.18-20261215d.zip` | installs the 6.18 kernel |
-| `2-kernel/switch-to-5.4-20261215d.zip` | goes back to the normal 5.4 kernel |
-| `2-kernel/boot-5.4-20261215d.img` | emergency: the normal 5.4 boot image, for fastboot |
-| `2-kernel/boot-6.18-20261215d.img` | the 6.18 boot image, for fastboot users |
+| `1-rom/boot.img`, `1-rom/vendor_boot.img`, `1-rom/dtbo.img` | the ROM's recovery and boot images, for installing the ROM (`boot.img` is the same file as `2-kernel/boot-5.4-20261216b.img`) |
+| `2-kernel/switch-to-6.18-20261216b.zip` | installs the 6.18 kernel |
+| `2-kernel/switch-to-5.4-20261216b.zip` | goes back to the normal 5.4 kernel |
+| `2-kernel/boot-5.4-20261216b.img` | emergency: the normal 5.4 boot image, for fastboot |
+| `2-kernel/boot-6.18-20261216b.img` | the 6.18 boot image, for fastboot users |
 | `3-logs/collect-logs.sh`, `3-logs/collect-logs.bat` | save logs for a bug report (Linux/macOS, Windows) |
+| `4-telegram/` | channel posts: announcement, pinned guide, bug-report template, test checklist |
 | `SHA256SUMS` | checksums: `sha256sum -c SHA256SUMS` (Linux/macOS), or compare with `certutil -hashfile <file> SHA256` (Windows) |
 
 Download the whole folder and check the checksums before flashing anything.
@@ -63,21 +83,21 @@ Run the commands below from the kit folder.
 1. Phone on, USB debugging on, connected to the PC.
 2. `adb reboot sideload` (the phone restarts into recovery, "ADB sideload" mode).
    If it only shows the recovery menu: choose **Apply update > Apply from ADB**.
-3. `adb sideload 2-kernel/switch-to-6.18-20261215d.zip`
+3. `adb sideload 2-kernel/switch-to-6.18-20261216b.zip`
    The phone shows `Redwood kernel switch: Linux 6.18` ... `Writing boot_a` (or `boot_b`) ... `Done. Your data was not touched.`
    On the PC, adb may end with "Total xfer: 1.00x" or a harmless "(~47%)" message: the phone screen is what counts.
 4. In recovery choose **Reboot system now**.
-5. First boot takes about as long as usual. Check: Settings > About phone > Kernel version shows `6.18.39-4k-g0ad52ee4b5df ... #111`.
+5. First boot takes about as long as usual. Check: Settings > About phone > Kernel version shows `6.18.39-4k-g0ad52ee4b5df ... #118`.
 
 The zip checks the phone model, the ROM build and the image before writing, writes only the boot partition of the
 slot you are on, and reads it back. If any check fails it prints `STOPPED: ...` and writes nothing.
 
 Fastboot instead of sideload (same result): `adb reboot bootloader`, then `fastboot getvar current-slot`, then
-`fastboot flash boot_a 2-kernel/boot-6.18-20261215d.img` (use `boot_b` if the slot is b), then `fastboot reboot`.
+`fastboot flash boot_a 2-kernel/boot-6.18-20261216b.img` (use `boot_b` if the slot is b), then `fastboot reboot`.
 
 ## 3. Switch back to 5.4 (about 2 minutes)
 
-Same steps with the other zip: `adb reboot sideload`, `adb sideload 2-kernel/switch-to-5.4-20261215d.zip`,
+Same steps with the other zip: `adb reboot sideload`, `adb sideload 2-kernel/switch-to-5.4-20261216b.zip`,
 **Reboot system now**. Kernel version shows 5.4 again (DerpFest's own kernel). Nothing else changes.
 
 ## 4. If something goes wrong
@@ -85,8 +105,8 @@ Same steps with the other zip: `adb reboot sideload`, `adb sideload 2-kernel/swi
 | What you see | What to do |
 |---|---|
 | A zip prints `STOPPED: made for ROM build ...` | wrong ROM build: nothing was written, just reboot |
-| Phone stuck on the boot logo for more than 3 minutes, or restarts in a loop | hold **Power + Volume down** until fastboot shows, then `fastboot getvar current-slot` and `fastboot flash boot_a 2-kernel/boot-5.4-20261215d.img` (or `boot_b`), `fastboot reboot`. You are back on 5.4 with all data |
-| Phone goes to recovery by itself | choose **Reboot system now**, or install `2-kernel/switch-to-5.4-20261215d.zip` from there (step 3). **Never** choose Factory data reset / Format data |
+| Phone stuck on the boot logo for more than 3 minutes, or restarts in a loop | hold **Power + Volume down** until fastboot shows, then `fastboot getvar current-slot` and `fastboot flash boot_a 2-kernel/boot-5.4-20261216b.img` (or `boot_b`), `fastboot reboot`. You are back on 5.4 with all data |
+| Phone goes to recovery by itself | choose **Reboot system now**, or install `2-kernel/switch-to-5.4-20261216b.zip` from there (step 3). **Never** choose Factory data reset / Format data |
 | Black screen but phone vibrates or is warm | hold Power 15 s to restart, then as above |
 | A ROM update (OTA) is offered | switch back to 5.4 first, then update. The OTA brings its own 5.4 kernel; this 6.18 kit fits only build 1797095764 |
 
@@ -107,7 +127,7 @@ Checklist (tick what works, note what does not):
 
 | Area | Test |
 |---|---|
-| Touch | typing, scrolling, pull-down of the notification shade, gestures; 5 minutes while charging (67 W charger and a PC port). Note any taps you did not make, with the time |
+| Touch | typing, scrolling, pull-down of the notification shade, 3- and 4-finger gestures, games; 5 minutes while charging (67 W charger and a PC port). Note any taps you did not make, with the time, and whether your screen is original or replaced |
 | Display | 60/120 Hz (Settings > Display), brightness, always-on display, screen off/on 10 times |
 | Fingerprint | unlock 10 times, screen off and on |
 | Calls | normal call, speaker, Bluetooth headset call, call over mobile data (VoLTE/VoWiFi) |
@@ -118,11 +138,13 @@ Checklist (tick what works, note what does not):
 | Audio | speakers, earpiece, 3.5 mm headset, microphone in a voice note |
 | Charging | 67 W charger: fast charge starts; unplug and replug: fast charge again |
 | Battery | one full day; note the screen-on time and the drop overnight |
+| Restart | Settings power menu > Restart 3 times (not Power off while plugged in, see Known issues) |
 | Other | NFC (payment card or tag), IR remote app, vibration, sensors (auto-rotate, auto-brightness, proximity in a call) |
 | Stability | no freezes, no restarts, no app crashes that 5.4 does not have |
 
 **Wanted most:** phones with the **FocalTech** touch panel. Check which panel you have:
-`adb shell cat /proc/bus/input/devices | grep -i -E "goodix|focal"`. FocalTech phones have never run this kernel:
+`adb shell cat /proc/bus/input/devices | grep -i -E "goodix|focal"` (on 6.18 a Goodix panel shows
+`Goodix Berlin Capacitive TouchScreen`, a FocalTech one `fts_ts`). FocalTech phones have never run this kernel:
 if touch does not work after switching, switch back with fastboot (section 4) and send the logs.
 
 ## 6. Logs for a bug report
@@ -134,6 +156,6 @@ Right after the problem (or right after the phone is back, if it restarted by it
 
 Allow the root prompt on the phone (KernelSU-Next manager app > Superuser > allow `Shell`); without root the
 script still saves logcat, but not the kernel log, which is the most useful part. The script makes a folder `redwood-logs-<time>`. Zip it and send it
-with: what you did, what went wrong, the time it happened, which touch panel you have, and which charger was plugged
-in. The logs contain your phone's serial number and the names of nearby Wi-Fi networks; share them only with the
+with: what you did, what went wrong, the time it happened, which touch panel you have, whether the screen is
+original or replaced, and which charger was plugged in. The logs contain your phone's serial number and the names of nearby Wi-Fi networks; share them only with the
 developer.

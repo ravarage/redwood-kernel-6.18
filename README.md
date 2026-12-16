@@ -53,8 +53,8 @@ modules will not load. `build/build-111.sh` embeds the vendor modules and builds
 ## Installing
 
 Images and zips are in the GitHub **Releases** of this repository (not in the source tree). Only on a redwood
-running DerpFest 20261212 (incremental 1797095764): flash `boot-6.18-20261215d.img` to the active boot slot, or
-install `switch-to-6.18-20261215d.zip` from recovery. `switch-to-5.4-20261215d.zip` (or `boot-5.4-20261215d.img`)
+running DerpFest 20261212 (incremental 1797095764): flash `boot-6.18-20261216b.img` to the active boot slot, or
+install `switch-to-6.18-20261216b.zip` from recovery. `switch-to-5.4-20261216b.zip` (or `boot-5.4-20261216b.img`)
 goes back to the stock 5.4 kernel. Keep a copy of your own boot image. Never flash anything to `abl`, `xbl`,
 `modem`, `persist`, `fsg`, `modemst*`, `tz`, `hyp`, `keymaster`, `devcfg`, `dsp`, `bluetooth` or `frp`.
 
