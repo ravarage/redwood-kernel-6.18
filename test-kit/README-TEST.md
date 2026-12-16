@@ -36,6 +36,7 @@ touched, and you never need to wipe or factory reset.
 | `2-kernel/boot-5.4-20261216b.img` | emergency: the normal 5.4 boot image, for fastboot |
 | `2-kernel/boot-6.18-20261216b.img` | the 6.18 boot image, for fastboot users |
 | `3-logs/collect-logs.sh`, `3-logs/collect-logs.bat` | save logs for a bug report (Linux/macOS, Windows) |
+| `5-modules/redwood_susfs-v2.3.0-6.18.39-r1.zip` | optional KernelSU module: SUSFS root hiding for 6.18 (idle on 5.4) |
 | `4-telegram/` | channel posts: announcement, pinned guide, bug-report template, test checklist |
 | `SHA256SUMS` | checksums: `sha256sum -c SHA256SUMS` (Linux/macOS), or compare with `certutil -hashfile <file> SHA256` (Windows) |
 
