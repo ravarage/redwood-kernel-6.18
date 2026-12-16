@@ -1,0 +1,96 @@
+From 5d0c4a8488b25a37fd152d4a03c7b4d7d7af1a2c Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Wed, 16 Dec 2026 17:58:05 +0300
+Subject: [PATCH] redwood #117: read a GT9916 event in one transaction to avoid
+ stale continuation headers
+
+---
+ .../input/touchscreen/goodix_berlin_core.c    | 50 ++++---------------
+ 1 file changed, 11 insertions(+), 39 deletions(-)
+
+diff --git a/drivers/input/touchscreen/goodix_berlin_core.c b/drivers/input/touchscreen/goodix_berlin_core.c
+index 33ffb33cd44f1..36cfb1ea99589 100644
+--- a/drivers/input/touchscreen/goodix_berlin_core.c
++++ b/drivers/input/touchscreen/goodix_berlin_core.c
+@@ -211,6 +211,7 @@ struct goodix_berlin_core {
+ 	u8 burst_hits;
+ 	bool burst_pending;
+ 
++	bool full_frame;
+ 	struct goodix_berlin_event event;
+ };
+ 
+@@ -682,7 +683,7 @@ static void goodix_berlin_touch_handler(struct goodix_berlin_core *cd)
+ 		return;
+ 	}
+ 
+-	if (touch_num > 2) {
++	if (!cd->full_frame && touch_num > 2) {
+ 		/* read additional contact data if more than 2 touch events */
+ 		error = goodix_berlin_get_remaining_contacts(cd, touch_num);
+ 		if (error)
+@@ -725,45 +726,15 @@ static irqreturn_t goodix_berlin_irq(int irq, void *data)
+ 	int error;
+ 
+ 	/*
+-	 * First, read buffer with space for 2 touch events:
+-	 * - GOODIX_BERLIN_HEADER_SIZE = 8 bytes
+-	 * - GOODIX_BERLIN_TOUCH_SIZE * 2 = 16 bytes
+-	 * - GOODIX_BERLIN_CHECKLSUM_SIZE = 2 bytes
+-	 * For a total of 26 bytes.
+-	 *
+-	 * If only a single finger is reported, we will read 8 bytes more than
+-	 * needed:
+-	 * - bytes 0-7:   Header (GOODIX_BERLIN_HEADER_SIZE)
+-	 * - bytes 8-15:  Finger 0 Data
+-	 * - bytes 24-25: Checksum
+-	 * - bytes 18-25: Unused 8 bytes
+-	 *
+-	 * If 2 fingers are reported, we would have read the exact needed
+-	 * amount of data and checksum would be at the end of the buffer:
+-	 * - bytes 0-7:   Header (GOODIX_BERLIN_HEADER_SIZE)
+-	 * - bytes 8-15:  Finger 0 Bytes 0-7
+-	 * - bytes 16-23: Finger 1 Bytes 0-7
+-	 * - bytes 24-25: Checksum
+-	 *
+-	 * If more than 2 fingers were reported, the "Checksum" bytes would
+-	 * in fact contain part of the next finger data, and then
+-	 * goodix_berlin_get_remaining_contacts() would complete the buffer
+-	 * with the missing bytes, including the trailing checksum.
+-	 * For example, if 3 fingers are reported, then we would do:
+-	 * Read 1:
+-	 * - bytes 0-7:   Header (GOODIX_BERLIN_HEADER_SIZE)
+-	 * - bytes 8-15:  Finger 0 Bytes 0-7
+-	 * - bytes 16-23: Finger 1 Bytes 0-7
+-	 * - bytes 24-25: Finger 2 Bytes 0-1
+-	 * Read 2 (with length of (3 - 2) * 8 = 8 bytes):
+-	 * - bytes 26-31: Finger 2 Bytes 2-7
+-	 * - bytes 32-33: Checksum
++	 * GT9916 can return the previous read address on the next IRQ.
++	 * Keep the address fixed, as in the Xiaomi 90-byte event read.
++	 * Validate only the reported points and their trailing checksum.
+ 	 */
+-	error = regmap_raw_read(cd->regmap, cd->touch_data_addr,
+-				&cd->event,
+-				GOODIX_BERLIN_HEADER_SIZE +
+-					2 * GOODIX_BERLIN_TOUCH_SIZE +
+-					GOODIX_BERLIN_CHECKSUM_SIZE);
++	static_assert(sizeof(cd->event) == 90);
++	error = regmap_raw_read(cd->regmap, cd->touch_data_addr, &cd->event,
++				cd->full_frame ? sizeof(cd->event) :
++				GOODIX_BERLIN_HEADER_SIZE + 2 * GOODIX_BERLIN_TOUCH_SIZE +
++				GOODIX_BERLIN_CHECKSUM_SIZE);
+ 	if (error) {
+ 		dev_warn_ratelimited(cd->dev,
+ 				     "failed get event head data: %d\n", error);
+@@ -1199,6 +1170,7 @@ int goodix_berlin_probe(struct device *dev, int irq, const struct input_id *id,
+ 	cd->regmap = regmap;
+ 	cd->irq = irq;
+ 	cd->ic_data = ic_data;
++	cd->full_frame = of_device_is_compatible(dev->of_node, "goodix,gt9916");
+ 	/* Use the full power sequence on Redwood after a warm-resume reset. */
+ 	cd->sleep_enable = !of_machine_is_compatible("xiaomi,redwood") &&
+ 		device_property_read_bool(dev, "goodix,sleep-enable");
+-- 
+2.56.1
+
