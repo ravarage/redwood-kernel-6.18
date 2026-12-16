@@ -198,8 +198,13 @@ struct goodix_berlin_core {
 	u8 edge_frames[GOODIX_BERLIN_MAX_TOUCH];
 	unsigned long edge_held;
 	unsigned long edge_seen;
+	unsigned long edge_seen_prev;	/* ids present in the last frame */
 	unsigned long jump_held;	/* new contact waiting for its second frame */
 	unsigned long ghost;		/* dropped until lifted */
+	unsigned long burst_start;	/* jiffies of the first burst hit in the window */
+	unsigned long burst_reset;	/* jiffies of the last burst reset */
+	u8 burst_hits;
+	bool burst_pending;
 
 	struct goodix_berlin_event event;
 };
@@ -512,6 +517,34 @@ static int goodix_berlin_get_remaining_contacts(struct goodix_berlin_core *cd,
 #define GOODIX_BERLIN_GESTURE_X		400	/* left/right 40 px */
 #define GOODIX_BERLIN_MAX_X		10800
 
+/*
+ * redwood: the chip can lock into a noisy state (charger or battery) where it
+ * reports 4-9 contacts at fixed spots and keeps doing it until it is reset;
+ * lock/unlock (a reset pulse) clears it at once. Count hits: a new contact
+ * that appears while 4 or more are down, and a contact the jump filter drops.
+ * 3 hits within 3 s reset the chip, at most once per 5 s. Replay of every
+ * recording: fires in each ghost burst, never in normal use.
+ */
+#define GOODIX_BERLIN_BURST_FINGERS	4
+#define GOODIX_BERLIN_BURST_HITS	3
+#define GOODIX_BERLIN_BURST_WINDOW	(3 * HZ)
+#define GOODIX_BERLIN_BURST_GAP		(5 * HZ)
+
+static void goodix_berlin_burst_hit(struct goodix_berlin_core *cd)
+{
+	unsigned long now = jiffies;
+
+	if (!cd->burst_hits ||
+	    time_after(now, cd->burst_start + GOODIX_BERLIN_BURST_WINDOW)) {
+		cd->burst_start = now;
+		cd->burst_hits = 0;
+	}
+	if (++cd->burst_hits >= GOODIX_BERLIN_BURST_HITS &&
+	    (!cd->burst_reset ||
+	     time_after(now, cd->burst_reset + GOODIX_BERLIN_BURST_GAP)))
+		cd->burst_pending = true;
+}
+
 /* true: hold the contact back; *start: report it at its start point */
 static bool goodix_berlin_edge_hold(struct goodix_berlin_core *cd, u8 id,
 				    u16 x, u16 y, bool *start)
@@ -544,6 +577,7 @@ static bool goodix_berlin_edge_hold(struct goodix_berlin_core *cd, u8 id,
 		__clear_bit(id, &cd->jump_held);
 		if (dx * dx + dy * dy > GOODIX_BERLIN_JUMP * GOODIX_BERLIN_JUMP) {
 			__set_bit(id, &cd->ghost);
+			goodix_berlin_burst_hit(cd);
 			return true;
 		}
 		return false;
@@ -566,7 +600,7 @@ static bool goodix_berlin_edge_hold(struct goodix_berlin_core *cd, u8 id,
 
 static void goodix_berlin_report_state(struct goodix_berlin_core *cd, int n)
 {
-	unsigned long seen = 0;
+	unsigned long seen = 0, fresh;
 	bool held, start;
 	struct goodix_berlin_touch *touch_data =
 			(struct goodix_berlin_touch *)cd->event.data;
@@ -611,6 +645,11 @@ static void goodix_berlin_report_state(struct goodix_berlin_core *cd, int n)
 		input_report_abs(cd->input_dev, ABS_MT_TOUCH_MAJOR,
 				 __le16_to_cpu(t->w));
 	}
+
+	fresh = seen & ~cd->edge_seen_prev;
+	if (fresh && hweight_long(seen) >= GOODIX_BERLIN_BURST_FINGERS)
+		goodix_berlin_burst_hit(cd);
+	cd->edge_seen_prev = seen;
 
 	/* lifted contacts start over */
 	cd->edge_seen &= seen;
@@ -753,6 +792,25 @@ static irqreturn_t goodix_berlin_irq(int irq, void *data)
 out_clear:
 	/* Clear up status field */
 	regmap_write(cd->regmap, cd->touch_data_addr, 0);
+
+	if (cd->burst_pending && cd->reset_gpio) {
+		int i;
+
+		/* lift everything, then reset the chip out of its ghost state */
+		for (i = 0; i < GOODIX_BERLIN_MAX_TOUCH; i++) {
+			input_mt_slot(cd->input_dev, i);
+			input_mt_report_slot_inactive(cd->input_dev);
+		}
+		input_mt_sync_frame(cd->input_dev);
+		input_sync(cd->input_dev);
+		cd->edge_seen = cd->edge_seen_prev = 0;
+		cd->edge_held = cd->jump_held = cd->ghost = 0;
+		cd->burst_pending = false;
+		cd->burst_hits = 0;
+		cd->burst_reset = jiffies;
+		dev_info(cd->dev, "ghost burst, resetting the chip\n");
+		goodix_berlin_request_handle_reset(cd);
+	}
 
 out:
 	return IRQ_HANDLED;
@@ -942,6 +1000,9 @@ static int goodix_berlin_resume(struct device *dev)
 	}
 
 ready:
+	cd->edge_seen_prev = 0;
+	cd->burst_hits = 0;
+	cd->burst_pending = false;
 	cd->edge_seen = 0;
 	cd->edge_held = 0;
 	cd->jump_held = 0;
