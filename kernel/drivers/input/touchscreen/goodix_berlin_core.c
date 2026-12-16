@@ -912,26 +912,41 @@ static bool goodix_berlin_usb_online(void)
 #define GOODIX_BERLIN_CFG_EXIT		0x06
 #define GOODIX_BERLIN_CMD_OK		0x80
 
-/* send a 4-byte config command, wait for ack OK and state PASS (stock send_cfg_cmd) */
+/* stock brl_send_cmd() + wait_cmd_status(): 16-byte command, ack OK, 40 ms, then state PASS */
 static int goodix_berlin_cfg_cmd(struct goodix_berlin_core *cd, u8 cmd)
 {
-	u8 buf[6] = { 0x00, 0x00, 0x04, cmd, 0x04 + cmd, 0x00 };
-	u8 ack[2];
-	int error, i;
+	u8 buf[16] = { 0x00, 0x00, 0x04, cmd, 0x04 + cmd, 0x00 };
+	u8 ack[16];
+	int error, retry, i;
 
-	error = regmap_raw_write(cd->regmap, cd->cmd_addr, buf, sizeof(buf));
-	if (error)
-		return error;
-
-	for (i = 0; i < 20; i++) {
-		msleep(20);
-		/* an idle chip answers a read with the previous read's data: read twice */
-		regmap_raw_read(cd->regmap, cd->cmd_addr, ack, sizeof(ack));
-		error = regmap_raw_read(cd->regmap, cd->cmd_addr, ack, sizeof(ack));
+	for (retry = 0; retry < 6; retry++) {
+		error = regmap_raw_write(cd->regmap, cd->cmd_addr, buf, sizeof(buf));
 		if (error)
 			return error;
-		if (ack[1] == GOODIX_BERLIN_CMD_OK && ack[0] == GOODIX_BERLIN_CMD_OK)
+		for (i = 0; i < 6; i++) {
+			error = regmap_raw_read(cd->regmap, cd->cmd_addr, ack, sizeof(ack));
+			if (error)
+				return error;
+			if (ack[1] == GOODIX_BERLIN_CMD_OK)
+				goto acked;
+			if (ack[1] == 0x02 || ack[1] == 0x00) {	/* busy / not yet */
+				usleep_range(1000, 1100);
+				continue;
+			}
+			usleep_range(1000, 1100);
+			break;
+		}
+	}
+	dev_warn(cd->dev, "config cmd 0x%02x: no ack (0x%02x)\n", cmd, ack[1]);
+	return -EIO;
+
+acked:
+	msleep(40);
+	for (i = 0; i < 20; i++) {
+		error = regmap_raw_read(cd->regmap, cd->cmd_addr, ack, sizeof(ack));
+		if (!error && ack[0] == GOODIX_BERLIN_CMD_OK)
 			return 0;
+		msleep(20);
 	}
 	dev_warn(cd->dev, "config cmd 0x%02x: state 0x%02x ack 0x%02x\n",
 		 cmd, ack[0], ack[1]);
