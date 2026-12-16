@@ -26,7 +26,8 @@ Switching between 6.18 and 5.4 is one zip in recovery (about 2 min each way). On
 • Do not power off with a charger plugged in (use Restart): the charging-while-off mode can loop. Fix: unplug, Power + Vol− to fastboot, `fastboot reboot`.
 • Phantom touches can happen on some replacement screens. Please report them.
 
-**Download + guide:** 📌 pinned post
+**Download (ROM + kernel + guide):** https://drive.google.com/drive/folders/17ycuVoEeZASnG2TDtv2N6J6BGyD8sOk4?usp=sharing
+**Install guide:** 📌 pinned post
 **Report bugs:** use the template in the pinned post, with logs.
 
 Not responsible for anything you do to your phone. Read the guide first and keep the 5.4 image at hand.

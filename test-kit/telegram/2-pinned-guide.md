@@ -6,7 +6,7 @@
   Check: `adb shell getprop ro.build.version.incremental`
 • A PC with adb + fastboot, a USB cable, battery > 50 %
 
-**Download:** [KIT LINK]
+**Download:** https://drive.google.com/drive/folders/17ycuVoEeZASnG2TDtv2N6J6BGyD8sOk4?usp=sharing
 Check the files: `sha256sum -c SHA256SUMS`
 The full guide is `README-TEST.pdf` in the kit. Read it once.
 
