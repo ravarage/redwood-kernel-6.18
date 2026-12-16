@@ -39,6 +39,7 @@
 #include <linux/unaligned.h>
 
 #include "goodix_berlin.h"
+#include "goodix_berlin_cfg_m20.h"
 
 #define GOODIX_BERLIN_MAX_TOUCH			10
 
@@ -178,6 +179,10 @@ struct goodix_berlin_core {
 	/* Runtime parameters extracted from IC_INFO buffer  */
 	u32 touch_data_addr;
 	u32 cmd_addr;
+	u32 fw_buffer_addr;
+	u16 fw_buffer_max_len;
+	u32 config_id;		/* the chip's, from IC_INFO */
+	bool cfg_needed;	/* send the ROM config after the next reset */
 
 	/* goodix,sleep-enable: suspend via the sleep command, resume via reset */
 	bool sleep_enable;
@@ -392,6 +397,10 @@ static int goodix_berlin_parse_ic_info(struct goodix_berlin_core *cd,
 	misc = (struct goodix_berlin_ic_info_misc *)&data[offset];
 	cd->touch_data_addr = le32_to_cpu(misc->touch_data_addr);
 	cd->cmd_addr = le32_to_cpu(misc->cmd_addr);
+	cd->fw_buffer_addr = le32_to_cpu(misc->fw_buffer_addr);
+	cd->fw_buffer_max_len = le16_to_cpu(misc->fw_buffer_max_len);
+	cd->config_id = get_unaligned_le32(data + sizeof(__le16) +
+		offsetof(struct goodix_berlin_ic_info_version, config_id));
 
 	return 0;
 
@@ -703,6 +712,7 @@ static int goodix_berlin_request_handle_reset(struct goodix_berlin_core *cd)
 	msleep(GOODIX_BERLIN_NORMAL_RESET_DELAY_MS);
 
 	cd->charger_sent = -1;
+	cd->cfg_needed = true;
 	mutex_unlock(&cd->charger_lock);
 	schedule_work(&cd->charger_work);
 
@@ -891,6 +901,82 @@ static bool goodix_berlin_usb_online(void)
 	return online;
 }
 
+/*
+ * redwood: stock brl_send_config(). The chip boots with the config in its flash
+ * (0x63806638 on this phone); stock and 5.4 send the ROM config (0x637f8483)
+ * at boot. A reset drops it, so it is sent again after every reset here.
+ */
+#define GOODIX_BERLIN_CFG_ID_OFFSET	30
+#define GOODIX_BERLIN_CFG_START		0x04
+#define GOODIX_BERLIN_CFG_WRITE		0x05
+#define GOODIX_BERLIN_CFG_EXIT		0x06
+#define GOODIX_BERLIN_CMD_OK		0x80
+
+/* send a 4-byte config command, wait for ack OK and state PASS (stock send_cfg_cmd) */
+static int goodix_berlin_cfg_cmd(struct goodix_berlin_core *cd, u8 cmd)
+{
+	u8 buf[6] = { 0x00, 0x00, 0x04, cmd, 0x04 + cmd, 0x00 };
+	u8 ack[2];
+	int error, i;
+
+	error = regmap_raw_write(cd->regmap, cd->cmd_addr, buf, sizeof(buf));
+	if (error)
+		return error;
+
+	for (i = 0; i < 20; i++) {
+		msleep(20);
+		/* an idle chip answers a read with the previous read's data: read twice */
+		regmap_raw_read(cd->regmap, cd->cmd_addr, ack, sizeof(ack));
+		error = regmap_raw_read(cd->regmap, cd->cmd_addr, ack, sizeof(ack));
+		if (error)
+			return error;
+		if (ack[1] == GOODIX_BERLIN_CMD_OK && ack[0] == GOODIX_BERLIN_CMD_OK)
+			return 0;
+	}
+	dev_warn(cd->dev, "config cmd 0x%02x: state 0x%02x ack 0x%02x\n",
+		 cmd, ack[0], ack[1]);
+	return -ETIMEDOUT;
+}
+
+static int goodix_berlin_send_config(struct goodix_berlin_core *cd)
+{
+	const u8 *cfg = goodix_berlin_cfg_m20;
+	size_t len = sizeof(goodix_berlin_cfg_m20);
+	u32 id = get_unaligned_le32(cfg + GOODIX_BERLIN_CFG_ID_OFFSET);
+	int error, exit_error;
+
+	if (!cd->cmd_addr || !cd->fw_buffer_addr || len > cd->fw_buffer_max_len)
+		return -EINVAL;
+
+	u8 *back __free(kfree) = kzalloc(len, GFP_KERNEL);
+	if (!back)
+		return -ENOMEM;
+
+	error = goodix_berlin_cfg_cmd(cd, GOODIX_BERLIN_CFG_START);
+	if (!error)
+		error = regmap_raw_write(cd->regmap, cd->fw_buffer_addr, cfg, len);
+	if (!error) {
+		regmap_raw_read(cd->regmap, cd->fw_buffer_addr, back, len);
+		error = regmap_raw_read(cd->regmap, cd->fw_buffer_addr, back, len);
+		if (!error && memcmp(cfg, back, len))
+			error = -EIO;
+	}
+	if (!error)
+		error = goodix_berlin_cfg_cmd(cd, GOODIX_BERLIN_CFG_WRITE);
+
+	exit_error = goodix_berlin_cfg_cmd(cd, GOODIX_BERLIN_CFG_EXIT);
+	if (!error)
+		error = exit_error;
+	if (error) {
+		dev_warn(cd->dev, "config 0x%x not sent: %d\n", id, error);
+		return error;
+	}
+
+	msleep(100);
+	dev_info(cd->dev, "config 0x%x sent (chip had 0x%x)\n", id, cd->config_id);
+	return 0;
+}
+
 static void goodix_berlin_charger_work(struct work_struct *work)
 {
 	struct goodix_berlin_core *cd =
@@ -899,7 +985,15 @@ static void goodix_berlin_charger_work(struct work_struct *work)
 	int error;
 
 	mutex_lock(&cd->charger_lock);
-	if (cd->suspended || cd->charger_sent == on)
+	if (cd->suspended)
+		goto out_unlock;
+	if (cd->cfg_needed) {
+		cd->cfg_needed = false;
+		disable_irq(cd->irq);
+		goodix_berlin_send_config(cd);
+		enable_irq(cd->irq);
+	}
+	if (cd->charger_sent == on)
 		goto out_unlock;
 	error = goodix_berlin_send_charger(cd, on);
 	if (error) {
@@ -1008,6 +1102,7 @@ ready:
 	cd->jump_held = 0;
 	cd->ghost = 0;
 	cd->charger_sent = -1;
+	cd->cfg_needed = true;
 	cd->suspended = false;
 	mutex_unlock(&cd->charger_lock);
 	enable_irq(cd->irq);
@@ -1138,6 +1233,7 @@ int goodix_berlin_probe(struct device *dev, int irq, const struct input_id *id,
 
 	mutex_init(&cd->charger_lock);
 	cd->charger_sent = -1;
+	cd->cfg_needed = true;
 	INIT_WORK(&cd->charger_work, goodix_berlin_charger_work);
 	cd->psy_nb.notifier_call = goodix_berlin_psy_notify;
 	error = power_supply_reg_notifier(&cd->psy_nb);
