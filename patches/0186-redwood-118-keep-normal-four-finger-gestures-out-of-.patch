@@ -1,0 +1,36 @@
+From 553c82a2e61c826129e7fdcc920c0cf152346c48 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Wed, 16 Dec 2026 18:02:33 +0300
+Subject: [PATCH] redwood #118: keep normal four-finger gestures out of burst
+ reset count
+
+---
+ drivers/input/touchscreen/goodix_berlin_core.c | 11 ++++-------
+ 1 file changed, 4 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/input/touchscreen/goodix_berlin_core.c b/drivers/input/touchscreen/goodix_berlin_core.c
+index 36cfb1ea99589..9eaf8f2daf5f7 100644
+--- a/drivers/input/touchscreen/goodix_berlin_core.c
++++ b/drivers/input/touchscreen/goodix_berlin_core.c
+@@ -528,14 +528,11 @@ static int goodix_berlin_get_remaining_contacts(struct goodix_berlin_core *cd,
+ #define GOODIX_BERLIN_MAX_X		10800
+ 
+ /*
+- * redwood: the chip can lock into a noisy state (charger or battery) where it
+- * reports 4-9 contacts at fixed spots and keeps doing it until it is reset;
+- * lock/unlock (a reset pulse) clears it at once. Count hits: a new contact
+- * that appears while 4 or more are down, and a contact the jump filter drops.
+- * 3 hits within 3 s reset the chip, at most once per 5 s. Replay of every
+- * recording: fires in each ghost burst, never in normal use.
++ * Repeated four-finger gestures can trip the reset during normal use.
++ * Count new arrivals at five or more contacts. Independent jump hits
++ * still catch smaller bursts. Keep the three-hit window and cooldown.
+  */
+-#define GOODIX_BERLIN_BURST_FINGERS	4
++#define GOODIX_BERLIN_BURST_FINGERS	5
+ #define GOODIX_BERLIN_BURST_HITS	3
+ #define GOODIX_BERLIN_BURST_WINDOW	(3 * HZ)
+ #define GOODIX_BERLIN_BURST_GAP		(5 * HZ)
+-- 
+2.56.1
+

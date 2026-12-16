@@ -528,14 +528,11 @@ static int goodix_berlin_get_remaining_contacts(struct goodix_berlin_core *cd,
 #define GOODIX_BERLIN_MAX_X		10800
 
 /*
- * redwood: the chip can lock into a noisy state (charger or battery) where it
- * reports 4-9 contacts at fixed spots and keeps doing it until it is reset;
- * lock/unlock (a reset pulse) clears it at once. Count hits: a new contact
- * that appears while 4 or more are down, and a contact the jump filter drops.
- * 3 hits within 3 s reset the chip, at most once per 5 s. Replay of every
- * recording: fires in each ghost burst, never in normal use.
+ * Repeated four-finger gestures can trip the reset during normal use.
+ * Count new arrivals at five or more contacts. Independent jump hits
+ * still catch smaller bursts. Keep the three-hit window and cooldown.
  */
-#define GOODIX_BERLIN_BURST_FINGERS	4
+#define GOODIX_BERLIN_BURST_FINGERS	5
 #define GOODIX_BERLIN_BURST_HITS	3
 #define GOODIX_BERLIN_BURST_WINDOW	(3 * HZ)
 #define GOODIX_BERLIN_BURST_GAP		(5 * HZ)

@@ -3,7 +3,7 @@
 A Linux **6.18.39** kernel (Android Common Kernel `android17-6.18`) for the Snapdragon 778G (SM7325, "yupik")
 redwood, running the DerpFest 17 (Android 17) ROM in place of the stock 5.4 kernel.
 
-Status of kernel **#111** (2026-12-15): boots with SELinux enforcing. Working and tested on the phone:
+Status of kernel **#118** (2026-12-16): boots with SELinux enforcing. Working and tested on the phone:
 - display (60/120 Hz) and touch (Goodix);
 - GPU (KGSL), all four cameras and the flash;
 - audio: speakers, earpiece, headset, Bluetooth A2DP/SCO;
@@ -13,15 +13,20 @@ Status of kernel **#111** (2026-12-15): boots with SELinux enforcing. Working an
 
 NFC switches on, but reading a card is untested. FocalTech-touch units have never run this kernel.
 
+Touch: #110-#118 filter ghost contacts (top-edge strip, contacts that jump on their second frame, and a chip reset
+on a burst of 5+ fake fingers). The phantom touches on the developer's phone were traced to a replacement display
+whose GT9916 runs its own config (0x63806638 instead of the ROM's 0x637f8483) and answers SPI reads one transfer
+late; 5.4 shows the same. The filters are a mitigation for such panels, not a kernel bug fix.
+
 ## Repository layout
 
 | Path | What |
 |---|---|
-| `kernel/` | Full kernel source of the newest build, #111 (branch `redwood/111-ghost-jump-filter`, commit `8e780440180b0`). #110 = this tree without patch 0181 |
-| `patches/` | Our 181 commits on top of ACK `android17-6.18` @ `0aa604df2bd0` (`patches/BASE`), as `git format-patch` files. Apply them to that commit to get `kernel/` with history |
+| `kernel/` | Full kernel source of the newest build, #118 (branch `redwood/118-goodix-four-finger`, commit `553c82a2e61c8`). Older builds: apply `patches/` up to their number |
+| `patches/` | Our 186 commits on top of ACK `android17-6.18` @ `0aa604df2bd0` (`patches/BASE`), as `git format-patch` files. Apply them to that commit to get `kernel/` with history |
 | `modules/` | Out-of-tree vendor module sources as built (camera, audio, video, display, GPU, data/IPA, FastRPC, secure, thermal, touch FTS, haptics, fingerprint, ...). `modules/SOURCES.txt` = tree, commit, branch, upstream |
-| `build/` | Build scripts (`build-111.sh`, older `build-110.sh`), kernel config, the embedded-module patch, boot image packer, install-zip maker, flashing helpers, the battery/fast-charge module source, ROM-side patches |
-| `build/embedded-ko/` | The exact module binaries that #111 links into the Image (SHA256SUMS inside; #110 differs only in `redwood_goodix_berlin_core.ko`) |
+| `build/` | Build scripts (`build-118.sh`, older `build-110.sh` .. `build-117.sh`), kernel config, the embedded-module patch, boot image packer, install-zip maker, flashing helpers, the battery/fast-charge module source, ROM-side patches |
+| `build/embedded-ko/` | The exact module binaries that #118 links into the Image (SHA256SUMS inside; #110-#117 differ only in `redwood_goodix_berlin_core.ko`) |
 | `test-kit/` | Tester guide (`README-TEST.md`: switching between 6.18 and 5.4 without touching data, emergency steps, checklist) and log collectors. The full kit (ROM, kernels, logs tools) is shared as a folder outside GitHub; its layout is in the guide |
 | branch `rom-6.18` | ROM side of the port (vendor module sets, loader scripts, init, SELinux, device-tree patches), only the 6.18 parts |
 | `docs/` | Hardware documentation: `HARDWARE.md` (start here), generated pin map, power rails, buses, devices; the live dump and the tools that produced them |
