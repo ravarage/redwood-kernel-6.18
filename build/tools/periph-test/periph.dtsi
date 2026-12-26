@@ -1,0 +1,140 @@
+/* Added to QEMU's own device tree. The chip settings are those of the phone (docs/live-dump/fdt.dts). */
+/ {
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+		pins@60000000 {
+			reg = <0 0x60000000 0 0x1000>;
+			no-map;
+		};
+	};
+
+	pins: pinctrl@60000000 {
+		compatible = "pinctrl-single";
+		reg = <0 0x60000000 0 0x100>;
+		#pinctrl-cells = <1>;
+		pinctrl-single,register-width = <32>;
+		pinctrl-single,function-mask = <0xffffffff>;
+
+		hap_reset: hap-reset { pinctrl-single,pins = <0x0 0>; };
+		hap_active: hap-active { pinctrl-single,pins = <0x0 1>; };
+		hap_int: hap-int { pinctrl-single,pins = <0x4 1>; };
+		nfc_on: nfc-on { pinctrl-single,pins = <0x8 1>; };
+		nfc_off: nfc-off { pinctrl-single,pins = <0x8 0>; };
+	};
+
+	vdd18: regulator-1p8 {
+		compatible = "regulator-fixed";
+		regulator-name = "vdd18";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+	};
+
+	periph {
+		compatible = "test,periph";
+
+		fgpio: gpio {
+			gpio-controller;
+			#gpio-cells = <2>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+		};
+
+		i2c {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			haptic_hv@5a {
+				compatible = "awinic,haptic_hv";
+				reg = <0x5a>;
+				reset-gpio = <&fgpio 8 0>;
+				irq-gpio = <&fgpio 0 0>;
+				pinctrl-names = "awinic_reset_reset", "awinic_reset_active", "awinic_interrupt_active";
+				pinctrl-0 = <&hap_reset>;
+				pinctrl-1 = <&hap_active>;
+				pinctrl-2 = <&hap_int>;
+				mode = <0x01>;
+				f0_pre = <0x6a4>;
+				aw8692x_f0_cali_percent = [07];
+				aw8692x_cont_drv1_lvl = [4f];
+				aw8692x_cont_drv2_lvl = [28];
+				aw8692x_cont_drv1_time = [04];
+				aw8692x_cont_drv2_time = [06];
+				aw8692x_cont_wait_num = [06];
+				aw8692x_gain_bypass = [01];
+				aw8692x_cont_track_margin = [0c];
+				aw8692x_brk_bst_md = [00];
+				aw8692x_cont_tset = [06];
+				aw8692x_cont_bemf_set = [02];
+				aw8692x_cont_bst_brk_gain = [05];
+				aw8692x_cont_brk_gain = [08];
+				aw8692x_cont_brk_time = [08];
+				aw8692x_duration_time = [14 1e 3c];
+				aw8692x_d2s_gain = [04];
+				aw8692x_trig_config = <0x01 0x20000 0x01 0x20000 0x01 0x20000>;
+				aw8692x_bst_vol_default = <0x1f02>;
+				aw8692x_is_enabled_track_en;
+
+				wf_0 { awinic,effect-id = <0>; awinic,wf-play-rate-us = <19000>; };
+				wf_1 { awinic,effect-id = <1>; awinic,wf-play-rate-us = <19000>; };
+				wf_2 { awinic,effect-id = <2>; awinic,wf-play-rate-us = <19000>; };
+				wf_3 { awinic,effect-id = <3>; awinic,wf-play-rate-us = <19000>; };
+				wf_4 { awinic,effect-id = <4>; awinic,wf-play-rate-us = <27000>; };
+				wf_5 { awinic,effect-id = <5>; awinic,wf-play-rate-us = <19000>; };
+				wf_6 { awinic,effect-id = <6>; awinic,wf-play-rate-us = <19000>; };
+				wf_7 { awinic,effect-id = <7>; awinic,wf-play-rate-us = <19000>; };
+				wf_8 { awinic,effect-id = <8>; awinic,wf-play-rate-us = <19000>; };
+				wf_9 { awinic,effect-id = <9>; awinic,wf-play-rate-us = <19000>; };
+			};
+
+			nq@28 {
+				compatible = "qcom,sn-nci";
+				reg = <0x28>;
+				qcom,sn-irq = <&fgpio 1 0>;
+				qcom,sn-ven = <&fgpio 2 0>;
+				qcom,sn-firm = <&fgpio 3 0>;
+				qcom,sn-clkreq = <&fgpio 4 0>;
+				qcom,sn-vdd-1p8-supply = <&vdd18>;
+				qcom,sn-vdd-1p8-voltage = <1800000 1800000>;
+				qcom,sn-vdd-1p8-current = <157000>;
+				interrupt-parent = <&fgpio>;
+				interrupts = <1 0>;
+				interrupt-names = "nfc_irq";
+				pinctrl-names = "nfc_active", "nfc_suspend";
+				pinctrl-0 = <&nfc_on>;
+				pinctrl-1 = <&nfc_off>;
+			};
+		};
+
+		spmi {
+			#address-cells = <2>;
+			#size-cells = <0>;
+
+			pmic@2 {
+				compatible = "qcom,pm8350c", "qcom,spmi-pmic";
+				reg = <2 0>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				flash_led@ee00 {
+					compatible = "qcom,qti-pm8350c-flash-led";
+					reg = <0xee00>;
+					qcom,thermal-derate-current = <200 500>;
+
+					flash_0 { label = "flash"; qcom,led-name = "led:flash_0"; qcom,max-current-ma = <720>;
+						qcom,default-led-trigger = "flash0_trigger"; qcom,id = <0>; qcom,duration-ms = <1280>; qcom,ires-ua = <12500>; };
+					flash_1 { label = "flash"; qcom,led-name = "led:flash_1"; qcom,max-current-ma = <1500>;
+						qcom,default-led-trigger = "flash1_trigger"; qcom,id = <1>; qcom,duration-ms = <1280>; qcom,ires-ua = <12500>; };
+					torch_0 { label = "torch"; qcom,led-name = "led:torch_0"; qcom,max-current-ma = <500>;
+						qcom,default-led-trigger = "torch0_trigger"; qcom,id = <0>; qcom,ires-ua = <12500>; };
+					torch_1 { label = "torch"; qcom,led-name = "led:torch_1"; qcom,max-current-ma = <500>;
+						qcom,default-led-trigger = "torch1_trigger"; qcom,id = <1>; qcom,ires-ua = <12500>; };
+					led_switch_0 { label = "switch"; qcom,led-name = "led:switch_0"; qcom,default-led-trigger = "switch0_trigger"; qcom,led-mask = <0x01>; };
+					led_switch_1 { label = "switch"; qcom,led-name = "led:switch_1"; qcom,default-led-trigger = "switch1_trigger"; qcom,led-mask = <0x06>; };
+					led_switch_2 { label = "switch"; qcom,led-name = "led:switch_2"; qcom,default-led-trigger = "switch2_trigger"; qcom,led-mask = <0x0f>; };
+				};
+			};
+		};
+	};
+};

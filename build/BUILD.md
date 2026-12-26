@@ -31,11 +31,16 @@ one; the full device tree is in the boot image.
 
 `tools/f2fs-test/` runs the F2FS crash test (needs f2fs-tools), `tools/mm-test/` the memory stress test and
 `tools/core-test/` network, userfaultfd and `/proc` checks and `tools/file-test/` hole punching, direct I/O, loop device,
-inotify and guard page checks, `tools/dcvs-test/` the memory speed votes and `tools/compr-test/` the end of a compressed
-stream with a fake sound device, all in QEMU. Given another Image as the last argument the last five also run on an older
-kernel to compare.
+inotify and guard page checks, `tools/dcvs-test/` the memory speed votes, `tools/compr-test/` the end of a compressed
+stream with a fake sound device and `tools/periph-test/` vibration, NFC and flash LED with fake chips, all in QEMU. Given
+another Image as the last argument all but the first also run on an older kernel to compare.
 
-Mainline fixes: #144 has 201, each listed with its mainline hash in the commit that adds it. Take a fix only if the
+The same tests on a kernel that checks every memory access and every lock (KASAN, lockdep, about four times slower): merge
+`debug.config` into the config of a finished build with `scripts/kconfig/merge_config.sh -m`, run `make olddefconfig` and
+`make Image modules_prepare` in a second output directory, copy `vmlinux.symvers` there to `Module.symvers`, and give that
+directory to the tests. `f2fs-test` also needs its `virtio_pci` and `virtio_blk` modules.
+
+Mainline fixes: #145 has 201, each listed with its mainline hash in the commit that adds it. Take a fix only if the
 commit in its `Fixes:` line is in this tree, look for later fixes or a revert of it in mainline, and run
 `check-modules.py` afterwards. Drivers that the phone loads as modules (display, GPU, sound, i2c/spi, touch, Bluetooth) do
 not change with the Image.

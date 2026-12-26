@@ -7,5 +7,5 @@ Linux 6.18 for Xiaomi redwood (SM7325). Layout and status: `README.md`. How to b
 - The vendor modules are prebuilt: `uname -r` must stay `6.18.39-4k-g0ad52ee4b5df` and
   `build/tools/check-modules.py` must print `0 would be refused`. Do not change structs that modules can see.
   Parameter names of exported functions count too: a rename changes the symbol CRC.
-- Tests without a phone, in QEMU: `build/tools/{touch-test,f2fs-test,mm-test,core-test,file-test,dcvs-test,compr-test}`.
+- Tests without a phone, in QEMU: `build/tools/{touch-test,f2fs-test,mm-test,core-test,file-test,dcvs-test,compr-test,periph-test}`.
 - A mainline fix goes in only if the commit in its `Fixes:` line is in this tree and no later commit takes it back.
