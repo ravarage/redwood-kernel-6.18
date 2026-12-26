@@ -854,25 +854,26 @@ static int qcom_pmu_driver_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	dev_root = bus_get_dev_root(&cpu_subsys);
-	if (dev_root) {
-		ret = kobject_init_and_add(&pmu_kobj, &pmu_settings_ktype,
-						&dev_root->kobj, "pmu_lib");
-		put_device(dev_root);
-	} else {
-		dev_err(dev, "failed to get cpu_subsys dev_root\n");
-		return -ENODEV;
-	}
+	/* May defer. The kobject is static and cannot be initialized twice. */
+	ret = setup_events();
 	if (ret < 0) {
-		dev_err(dev, "failed to init pmu counters kobj: %d\n", ret);
-		kobject_put(&pmu_kobj);
+		dev_err_probe(dev, ret, "failed to setup all pmu/amu events\n");
 		return ret;
 	}
 
-	ret = setup_events();
+	dev_root = bus_get_dev_root(&cpu_subsys);
+	if (!dev_root) {
+		dev_err(dev, "failed to get cpu_subsys dev_root\n");
+		delete_events();
+		return -ENODEV;
+	}
+	ret = kobject_init_and_add(&pmu_kobj, &pmu_settings_ktype,
+				   &dev_root->kobj, "pmu_lib");
+	put_device(dev_root);
 	if (ret < 0) {
-		dev_err(dev, "failed to setup all pmu/amu events: %d\n", ret);
+		dev_err(dev, "failed to init pmu counters kobj: %d\n", ret);
 		kobject_put(&pmu_kobj);
+		delete_events();
 		return ret;
 	}
 
