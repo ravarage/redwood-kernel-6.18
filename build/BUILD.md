@@ -29,7 +29,7 @@ one; the full device tree is in the boot image.
 `tools/core-test/` network, userfaultfd and `/proc` checks and `tools/file-test/` hole punching, direct I/O, loop device,
 inotify and guard page checks, all in QEMU. Given another Image as the last argument the last three also run on an older kernel to compare.
 
-Mainline fixes: #134 has 201, each listed with its mainline hash in the commit that adds it. Take a fix only if the
+Mainline fixes: #135 has 201, each listed with its mainline hash in the commit that adds it. Take a fix only if the
 commit in its `Fixes:` line is in this tree, look for later fixes or a revert of it in mainline, and run
 `check-modules.py` afterwards. Drivers that the phone loads as modules (display, GPU, sound, i2c/spi, touch, Bluetooth) do
 not change with the Image.
