@@ -281,63 +281,52 @@ int qcom_sg_dma_buf_end_cpu_access(struct dma_buf *dmabuf,
 }
 EXPORT_SYMBOL_GPL(qcom_sg_dma_buf_end_cpu_access);
 
-static int sgl_sync_range(struct device *dev, struct scatterlist *sgl,
-			  unsigned int nents, unsigned long offset,
-			  unsigned long length,
-			  enum dma_data_direction dir, bool for_cpu)
+/*
+ * Sync @length bytes at @offset. The IOMMU can map several physically separate
+ * chunks as one DMA segment, and a buffer can have several DMA segments, but a
+ * dma_sync_single_*() range must be physically contiguous. Walk the chunks, and
+ * follow the DMA segments alongside.
+ */
+static void sgl_sync_range(struct device *dev, struct scatterlist *sgl,
+			   unsigned int nents, unsigned long offset,
+			   unsigned long length,
+			   enum dma_data_direction dir, bool for_cpu)
 {
+	struct scatterlist *sg, *dma_sg = sgl;
+	unsigned long dma_off = 0;
 	int i;
-	struct scatterlist *sg;
-	unsigned int len = 0;
-	dma_addr_t sg_dma_addr;
 
 	for_each_sg(sgl, sg, nents, i) {
-		if (sg_dma_len(sg) == 0)
+		unsigned long size;
+
+		if (!length)
 			break;
 
-		if (i > 0) {
-			if (!get_dma_ops(dev))
-				return 0;
-
-			pr_warn_ratelimited("Partial cmo only supported with 1 segment\n"
-				"is dma_set_max_seg_size being set on dev:%s\n",
-				dev_name(dev));
-			return -EINVAL;
+		if (dma_off >= sg_dma_len(dma_sg)) {
+			dma_sg = sg_next(dma_sg);
+			dma_off = 0;
 		}
-	}
+		if (!dma_sg || !sg_dma_len(dma_sg))
+			break;
 
-	for_each_sg(sgl, sg, nents, i) {
-		unsigned int sg_offset, sg_left, size = 0;
-
-		if (i == 0)
-			sg_dma_addr = sg_dma_address(sg);
-
-		len += sg->length;
-		if (len <= offset) {
-			sg_dma_addr += sg->length;
+		if (offset >= sg->length) {
+			offset -= sg->length;
+			dma_off += sg->length;
 			continue;
 		}
 
-		sg_left = len - offset;
-		sg_offset = sg->length - sg_left;
-
-		size = (length < sg_left) ? length : sg_left;
+		size = min(length, sg->length - offset);
 		if (for_cpu)
-			dma_sync_single_range_for_cpu(dev, sg_dma_addr,
-						      sg_offset, size, dir);
+			dma_sync_single_range_for_cpu(dev, sg_dma_address(dma_sg),
+						      dma_off + offset, size, dir);
 		else
-			dma_sync_single_range_for_device(dev, sg_dma_addr,
-							 sg_offset, size, dir);
+			dma_sync_single_range_for_device(dev, sg_dma_address(dma_sg),
+							 dma_off + offset, size, dir);
 
-		offset += size;
 		length -= size;
-		sg_dma_addr += sg->length;
-
-		if (length == 0)
-			break;
+		offset = 0;
+		dma_off += sg->length;
 	}
-
-	return 0;
 }
 
 int qcom_sg_dma_buf_begin_cpu_access_partial(struct dma_buf *dmabuf,
@@ -347,7 +336,6 @@ int qcom_sg_dma_buf_begin_cpu_access_partial(struct dma_buf *dmabuf,
 {
 	struct qcom_sg_buffer *buffer = dmabuf->priv;
 	struct dma_heap_attachment *a;
-	int ret = 0;
 
 	if (buffer->uncached)
 		return 0;
@@ -367,12 +355,12 @@ int qcom_sg_dma_buf_begin_cpu_access_partial(struct dma_buf *dmabuf,
 		if (!a->mapped)
 			continue;
 
-		ret = sgl_sync_range(a->dev, a->table->sgl, a->table->orig_nents,
-				     offset, len, dir, true);
+		sgl_sync_range(a->dev, a->table->sgl, a->table->orig_nents,
+			       offset, len, dir, true);
 	}
 	mutex_unlock(&buffer->lock);
 
-	return ret;
+	return 0;
 }
 EXPORT_SYMBOL_GPL(qcom_sg_dma_buf_begin_cpu_access_partial);
 
@@ -383,7 +371,6 @@ int qcom_sg_dma_buf_end_cpu_access_partial(struct dma_buf *dmabuf,
 {
 	struct qcom_sg_buffer *buffer = dmabuf->priv;
 	struct dma_heap_attachment *a;
-	int ret = 0;
 
 	if (buffer->uncached)
 		return 0;
@@ -403,12 +390,12 @@ int qcom_sg_dma_buf_end_cpu_access_partial(struct dma_buf *dmabuf,
 		if (!a->mapped)
 			continue;
 
-		ret = sgl_sync_range(a->dev, a->table->sgl, a->table->orig_nents,
-				     offset, len, direction, false);
+		sgl_sync_range(a->dev, a->table->sgl, a->table->orig_nents,
+			       offset, len, direction, false);
 	}
 	mutex_unlock(&buffer->lock);
 
-	return ret;
+	return 0;
 }
 EXPORT_SYMBOL_GPL(qcom_sg_dma_buf_end_cpu_access_partial);
 
