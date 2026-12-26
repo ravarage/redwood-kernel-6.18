@@ -66,7 +66,8 @@ Nothing newer than #119's source has ever run on the phone. Do this before any t
 | 12 | `grep . /sys/devices/system/cpu/bus_dcvs/*/cur_freq` idle and during a game, then the same after one suspend | the memory clocks still go up under load after suspend (#137 changed the counters behind them) |
 | 13 | Sound paths changed in #139 to #143: music with the screen off to the end of an album (MP3 and FLAC, also with gapless on), a normal call, a WhatsApp or Signal call, a call recording, "Hey Google" with the screen off (switch it off and on in the settings a few times and try again: #143 changed how these sessions open and close), the equalizer and bass boost in a music app, voice recorder, USB-C to HDMI sound if there is an adapter | all work, `dmesg \| grep -iE "lsm\|adsp\|q6asm\|afe\|hpcm"` shows no new error compared with the installed kernel |
 | 14 | Battery limiter: below 20 % battery, play a game with full brightness for 10 minutes, then leave the phone alone for a minute: `grep . /sys/class/thermal/thermal_zone*/type \| grep bcl` gives the zones, read `temp` and `trip_point_0_hyst` in each, then `cat /sys/devices/system/cpu/cpufreq/policy*/scaling_max_freq` | hyst 0 and temp 0 in all three, the CPU maximum is back at its normal value (before #146 it stayed low until a restart once `grep bcl-lvl /proc/interrupts` had counted) |
-| 15 | 3 restarts, then a day of normal use | no reboot, no freeze |
+| 15 | Alarms in sleep: unplug the phone, set two alarms 10 and 20 minutes away, screen off, do not touch it. Then `grep rtc_alarm /proc/interrupts` | both ring on the minute and the count went up for each (#151 clears the alarm in the clock chip; before, the second could stay silent) |
+| 16 | 3 restarts, then a day of normal use | no reboot, no freeze |
 
 Watch check 8 in person the first time. Unplug if `temp` passes 450 or the current does not drop by then: the fast charge rules were only run on a
 PC with simulated temperatures (`build/tools/batt-test`). Never leave a first charge on a new battery module unattended.
@@ -163,6 +164,12 @@ in `build/tools/`, RAM boot, its own test, part 1 again.
 - `7e0167159385`, `691e6bfc2ecd` (Bluetooth `hci_qca`): the ROM drives Bluetooth itself through `btpower.ko`.
 - `e510b597d8af`, `b3da73f09499` (UFS MCQ): this chip has no MCQ.
 - `515197fb5cf9` (conntrack helper bit): needs `b8b09dc2bf35`, which 6.18 does not have.
+
+### Off on purpose
+
+- `CONFIG_QCOM_MSM_SUBSYS` (`/dev/subsys_modem` and the others for `per_mgr`): neither the config nor the device tree of the
+  phone has it. Turning it on needs `sm7325-redwood-subsys.dtsi` in the device tree too, which is another partition.
+  `build/tools/subsys-test` tests the driver as a module.
 
 ### 2.8 Vendor modules whose source has fixes that the image does not carry yet
 

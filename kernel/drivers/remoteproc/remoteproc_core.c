@@ -1994,7 +1994,6 @@ EXPORT_SYMBOL(rproc_boot);
 
 static int __rproc_shutdown(struct rproc *rproc, bool force)
 {
-	struct device *dev = &rproc->dev;
 	bool crashed, offline;
 	int ret = 0;
 
