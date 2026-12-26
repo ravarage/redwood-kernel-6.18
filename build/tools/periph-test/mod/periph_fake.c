@@ -2,10 +2,10 @@
 /*
  * Fake hardware for periph-test: a GPIO chip with interrupts, an I2C bus with an AW86927 haptic chip (0x5a) and an
  * SN100 NFC chip (0x28), and an SPMI bus whose registers are plain memory (PMIC with the flash LED
- * module and the battery current limiter, whose limits go to a cooling device here).
+ * module, the power and volume down keys and the battery current limiter, whose limits go to a cooling device here).
  * /proc/periph shows what the chips saw. "nfc mute=<0|1>" written to it makes the NFC chip stop answering,
  * "flash <n> <on ms> <off ms>" acts as the camera on flash switch 0: n=2 sets the times, 1 fires, 0 switches off,
- * "bcl <levels>" sets the levels the battery has crossed (bit 0 to 2).
+ * "keys <n>" sets the keys that are held (128 power, 64 volume down), "bcl <levels>" sets the levels the battery has crossed (bit 0 to 2).
  */
 #include <linux/delay.h>
 #include <linux/gpio/driver.h>
@@ -22,7 +22,7 @@
 #include <linux/spmi.h>
 #include <linux/thermal.h>
 
-enum { HAP_IRQ, NFC_IRQ, NFC_VEN, NFC_FIRM, NFC_CLK, BCL_IRQ, NR_LINES = 16 };
+enum { HAP_IRQ, NFC_IRQ, NFC_VEN, NFC_FIRM, NFC_CLK, BCL_IRQ, PWR_IRQ = 9, RESIN_IRQ, NR_LINES = 16 };
 
 static DEFINE_RAW_SPINLOCK(lock);	/* everything below */
 static unsigned long level, enabled, latched, high_level, falling, rising;
@@ -361,6 +361,14 @@ static ssize_t periph_write(struct file *file, const char __user *u, size_t n, l
 		raw_spin_unlock_irq(&lock);
 		return n;
 	}
+	if (sscanf(b, "keys %d", &v) == 1) {
+		raw_spin_lock_irq(&lock);
+		pmic[0x1310] = v;
+		line_set(PWR_IRQ, v & 0x80);
+		line_set(RESIN_IRQ, v & 0x40);
+		raw_spin_unlock_irq(&lock);
+		return n;
+	}
 	raw_spin_lock_irq(&lock);
 	if (sscanf(b, "nfc mute=%d", &nfc_mute) != 1)
 		n = -EINVAL;
@@ -398,7 +406,7 @@ static int periph_probe(struct platform_device *pdev)
 	proc_create("periph", 0600, NULL, &periph_proc);
 
 	led_trigger_register_simple("switch0_trigger", &flash_switch);
-	pmic[0x104] = 0x51; pmic[0x105] = 0x2f; pmic[0xee05] = 7; pmic[0x4701] = 4;
+	pmic[0x104] = 0x51; pmic[0x105] = 0x2f; pmic[0xee05] = 7; pmic[0x4701] = 4; pmic[0x1305] = 9;
 	if (IS_ERR(devm_thermal_of_cooling_device_register(&pdev->dev, of_get_child_by_name(np, "cooler"), "periph", NULL, &cool_ops)))
 		return -ENODEV;
 	c = devm_spmi_controller_alloc(&pdev->dev, 0);

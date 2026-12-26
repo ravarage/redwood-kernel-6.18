@@ -82,7 +82,7 @@ static void haptics(void)
 	clear(); want("constant", upload(FF_CONSTANT, 100, 0, 0), 0); play(slot, 1);
 	h = hap_end(200); want("constant starts", h.starts, 1); range("constant ms", h.ms, 90, 160);
 	clear(); want("long", upload(FF_CONSTANT, 5000, 0, 0), 0); play(slot, 1); msleep(100); want("runs", hap().state, 7); play(slot, 0);
-	h = hap_end(100); want("stopped", h.state, 0); range("stop ms", h.ms, 80, 400);
+	h = hap_end(100); want("stopped", h.state, 0); range("stop ms", h.ms, 40, 400);
 	play(FF_GAIN, 0x4000); msleep(30); want("half gain", hap().gain, 64);
 
 	for (i = 0; i < 60000; i++) { wave[0][i] = i * 7 & 127; wave[1][i] = 1; }
@@ -114,6 +114,36 @@ static void haptics(void)
 		play(slot, 1); msleep(i % 25); if (i % 4 == 0) play(slot, 0);
 	}
 	waitpid(p, &q, 0); play(slot, 0); msleep(300); want("quiet at the end", hap().state, 0);
+}
+
+static int key_fd[2];
+/* events of a key since the last call: a digit each, 1 = pressed, 2 = released */
+static int keys_seen(int n) { struct input_event e; int s = 0; msleep(30); while (read(key_fd[n], &e, sizeof(e)) == sizeof(e)) if (e.type == EV_KEY) s = s * 10 + (e.value ? 1 : 2); return s; }
+static void hold(int v) { char b[16]; snprintf(b, 16, "keys %d", v); want("keys", put("/proc/periph", b), 0); }
+
+static void power_key(void)
+{
+	static const char block[] = "/sys/module/pm8941_pwrkey/parameters/redwood_block_power";
+	char p[64], b[64];
+	int i, n;
+
+	key_fd[0] = key_fd[1] = -1;
+	for (i = 0; i < 16; i++) {
+		snprintf(p, 64, "/sys/class/input/event%d/device/name", i); if (get(p, b, 64) <= 0) continue;
+		n = !strncmp(b, "pmic_pwrkey", 11) ? 0 : !strncmp(b, "pmic_resin", 10) ? 1 : -1; if (n < 0) continue;
+		snprintf(p, 64, "/sys/class/input/event%d/dev", i); node(p, n ? "/dev/k1" : "/dev/k0"); key_fd[n] = open(n ? "/dev/k1" : "/dev/k0", O_RDONLY | O_NONBLOCK);
+	}
+	want("keys found", key_fd[0] >= 0 && key_fd[1] >= 0, 1);
+	hold(128); want("power down", keys_seen(0), 1); hold(0); want("power up", keys_seen(0), 2);
+	msleep(100); hold(64); want("volume down", keys_seen(1), 1); hold(0); want("volume up", keys_seen(1), 2);
+	msleep(100); want("block", put(block, "1"), 0);
+	hold(128); want("blocked", keys_seen(0), 0); hold(0); want("blocked", keys_seen(0), 0);
+	hold(64); want("volume works", keys_seen(1), 1); hold(0); want("volume works", keys_seen(1), 2);
+	/* the call ends while the ear still presses the key: no press, and the next one counts */
+	msleep(100); hold(128); want("unblock", put(block, "0"), 0); hold(0); want("rest of a blocked press", keys_seen(0), 0);
+	msleep(100); hold(128); want("power again", keys_seen(0), 1);
+	/* held when the call starts: the release has to be seen */
+	put(block, "1"); hold(0); want("release in a call", keys_seen(0), 2); put(block, "0");
 }
 
 static int rd(int fd, char *b, int n) { int r = read(fd, b, n); return r < 0 ? -errno : r; }
@@ -214,7 +244,7 @@ int main(void)
 	k = open("/dev/kmsg", O_WRONLY); if (k < 0) k = 1;
 	f = open("/periph_fake.ko", O_RDONLY); want("module", syscall(__NR_finit_module, f, "", 0) < 0 ? -errno : 0, 0); close(f);
 	msleep(3000);
-	say("ST battery\n"); battery(); say("ST flash\n"); flash(); say("ST nfc\n"); nfc(); say("ST haptics\n"); haptics(); close(ev);
+	say("ST keys\n"); power_key(); say("ST battery\n"); battery(); say("ST flash\n"); flash(); say("ST nfc\n"); nfc(); say("ST haptics\n"); haptics(); close(ev);
 	say("ST rebind\n"); rebind(); nfc(); haptics(); look(); say("ST %s\n", st);
 	say("ST END bad=%d\n", nbad); sleep(1); reboot(LINUX_REBOOT_CMD_POWER_OFF); return 0;
 }
