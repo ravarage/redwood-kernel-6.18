@@ -292,7 +292,7 @@ int nfc_i2c_dev_probe(struct i2c_client *client)
 
 	//retrieve details of gpios from dt
 
-	ret = nfc_parse_dt(&client->dev, &nfc_gpio, &nfc_ldo, PLATFORM_IF_I2C);
+	ret = nfc_parse_dt(&client->dev, &nfc_gpio, &nfc_ldo);
 	if (ret) {
 		pr_err("%s : failed to parse dt\n", __func__);
 		goto err;
@@ -308,7 +308,6 @@ int nfc_i2c_dev_probe(struct i2c_client *client)
 		ret = -ENOMEM;
 		goto err;
 	}
-	nfc_dev->interface = PLATFORM_IF_I2C;
 	nfc_dev->i2c_dev.client = client;
 	i2c_dev = &nfc_dev->i2c_dev;
 	nfc_dev->nfc_read = i2c_read;

@@ -26,7 +26,6 @@
 /* nfcinfo.h / ipc_logging.h are QTI out-of-tree headers */
 #include "nfc_qti_compat.h"
 #include "nfc_i2c_drv.h"
-#include "nfc_i3c_drv.h"
 
 // Max device count for this driver
 #define DEV_COUNT            1
@@ -157,19 +156,6 @@ enum nfcc_ioctl_request {
 enum interface_flags {
 	/*I2C physical IF for NFCC */
 	PLATFORM_IF_I2C = 0,
-	/*I3C physical IF for NFCC */
-	PLATFORM_IF_I3C,
-};
-
-/*
- * Power state for IBI handing, mainly needed to defer the IBI handling
- *  for the IBI received in suspend state to do it later in resume call
- */
-
-enum pm_state_flags {
-	PM_STATE_NORMAL = 0,
-	PM_STATE_SUSPEND,
-	PM_STATE_IBI_BEFORE_RESUME,
 };
 
 /* Enum for GPIO values*/
@@ -220,16 +206,11 @@ struct nfc_dev {
 	struct device *nfc_device;
 	struct cdev c_dev;
 	dev_t devno;
-	/* Interface flag */
-	uint8_t interface;
 	/* NFC VEN pin state */
 	bool nfc_ven_enabled;
 	bool is_vreg_enabled;
 	bool is_ese_session_active;
-	union {
-		struct i2c_dev i2c_dev;
-		struct i3c_dev i3c_dev;
-	};
+	struct i2c_dev i2c_dev;
 	struct platform_gpio gpio;
 	struct platform_ldo ldo;
 	struct cold_reset cold_reset;
@@ -255,7 +236,7 @@ int nfc_dev_open(struct inode *inode, struct file *filp);
 int nfc_dev_close(struct inode *inode, struct file *filp);
 long nfc_dev_ioctl(struct file *pfile, unsigned int cmd, unsigned long arg);
 int nfc_parse_dt(struct device *dev, struct platform_gpio *nfc_gpio,
-		 struct platform_ldo *ldo, uint8_t interface);
+		 struct platform_ldo *ldo);
 int nfc_misc_probe(struct nfc_dev *nfc_dev,
 		      const struct file_operations *nfc_fops, int count,
 		      char *devname, char *classname);
