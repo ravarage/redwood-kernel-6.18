@@ -126,7 +126,7 @@ build; #151 has the same fixes built in). Start it from RAM; nothing on the phon
 
 `fastboot boot boot-6.18.71-151-TEST.img`
 
-(sha256 `9d7925967f02548b779bf3643a5feb4871b875e19d011860977c447fa9fd23ca`; the #118 boot image with only the kernel replaced)
+(sha256 `cf5d28523fd7eb5850e53f1466c380241d364c56439f24693ba5b8a1c7b0d3c3`; the #118 boot image with only the kernel replaced)
 
 If it does not start, hold the power button: the phone comes back with the installed kernel. Flash it only after a few
 days of normal use from RAM boots. `docs/PHONE-TASKS.md` has the full list of checks for the phone.
