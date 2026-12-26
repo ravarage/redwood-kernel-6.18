@@ -12,8 +12,11 @@
  * This can be dangerous, therefore don't provide any real compile time
  * configuration option for this feature.
  * People who want to use this will need to modify the source code directly.
+ *
+ * redwood: off, as upstream. ACK defines it, but debugfs strings are read-only
+ * since 6.18.x, so src_node/dst_node only gave two warnings on every boot.
  */
-#define INTERCONNECT_ALLOW_WRITE_DEBUGFS
+#undef INTERCONNECT_ALLOW_WRITE_DEBUGFS
 
 #if defined(INTERCONNECT_ALLOW_WRITE_DEBUGFS) && defined(CONFIG_DEBUG_FS)
 

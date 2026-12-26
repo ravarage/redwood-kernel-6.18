@@ -208,6 +208,10 @@ struct goodix_berlin_core {
 	unsigned long ghost;		/* dropped until lifted */
 	unsigned long burst_start;	/* jiffies of the first burst hit in the window */
 	unsigned long burst_reset;	/* jiffies of the last burst reset */
+	u16 still_x[GOODIX_BERLIN_MAX_TOUCH];	/* contacts that do not move at all */
+	u16 still_y[GOODIX_BERLIN_MAX_TOUCH];
+	unsigned long still_ids;
+	unsigned long still_since;
 	u8 burst_hits;
 	bool burst_pending;
 
@@ -552,6 +556,48 @@ static void goodix_berlin_burst_hit(struct goodix_berlin_core *cd)
 		cd->burst_pending = true;
 }
 
+/*
+ * redwood: in its locked-up state the chip can also report the same 4-9 contacts
+ * at fixed spots with no new arrivals, which the burst count never sees. Four or
+ * more contacts that all stay within 3 px for 5 s: reset the chip.
+ */
+#define GOODIX_BERLIN_STILL_FINGERS	4
+#define GOODIX_BERLIN_STILL_MOVE	30	/* 3 px */
+#define GOODIX_BERLIN_STILL_TIME	(5 * HZ)
+
+static void goodix_berlin_still_check(struct goodix_berlin_core *cd,
+				      const struct goodix_berlin_touch *t, int n,
+				      unsigned long seen)
+{
+	bool moved = seen != cd->still_ids;
+	int i, id;
+
+	if (hweight_long(seen) < GOODIX_BERLIN_STILL_FINGERS) {
+		cd->still_ids = 0;
+		return;
+	}
+	for (i = 0; i < n && !moved; i++) {
+		id = FIELD_GET(GOODIX_BERLIN_TOUCH_ID_MASK, t[i].status);
+		if (id < GOODIX_BERLIN_MAX_TOUCH && test_bit(id, &seen))
+			moved = abs(le16_to_cpu(t[i].x) - cd->still_x[id]) > GOODIX_BERLIN_STILL_MOVE ||
+				abs(le16_to_cpu(t[i].y) - cd->still_y[id]) > GOODIX_BERLIN_STILL_MOVE;
+	}
+	if (moved) {
+		for (i = 0; i < n; i++) {
+			id = FIELD_GET(GOODIX_BERLIN_TOUCH_ID_MASK, t[i].status);
+			if (id >= GOODIX_BERLIN_MAX_TOUCH)
+				continue;
+			cd->still_x[id] = le16_to_cpu(t[i].x);
+			cd->still_y[id] = le16_to_cpu(t[i].y);
+		}
+		cd->still_ids = seen;
+		cd->still_since = jiffies;
+	} else if (time_after(jiffies, cd->still_since + GOODIX_BERLIN_STILL_TIME)) {
+		cd->still_ids = 0;
+		cd->burst_pending = true;
+	}
+}
+
 /* true: hold the contact back; *start: report it at its start point */
 static bool goodix_berlin_edge_hold(struct goodix_berlin_core *cd, u8 id,
 				    u16 x, u16 y, bool *start)
@@ -657,6 +703,7 @@ static void goodix_berlin_report_state(struct goodix_berlin_core *cd, int n)
 	if (fresh && hweight_long(seen) >= GOODIX_BERLIN_BURST_FINGERS)
 		goodix_berlin_burst_hit(cd);
 	cd->edge_seen_prev = seen;
+	goodix_berlin_still_check(cd, touch_data, n, seen);
 
 	/* lifted contacts start over */
 	cd->edge_seen &= seen;
@@ -700,8 +747,29 @@ static void goodix_berlin_touch_handler(struct goodix_berlin_core *cd)
 	goodix_berlin_report_state(cd, touch_num);
 }
 
+/* a reset or power-off never reports the lift: do it here, or the contact stays down */
+static void goodix_berlin_lift_all(struct goodix_berlin_core *cd)
+{
+	int i;
+
+	for (i = 0; i < GOODIX_BERLIN_MAX_TOUCH; i++) {
+		input_mt_slot(cd->input_dev, i);
+		input_mt_report_slot_inactive(cd->input_dev);
+	}
+	input_mt_sync_frame(cd->input_dev);
+	input_sync(cd->input_dev);
+
+	cd->edge_seen = cd->edge_seen_prev = 0;
+	cd->edge_held = cd->jump_held = cd->ghost = 0;
+	cd->burst_pending = false;
+	cd->burst_hits = 0;
+	cd->still_ids = 0;
+}
+
 static int goodix_berlin_request_handle_reset(struct goodix_berlin_core *cd)
 {
+	goodix_berlin_lift_all(cd);
+
 	mutex_lock(&cd->charger_lock);
 	gpiod_set_value_cansleep(cd->reset_gpio, 1);
 	usleep_range(2000, 2100);
@@ -717,10 +785,26 @@ static int goodix_berlin_request_handle_reset(struct goodix_berlin_core *cd)
 	return 0;
 }
 
+/* checksums of the header and, when they came with it, of the reported points */
+static bool goodix_berlin_event_valid(struct goodix_berlin_core *cd)
+{
+	const struct goodix_berlin_header *hdr = &cd->event.hdr;
+	u8 n = FIELD_GET(GOODIX_BERLIN_TOUCH_COUNT_MASK, hdr->request_type);
+
+	if (!goodix_berlin_checksum_valid((const u8 *)hdr, GOODIX_BERLIN_HEADER_SIZE))
+		return false;
+	if (!cd->full_frame || !(hdr->status & GOODIX_BERLIN_TOUCH_EVENT) ||
+	    !n || n > GOODIX_BERLIN_MAX_TOUCH)
+		return true;
+	return goodix_berlin_checksum_valid(cd->event.data,
+					    n * GOODIX_BERLIN_TOUCH_SIZE +
+					    GOODIX_BERLIN_CHECKSUM_SIZE);
+}
+
 static irqreturn_t goodix_berlin_irq(int irq, void *data)
 {
 	struct goodix_berlin_core *cd = data;
-	int error;
+	int error, tries = 0;
 
 	/*
 	 * GT9916 can return the previous read address on the next IRQ.
@@ -728,6 +812,7 @@ static irqreturn_t goodix_berlin_irq(int irq, void *data)
 	 * Validate only the reported points and their trailing checksum.
 	 */
 	static_assert(sizeof(cd->event) == 90);
+again:
 	error = regmap_raw_read(cd->regmap, cd->touch_data_addr, &cd->event,
 				cd->full_frame ? sizeof(cd->event) :
 				GOODIX_BERLIN_HEADER_SIZE + 2 * GOODIX_BERLIN_TOUCH_SIZE +
@@ -740,6 +825,10 @@ static irqreturn_t goodix_berlin_irq(int irq, void *data)
 
 	if (cd->event.hdr.status == 0)
 		goto out;
+
+	/* clearing a frame that was only read badly loses it; a lost lift is a stuck contact */
+	if (!goodix_berlin_event_valid(cd) && ++tries < 3)
+		goto again;
 
 	if (!goodix_berlin_checksum_valid((u8 *)&cd->event.hdr,
 					  GOODIX_BERLIN_HEADER_SIZE)) {
@@ -772,21 +861,8 @@ out_clear:
 	regmap_write(cd->regmap, cd->touch_data_addr, 0);
 
 	if (cd->burst_pending && cd->reset_gpio) {
-		int i;
-
-		/* lift everything, then reset the chip out of its ghost state */
-		for (i = 0; i < GOODIX_BERLIN_MAX_TOUCH; i++) {
-			input_mt_slot(cd->input_dev, i);
-			input_mt_report_slot_inactive(cd->input_dev);
-		}
-		input_mt_sync_frame(cd->input_dev);
-		input_sync(cd->input_dev);
-		cd->edge_seen = cd->edge_seen_prev = 0;
-		cd->edge_held = cd->jump_held = cd->ghost = 0;
-		cd->burst_pending = false;
-		cd->burst_hits = 0;
 		cd->burst_reset = jiffies;
-		dev_info(cd->dev, "ghost burst, resetting the chip\n");
+		dev_info(cd->dev, "ghost contacts, resetting the chip\n");
 		goodix_berlin_request_handle_reset(cd);
 	}
 
@@ -965,16 +1041,27 @@ static void goodix_berlin_charger_work(struct work_struct *work)
 	struct goodix_berlin_core *cd =
 		container_of(work, struct goodix_berlin_core, charger_work);
 	bool on = goodix_berlin_usb_online();
-	int error;
+	bool cfg = READ_ONCE(cd->cfg_needed);
+	int error, i;
 
+	/*
+	 * Before the lock, as in suspend: disable_irq() waits for the irq thread,
+	 * which takes charger_lock to reset the chip.
+	 */
+	if (cfg)
+		disable_irq(cd->irq);
 	mutex_lock(&cd->charger_lock);
 	if (cd->suspended)
 		goto out_unlock;
 	if (cd->cfg_needed) {
+		if (!cfg)	/* reset just now: it queued this work again */
+			goto out_unlock;
 		cd->cfg_needed = false;
-		disable_irq(cd->irq);
-		goodix_berlin_send_config(cd);
-		enable_irq(cd->irq);
+		for (i = 0; i < 3 && goodix_berlin_send_config(cd); i++)
+			msleep(50);
+		/* leave the event address as the last one read, see goodix_berlin_irq() */
+		regmap_raw_read(cd->regmap, cd->touch_data_addr, &cd->event,
+				GOODIX_BERLIN_HEADER_SIZE);
 	}
 	if (cd->charger_sent == on)
 		goto out_unlock;
@@ -988,6 +1075,8 @@ static void goodix_berlin_charger_work(struct work_struct *work)
 
 out_unlock:
 	mutex_unlock(&cd->charger_lock);
+	if (cfg)
+		enable_irq(cd->irq);
 }
 
 static int goodix_berlin_psy_notify(struct notifier_block *nb,
@@ -1029,7 +1118,12 @@ static int goodix_berlin_suspend(struct device *dev)
 	struct goodix_berlin_core *cd = dev_get_drvdata(dev);
 	int error;
 
+	/* the last resume failed: power and irq are still off */
+	if (cd->suspended)
+		return 0;
+
 	disable_irq(cd->irq);
+	goodix_berlin_lift_all(cd);
 	mutex_lock(&cd->charger_lock);
 	cd->suspended = true;
 
@@ -1054,7 +1148,7 @@ out_unlock:
 static int goodix_berlin_resume(struct device *dev)
 {
 	struct goodix_berlin_core *cd = dev_get_drvdata(dev);
-	int error;
+	int error, tries;
 
 	mutex_lock(&cd->charger_lock);
 	if (cd->asleep) {
@@ -1070,20 +1164,18 @@ static int goodix_berlin_resume(struct device *dev)
 		msleep(50);
 	}
 
-	error = goodix_berlin_power_on(cd);
+	for (tries = 0; tries < 3; tries++) {
+		error = goodix_berlin_power_on(cd);
+		if (!error)
+			break;
+		msleep(50);
+	}
 	if (error) {
 		mutex_unlock(&cd->charger_lock);
 		return error;
 	}
 
 ready:
-	cd->edge_seen_prev = 0;
-	cd->burst_hits = 0;
-	cd->burst_pending = false;
-	cd->edge_seen = 0;
-	cd->edge_held = 0;
-	cd->jump_held = 0;
-	cd->ghost = 0;
 	cd->charger_sent = -1;
 	cd->cfg_needed = true;
 	cd->suspended = false;
@@ -1248,3 +1340,4 @@ EXPORT_SYMBOL_GPL(goodix_berlin_probe);
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("Goodix Berlin Core Touchscreen driver");
 MODULE_AUTHOR("Neil Armstrong <neil.armstrong@linaro.org>");
+MODULE_VERSION("redwood-128");

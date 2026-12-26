@@ -58,19 +58,35 @@ struct ion_heap_query {
 #define ION_IOC_HEAP_QUERY	_IOWR(ION_IOC_MAGIC, 8, struct ion_heap_query)
 #define ION_IOC_ABI_VERSION	_IOR(ION_IOC_MAGIC, 9, __u32)
 
+/*
+ * Look a heap up once and keep that one reference: heaps are never removed.
+ * A heap that is not there yet is looked up again on the next call.
+ */
+static struct dma_heap *rw_ion_cached_heap(struct dma_heap **slot, const char *name)
+{
+	struct dma_heap *old, *heap = READ_ONCE(*slot);
+
+	if (heap)
+		return heap;
+	heap = dma_heap_find(name);
+	if (!heap)
+		return NULL;
+	old = cmpxchg(slot, NULL, heap);
+	if (old) {
+		dma_heap_put(heap);
+		return old;
+	}
+	return heap;
+}
+
 static struct dma_heap *rw_ion_heap(bool cached)
 {
 	static struct dma_heap *heaps[2];
-	struct dma_heap *h = READ_ONCE(heaps[cached]);
+	struct dma_heap *h = NULL;
 
-	if (h)
-		return h;
-	h = dma_heap_find(cached ? "system" : "system-uncached");
-	if (!h)
-		h = dma_heap_find("system");
-	if (h)
-		WRITE_ONCE(heaps[cached], h);
-	return h;
+	if (!cached)
+		h = rw_ion_cached_heap(&heaps[0], "system-uncached");
+	return h ?: rw_ion_cached_heap(&heaps[1], "system");
 }
 
 /*
@@ -101,16 +117,8 @@ static struct dma_heap *rw_ion_secure_heap(u32 heap_id_mask, u32 flags)
 	default:
 		i = -1;
 	}
-	if (i >= 0) {
-		heap = READ_ONCE(heaps[i]);
-		if (!heap) {
-			heap = dma_heap_find(names[i]);	/* reference kept: heaps are never removed */
-			if (heap && cmpxchg(&heaps[i], NULL, heap)) {
-				dma_heap_put(heap);
-				heap = READ_ONCE(heaps[i]);
-			}
-		}
-	}
+	if (i >= 0)
+		heap = rw_ion_cached_heap(&heaps[i], names[i]);
 	pr_info_ratelimited("redwood_ion: secure alloc heap_mask=%#x flags=%#x -> %s\n",
 			    heap_id_mask, flags, heap ? names[i] : "refused");
 	if (!heap)
@@ -120,6 +128,7 @@ static struct dma_heap *rw_ion_secure_heap(u32 heap_id_mask, u32 flags)
 
 static long rw_ion_alloc(struct ion_allocation_data __user *arg)
 {
+	static struct dma_heap *qsee_ta_heap, *qsee_heap;
 	struct ion_allocation_data data;
 	struct dma_heap *heap;
 	struct dma_buf *buf;
@@ -127,16 +136,17 @@ static long rw_ion_alloc(struct ion_allocation_data __user *arg)
 
 	if (copy_from_user(&data, arg, sizeof(data)))
 		return -EFAULT;
-	if (!data.len)
+	/* PAGE_ALIGN() of a length near U64_MAX wraps to 0 */
+	if (!data.len || data.len > SIZE_MAX - PAGE_SIZE)
 		return -EINVAL;
 	if (data.flags & ION_FLAG_SECURE) {
 		heap = rw_ion_secure_heap(data.heap_id_mask, data.flags);
 		if (IS_ERR(heap))
 			return PTR_ERR(heap);
 	} else if (data.heap_id_mask == ION_QSEE_TA_HEAP_MASK)
-		heap = dma_heap_find("qseecom-ta");
+		heap = rw_ion_cached_heap(&qsee_ta_heap, "qseecom-ta");
 	else if (data.heap_id_mask == ION_QSEE_HEAP_MASK)
-		heap = dma_heap_find("qseecom");
+		heap = rw_ion_cached_heap(&qsee_heap, "qseecom");
 	else
 		heap = rw_ion_heap(data.flags & ION_FLAG_CACHED);
 	if (!heap)

@@ -193,10 +193,13 @@ static void redwood_replay_fn(struct irq_work *work)
 		if (!desc)
 			continue;
 		guard(raw_spinlock)(&desc->lock);
-		/* disabled: dropped, like a masked edge; no PENDING, which would hw-retrigger on enable */
-		if (!desc->action || irqd_irq_disabled(&desc->irq_data) ||
-		    irqd_irq_inprogress(&desc->irq_data))
+		if (!desc->action || irqd_irq_inprogress(&desc->irq_data))
 			continue;
+		/* disabled: keep it, enable_irq() runs it through irq_replay(), not the GIC */
+		if (irqd_irq_disabled(&desc->irq_data)) {
+			desc->istate |= IRQS_PENDING;
+			continue;
+		}
 		pmring_log("REPLAY irq=%u", irqs[i]);
 		kstat_incr_irqs_this_cpu(desc);
 		handle_irq_event(desc);
