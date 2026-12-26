@@ -1,0 +1,75 @@
+/* Checks for QEMU: holes punched in huge tmpfs files, direct I/O page pins, short writes of a loop device, inotify, guard pages with userfaultfd,
+ * open/close races on one file descriptor. "FT FIX <name> 1" is a fix that shows from user space, 0 is the old behaviour.
+ * Prints "FT END bad=<n> died=<n> fixes=<n>/4". */
+#include "nolibc.h"
+#include <linux/userfaultfd.h>
+#include <linux/loop.h>
+#define PG 4096UL
+#define HP (512*PG)
+#define ftruncate(f,n) syscall(__NR_ftruncate,f,n)
+typedef unsigned long u; typedef unsigned char c8;
+static int k, fixes; static volatile u *sh;	/* 0 errors, 1 stop, 2.. work done */
+static void say(const char *f, ...){ char b[400]; va_list a; int n; va_start(a,f); n=vsnprintf(b,sizeof b,f,a); va_end(a); write(k,b,n); }
+static void bad(const char*w,long a,long b){ if(__sync_fetch_and_add(&sh[0],1)<20) say("FT BAD %s %ld %ld\n",w,a,b); }
+static void fix(const char*w,int ok){ say("FT FIX %s %d\n",w,ok); fixes+=ok; }
+static long pr(int f,void*b,u n,u o){ return syscall(__NR_pread64,f,b,n,o); }
+static long pw(int f,const void*b,u n,u o){ return syscall(__NR_pwrite64,f,b,n,o); }
+static int thread(void(*f)(u),u a){	/* shares memory and files, SIGCHLD at exit */
+	u*sp=(u*)((char*)mmap(0,16*PG,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0)+16*PG)-2; sp[0]=(u)f; sp[1]=a;
+	register long x0 asm("x0")=0x100|0x200|0x400|17, x1 asm("x1")=(long)sp, x2 asm("x2")=0, x3 asm("x3")=0, x4 asm("x4")=0, x8 asm("x8")=220;
+	asm volatile("svc 0\n cbnz x0,1f\n ldp x1,x0,[sp]\n blr x1\n mov x0,#0\n mov x8,#93\n svc 0\n1:":"+r"(x0),"+r"(x1),"+r"(x2),"+r"(x3),"+r"(x4),"+r"(x8)::"memory","cc","x30","x5","x6","x7","x9","x10","x11","x12","x13","x14","x15","x16","x17","x18");
+	if(x0<0) bad("clone",x0,0); return x0; }
+static long vmstat(const char*w){ static char b[16384]; int f=open("/proc/vmstat",O_RDONLY),n=0,r; while((r=read(f,b+n,sizeof b-1-n))>0) n+=r; close(f); b[n]=0; char*p=strstr(b,w); return p?atol(p+strlen(w)):-1; }
+
+/* A direct read whose last segment gets cut across a page boundary must not leave a page pinned. */
+static void pins(void){ static u q[2*HP/8]; for(u i=0;i<2*HP/8;i++) q[i]=i*0x9e3779b97f4a7c15UL; int e=open("/t/disk",O_CREAT|O_RDWR,0600); write(e,q,sizeof q); mknod("/dev/loop0",S_IFBLK|0600,makedev(7,0));
+	int lf=open("/dev/loop0",O_RDWR); struct loop_config lc={.fd=e,.block_size=4096}; if(ioctl(lf,LOOP_CONFIGURE,&lc)){ bad("loop",errno,0); return; }
+	int f=open("/dev/loop0",O_RDONLY|O_DIRECT),g=open("/dev/loop0",O_RDONLY); if(f<0){ bad("open vda",errno,0); return; }
+	c8*m=mmap(0,2*HP,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0),*h=(c8*)(((u)m+HP-1)&~(HP-1)),*a=mmap(0,600*PG,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0); syscall(__NR_madvise,h,HP,14); memset(h,1,HP); memset(a,1,600*PG);
+	static struct { void*b; u n; } v[300]; int n=0; u t=0; for(;n<256;n++){ v[n].b=n==252?h:a+2*n*PG; v[n].n=n==252?2*PG+512:n?512:3584; t+=v[n].n; }	/* a bio takes 256 pieces: 3072 bytes too many, 3 small ones and 1536 of the big one */
+	v[n].b=h+64*PG; v[n].n=PG-t%PG+8*PG; t+=v[n++].n;
+	long l0=vmstat("nr_foll_pin_acquired ")-vmstat("nr_foll_pin_released "); static c8 want[1<<18]; if(pr(g,want,t,0)!=(long)t) bad("read",errno,0);
+	for(int i=0;i<200;i++){ long r=syscall(__NR_preadv,f,v,n,0,0); if(r!=(long)t){ bad("preadv",r,errno); break; } u o=0; for(int j=0;j<n;j++){ if(memcmp(v[j].b,want+o,v[j].n)){ bad("direct read content",j,o); i=200; break; } o+=v[j].n; } }
+	msleep(200); long l1=vmstat("nr_foll_pin_acquired ")-vmstat("nr_foll_pin_released "); say("FT pages still pinned after 200 direct reads: %ld\n",l1-l0); fix("direct_io_unpins",l1==l0); }
+
+/* The file below the loop device has room for all but the last page of a write: that write has to fail. */
+static void loop_short(void){ mkdir("/s",0755); if(mount("s","/s","tmpfs",0,"size=1532k,huge=never")){ bad("small tmpfs",errno,0); return; } int e=open("/s/disk",O_CREAT|O_RDWR,0600); ftruncate(e,4<<20); mknod("/dev/loop1",S_IFBLK|0600,makedev(7,1));
+	int lf=open("/dev/loop1",O_RDWR|O_DIRECT); struct loop_config lc={.fd=e,.block_size=4096}; if(ioctl(lf,LOOP_CONFIGURE,&lc)){ bad("loop1",errno,0); return; } c8*b=mmap(0,1<<19,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0); memset(b,5,1<<19); long r=0;
+	for(int i=0;i<3;i++){ r=pw(lf,b,1<<19,(u)i<<19); if(i<2&&r!=1<<19) bad("loop write",r,errno); } say("FT write that does not fit: %ld\n",r); fix("loop_reports_short_write",r!=1<<19); ioctl(lf,LOOP_CLR_FD,0); close(lf); close(e); }
+
+/* Watching a file again with the same mask must not lose an event in between. */
+static volatile u istop; static int ifd;
+static void again(u x){ (void)x; while(!istop) syscall(__NR_inotify_add_watch,ifd,"/t/i",8|16); istop=2; }
+static void inot(void){ close(open("/t/i",O_CREAT|O_RDWR,0600)); ifd=syscall(__NR_inotify_init1,O_NONBLOCK); syscall(__NR_inotify_add_watch,ifd,"/t/i",8|16); thread(again,0); static char b[4096]; long lost=0; int i;
+	for(i=0;i<30000;i++){ int f=open("/t/i",(i&1)?O_RDONLY:O_WRONLY); while(read(ifd,b,sizeof b)>0); close(f); if(read(ifd,b,sizeof b)<=0) lost++; } istop=1; while(istop!=2) msleep(1); say("FT inotify: %ld of %d events lost\n",lost,i); fix("inotify_no_lost_event",!lost); }
+
+/* Guard pages over a write-protected userfaultfd range: the old kernel never returns. */
+static void guard(void){ int f=open("/t/g",O_CREAT|O_RDWR,0600); ftruncate(f,64*PG); char*p=mmap(0,64*PG,PROT_READ|PROT_WRITE,MAP_SHARED,f,0); memset(p,1,64*PG);
+	int uf=syscall(__NR_userfaultfd,O_CLOEXEC); struct uffdio_api a={.api=UFFD_API,.features=UFFD_FEATURE_WP_HUGETLBFS_SHMEM}; if(ioctl(uf,UFFDIO_API,&a)) bad("uffd api",errno,0);
+	struct uffdio_register r={.range={(u)p,64*PG},.mode=UFFDIO_REGISTER_MODE_WP}; if(ioctl(uf,UFFDIO_REGISTER,&r)) bad("uffd reg",errno,0); struct uffdio_writeprotect w={.range={(u)p,64*PG},.mode=UFFDIO_WRITEPROTECT_MODE_WP}; if(ioctl(uf,UFFDIO_WRITEPROTECT,&w)) bad("uffd wp",errno,0);
+	long x=syscall(__NR_madvise,p,64*PG,102); _exit(x?1:0); }
+static void guard_test(void){ int c=fork(),st=1,t=0; if(!c) guard(); while(waitpid(c,&st,WNOHANG)<=0&&t++<30) msleep(100); if(t>=30){ say("FT guard install still looping after 3 s\n"); kill(c,9); waitpid(c,0,0); } fix("guard_install_ends",t<30&&!st); }
+
+/* Random holes in huge tmpfs files while others read, fault and compact: outside a hole nothing may change. */
+static u val(u id,u o){ return (o*0x9e3779b97f4a7c15UL)^(id<<56)^1; }
+static void punch(u id){ char n[16]; snprintf(n,sizeof n,"/t/p%lu",id); int f=open(n,O_CREAT|O_RDWR,0600); static u b[HP/8]; static c8 z[2*HP]; u s=id*7919+1;
+	while(!sh[1]){ for(int i=0;i<2;i++){ for(u j=0;j<HP/8;j++) b[j]=val(id,i*HP+j*8); if(pw(f,b,HP,i*HP)!=(long)HP){ bad("write",errno,0); return; } } memset(z,0,sizeof z);
+		for(int r=0;r<6;r++){ s=s*6364136223846793005UL+1442695040888963407UL; u o=(s>>33)%(2*HP-8),l=1+(s>>13)%((r&1)?64*PG:HP); if(o+l>2*HP) l=2*HP-o; if(syscall(__NR_fallocate,f,3,o,l)) bad("punch",errno,0); memset(z+o,1,l);
+			for(int i=0;i<2;i++){ if(pr(f,b,HP,i*HP)!=(long)HP) bad("read back",errno,0); c8*q=(c8*)b; for(u j=0;j<HP;j+=8){ if(b[j/8]==val(id,i*HP+j)&&!z[i*HP+j]&&!z[i*HP+j+7]) continue; u w=val(id,i*HP+j); for(int y=0;y<8;y++) if(q[j+y]!=(z[i*HP+j+y]?0:((c8*)&w)[y])){ bad(z[i*HP+j+y]?"hole not empty":"data lost next to a hole",id,i*HP+j+y); i=2; r=6; j=HP; break; } } } sh[2]++; }
+		ftruncate(f,0); ftruncate(f,2*HP); } _exit(0); }
+static void noise(u id){ static c8 b[HP]; while(!sh[1]) for(u i=0;i<3&&!sh[1];i++){ char n[16]; snprintf(n,sizeof n,"/t/p%lu",i); int f=open(n,O_RDONLY); if(f<0) continue; if(id){ volatile c8*p=mmap(0,2*HP,PROT_READ,MAP_SHARED,f,0); for(u j=0;j<2*HP;j+=PG){ static c8 v[64]; int q=open("/proc/self/mem",O_RDONLY); (void)v; pr(q,v,1,(u)p+j); close(q); } munmap((void*)p,2*HP); } else for(int j=0;j<2;j++) pr(f,b,HP,j*HP); close(f); sh[3]++; } _exit(0); }
+static void compact(u x){ (void)x; while(!sh[1]){ int f=open("/proc/sys/vm/compact_memory",O_WRONLY); write(f,"1",1); close(f); msleep(100); } _exit(0); }
+
+/* One descriptor number closed and reopened as different files while others use it. */
+static volatile u rstop; static int rf;
+static void user(u x){ static c8 b[4][64]; while(!rstop){ long r=pr(rf,b[x],64,0); if(r==64){ for(int i=1;i<64;i++) if(b[x][i]!=b[x][0]){ bad("mixed file content",b[x][0],b[x][i]); break; } } else if(r>=0||(errno!=9&&errno!=29)) bad("racing read",r,errno); __sync_fetch_and_add(&sh[4],1); } __sync_fetch_and_add(&rstop,1); }
+static void reopen(void){ c8 b[64]; memset(b,7,64); int f=open("/t/a",O_CREAT|O_RDWR,0600); write(f,b,64); close(f); rf=open("/t/a",O_RDONLY); for(u i=0;i<3;i++) thread(user,i);
+	for(u i=0;!sh[1];i++){ close(rf); int n=i&1?open("/t/a",O_RDONLY):open("/dev/zero",O_RDONLY); if(n!=rf) bad("descriptor number",n,rf); } rstop=1; while(rstop<4) msleep(1); _exit(0); }
+
+int main(void){ mkdir("/proc",0755); mkdir("/dev",0755); mkdir("/t",0755); mount("proc","/proc","proc",0,0); mount("dev","/dev","devtmpfs",0,0); mknod("/dev/kmsg",S_IFCHR|0600,makedev(1,11)); mknod("/dev/zero",S_IFCHR|0600,makedev(1,5)); k=open("/dev/kmsg",O_WRONLY);
+	sh=mmap(0,PG,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0); if(mount("t","/t","tmpfs",0,"huge=always")) bad("tmpfs",errno,0);
+	pins(); loop_short(); inot(); guard_test(); long th=vmstat("thp_file_alloc ");
+	int n=0,pid[9]; for(u i=0;i<3;i++) if(!(pid[n++]=fork())) punch(i); for(u i=0;i<2;i++) if(!(pid[n++]=fork())) noise(i); if(!(pid[n++]=fork())) compact(0); if(!(pid[n++]=fork())) reopen();
+	for(int i=0;i<SECS;i++) sleep(1); sh[1]=1; int died=0; for(int i=0;i<n;i++){ int st=1,t=0; while(waitpid(pid[i],&st,WNOHANG)<=0&&t++<150) msleep(100); if(t>=150){ say("FT stuck %d\n",i); died++; } else if(st){ say("FT died %d status %x\n",i,st); died++; } }
+	th=vmstat("thp_file_alloc ")-th; say("FT holes checked %lu, huge pages %ld, noise rounds %lu, racing reads %lu\n",sh[2],th,sh[3],sh[4]); if(!sh[2]||!th||!sh[3]||!sh[4]) bad("no work",th,0);
+	say("FT END bad=%lu died=%d fixes=%d/4\n",sh[0],died,fixes); msleep(300); reboot(LINUX_REBOOT_CMD_POWER_OFF); return 0; }

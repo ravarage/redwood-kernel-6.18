@@ -129,6 +129,17 @@ in `build/tools/`, RAM boot, its own test, part 1 again.
 - **First check whether it matters at all:** play a game and read `/sys/class/kgsl/kgsl-3d0/gpuclk`. If the clock moves
   through its steps, our GPU does not use this path: do nothing.
 
+### 2.7 Old memory contents after swapping: `eccbd49e6cd6`
+
+- **What:** `shrink_folio_list()` in `mm/vmscan.c`. While memory is moved to zram, another core can for a moment still read
+  the old contents of a page. An app would crash or misbehave at random, very rarely.
+- **Why not done:** it rewrites the loop that frees memory, and Android's own hooks sit in the same loop. A mistake means
+  freezes or killed apps under memory pressure. It is from December 2026, so look for follow-ups first.
+- **Test:** `build/tools/mm-test` for 10 minutes in QEMU. On the phone: open 25 heavy apps in turn for 30 minutes, then
+  compare `pgscan*`, `pgsteal*`, `allocstall*` in `/proc/vmstat`, app restarts in `logcat` (`lowmemorykiller`) and battery
+  drain with the image before.
+- **Do this last.**
+
 ### Look first, take only if the problem is seen
 
 | Fix | Only if |
