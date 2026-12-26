@@ -10,6 +10,7 @@
 #include <linux/unaligned.h>
 #include <linux/workqueue.h>
 #include <linux/device.h>
+#include <linux/devm-helpers.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/nvmem-consumer.h>
@@ -773,6 +774,20 @@ static void xm_fc_revoke(struct qcom_battmgr *battmgr, const char *why,
 
 static int xm_fc_start(struct qcom_battmgr *battmgr, bool commit_pd);
 
+/* Undo our own input_suspend=1. Called with xm_fc_lock held. */
+static int xm_fc_release_input(struct qcom_battmgr *battmgr)
+{
+	int ret;
+
+	if (!battmgr->xm_fc_insusp)
+		return 0;
+	ret = xm_set(battmgr, XM_INPUT_SUSPEND, 0);
+	dev_info(battmgr->dev, "xm-fc: input_suspend=0 rc=%d\n", ret);
+	if (!ret)
+		battmgr->xm_fc_insusp = false;
+	return ret;
+}
+
 /*
  * redwood 2026-12-15: a trip used to last until reboot, so 67 W stopped for good after the
  * battery reached 42 C once. Called with xm_fc_lock held while tripped and not active:
@@ -782,14 +797,19 @@ static int xm_fc_start(struct qcom_battmgr *battmgr, bool commit_pd);
 static void xm_fc_trip_check(struct qcom_battmgr *battmgr, const struct xm_sample *s,
 			     int tbat_max, int tconn_max)
 {
-	if (!s->online) {
-		if (battmgr->xm_fc_insusp) {
-			int ret = xm_set(battmgr, XM_INPUT_SUSPEND, 0);
+	bool cool = s->tbat_dc <= tbat_max - 30 &&
+		    (!tconn_max || s->tconn_dc <= tconn_max - 30);
 
-			dev_info(battmgr->dev, "xm-fc: input_suspend=0 rc=%d\n", ret);
-			if (!ret)
-				battmgr->xm_fc_insusp = false;
-		}
+	if (!s->online) {
+		/*
+		 * A suspended input can itself read as offline: do not hand the charger
+		 * back while hot. Keep the trip until the release worked, the next poll
+		 * retries.
+		 */
+		if (battmgr->xm_fc_insusp && !cool)
+			return;
+		if (xm_fc_release_input(battmgr))
+			return;
 		battmgr->xm_fc_tripped = false;
 		battmgr->xm_fc_resumable = false;
 		strscpy(battmgr->xm_fc_reason, "usb offline", sizeof(battmgr->xm_fc_reason));
@@ -799,11 +819,13 @@ static void xm_fc_trip_check(struct qcom_battmgr *battmgr, const struct xm_sampl
 	if (!battmgr->xm_fc_resumable || battmgr->xm_fc_watch_until ||
 	    !READ_ONCE(xm_fastchg_enable))
 		return;
-	if (s->tbat_dc > tbat_max - 30 ||
-	    (tconn_max && s->tconn_dc > tconn_max - 30))
+	if (!cool)
 		return;
 	dev_info(battmgr->dev, "xm-fc: cooled down (tbat=%d tconn=%d), resuming\n",
 		 s->tbat_dc, s->tconn_dc);
+	/* a failed pd_verifed=0 also suspends the input: resuming with it on never charges */
+	if (xm_fc_release_input(battmgr))
+		return;
 	battmgr->xm_fc_tripped = false;
 	if (xm_fc_start(battmgr, true))
 		battmgr->xm_fc_tripped = true;	/* reason kept, retry on the next poll */
@@ -875,6 +897,8 @@ static void xm_fc_worker(struct work_struct *work)
 	} else if (s.tbat_dc >= tbat_susp) {
 		snprintf(why, sizeof(why), "tbat %d >= %d", s.tbat_dc, tbat_susp);
 		xm_fc_revoke(battmgr, why, true);
+		/* back on once cooled down, or a phone left plugged in would run empty */
+		battmgr->xm_fc_resumable = true;
 	} else if (s.tbat_dc >= tbat_max) {
 		snprintf(why, sizeof(why), "tbat %d >= %d", s.tbat_dc, tbat_max);
 		xm_fc_revoke(battmgr, why, false);
@@ -906,7 +930,8 @@ static void xm_fc_worker(struct work_struct *work)
 			 mode, apdo);
 	}
 
-	if (battmgr->xm_fc_active || battmgr->xm_fc_watch_until)
+	/* a trip with the input suspended has to be polled too, or nothing ends it */
+	if (battmgr->xm_fc_active || battmgr->xm_fc_watch_until || battmgr->xm_fc_tripped)
 		schedule_delayed_work(&battmgr->xm_fc_work, msecs_to_jiffies(poll));
 out:
 	mutex_unlock(&battmgr->xm_fc_lock);
@@ -997,7 +1022,9 @@ static int xm_rearm_set(const char *val, const struct kernel_param *kp)
 	/* writing xm_fastchg_enable (any value) clears an earlier trip */
 	if (!ret && battmgr) {
 		mutex_lock(&battmgr->xm_fc_lock);
-		battmgr->xm_fc_tripped = false;
+		/* only the trip check releases a suspended input: leave that trip to it */
+		if (!battmgr->xm_fc_insusp)
+			battmgr->xm_fc_tripped = false;
 		mutex_unlock(&battmgr->xm_fc_lock);
 		if (!xm_fastchg_enable)
 			mod_delayed_work(system_wq, &battmgr->xm_fc_work, 0);
@@ -2337,7 +2364,7 @@ static const u8 sm8350_usb_prop_map[] = {
 	[POWER_SUPPLY_PROP_CURRENT_NOW] = USB_CURR_NOW,
 	[POWER_SUPPLY_PROP_CURRENT_MAX] = USB_CURR_MAX,
 	[POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT] = USB_INPUT_CURR_LIMIT,
-	[POWER_SUPPLY_PROP_USB_TYPE] = USB_TYPE,
+	[POWER_SUPPLY_PROP_USB_TYPE] = USB_ADAP_TYPE,
 };
 
 static int qcom_battmgr_usb_sm8350_update(struct qcom_battmgr *battmgr,
@@ -2603,7 +2630,7 @@ static void qcom_battmgr_sc8280xp_strcpy(char *dest, const char *src)
 		memcpy(dest, src + 1, len);
 		dest[len] = '\0';
 	} else {
-		memcpy(dest, src, BATTMGR_STRING_LEN);
+		strscpy(dest, src, BATTMGR_STRING_LEN);
 	}
 }
 
@@ -2889,7 +2916,7 @@ static void qcom_battmgr_sm8350_callback(struct qcom_battmgr *battmgr,
 		case USB_INPUT_CURR_LIMIT:
 			battmgr->usb.current_limit = le32_to_cpu(resp->intval.value);
 			break;
-		case USB_TYPE:
+		case USB_ADAP_TYPE:
 			battmgr->usb.usb_type = le32_to_cpu(resp->intval.value);
 			break;
 		default:
@@ -3034,7 +3061,6 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
 	psy_cfg_supply.supplied_to = qcom_battmgr_battery;
 	psy_cfg_supply.num_supplicants = 1;
 
-	INIT_WORK(&battmgr->enable_work, qcom_battmgr_enable_worker);
 	mutex_init(&battmgr->lock);
 	init_completion(&battmgr->ack);
 	init_completion(&battmgr->xm_ack);
@@ -3131,6 +3157,11 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
 			return dev_err_probe(dev, PTR_ERR(battmgr->wls_psy),
 					     "failed to register wireless charing power supply\n");
 	}
+
+	ret = devm_work_autocancel(dev, &battmgr->enable_work,
+				   qcom_battmgr_enable_worker);
+	if (ret)
+		return ret;
 
 	battmgr->client = devm_pmic_glink_client_alloc(dev, PMIC_GLINK_OWNER_BATTMGR,
 						       qcom_battmgr_callback,

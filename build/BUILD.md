@@ -1,4 +1,34 @@
-# Building kernel #110
+# Building the kernel
+
+## #130 and newer: one step
+
+`build-image.sh <KernelSU-Next checkout> <empty out dir> [build no]`
+
+- Tools in PATH: clang/LLD **23.1.5** (another version changes the module CRCs), rustc **1.96.0**, bindgen **0.72.1**.
+- KernelSU-Next: a full clone at tag `v3.4.2`; its version number (33355) is counted from the git history.
+- Config: `config-6.18-redwood`. Source: `../kernel/`, with every embedded module in `../kernel/kernel/module/redwood/`.
+  To embed another one, put the file there under the ROM's name and add a line to `kernel/module/redwood_modules.h`.
+- The release text stays `6.18.39-4k-g0ad52ee4b5df`: the ROM's loader compares it. The script passes it as
+  `KERNELVERSION`; the real version is in `../kernel/Makefile`.
+
+The vendor modules are not rebuilt. They load as long as the CRC of every symbol they use is unchanged:
+`tools/check-modules.py <out>/Module.symvers <all 65 .ko files the phone loads>` must say `0 would be refused`. For the
+list take the ROM's files (branch `rom-6.18`) and replace those that are embedded. After an update from upstream this
+check fails when a struct that modules can reach has changed; compare the types with `KBUILD_SYMTYPES=1`.
+
+Rebuilt for #130: `goodix_berlin_core.ko` and `goodix_berlin_spi.ko` (from the out dir, `drivers/input/touchscreen/`) and
+`qcom_battmgr.ko` (`make ... M=$PWD/battmgr KBUILD_EXTRA_SYMBOLS=$PWD/battmgr/pmic_glink.symvers modules`), each after
+`llvm-objcopy --strip-debug`. Copy them to `kernel/module/redwood/` and build the Image again.
+
+Boot image: `tools/pack-boot.py <boot image with the right ramdisk and DTB> <Image> <out.img>` changes the kernel only.
+Given the #118 kernel it reproduces the released #118 image exactly. `../kernel`'s own redwood `.dtb` is only the bring-up
+one; the full device tree is in the boot image.
+
+`tools/f2fs-test/` runs the F2FS crash test used for #130 (QEMU, f2fs-tools).
+
+# Older builds
+
+## #110
 
 Requirements: Linux x86-64 host, clang/LLD **23.1.5** (other versions change the config text and the module CRCs),
 `make`, `python3`, bindgen **0.72.1** (only for the Rust config check), AOSP `mkbootimg`/`unpack_bootimg`.

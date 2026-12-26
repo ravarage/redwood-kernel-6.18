@@ -38,19 +38,23 @@ def exports(path):
                 r[x[10:]] = struct.unpack_from('<I', s['__kcrctab'], 4 * (val // ent))[0]
     return r
 
-out, q6, mods = sys.argv[1], sys.argv[2], sys.argv[3:]
-crc, owner = {}, {}
-for p in mods:
-    for k, c in imports(p).items():
-        if crc.setdefault(k, c) != c and not k.startswith('goodix_berlin_'):
-            sys.exit(f'{p}: CRC of {k} differs: modules of two different kernels?')
-    for k in exports(p):
-        owner[k] = os.path.basename(p)[:-3].removeprefix('redwood_')
-for k, c in exports(q6).items():
-    if crc.setdefault(k, c) != c:
-        sys.exit(f'{q6}: exported CRC of {k} differs')
-    owner[k] = 'q6_dlkm'
-with open(out, 'w') as f:
-    for k in sorted(crc):
-        f.write(f'0x{crc[k]:08x}\t{k}\t{owner.get(k, "vmlinux")}\tEXPORT_SYMBOL_GPL\t\n')
-print(out, len(crc), 'symbols')
+def main():
+    out, q6, mods = sys.argv[1], sys.argv[2], sys.argv[3:]
+    crc, owner = {}, {}
+    for p in mods:
+        for k, c in imports(p).items():
+            if crc.setdefault(k, c) != c and not k.startswith('goodix_berlin_'):
+                sys.exit(f'{p}: CRC of {k} differs: modules of two different kernels?')
+        for k in exports(p):
+            owner[k] = os.path.basename(p)[:-3].removeprefix('redwood_')
+    for k, c in exports(q6).items():
+        if crc.setdefault(k, c) != c:
+            sys.exit(f'{q6}: exported CRC of {k} differs')
+        owner[k] = 'q6_dlkm'
+    with open(out, 'w') as f:
+        for k in sorted(crc):
+            f.write(f'0x{crc[k]:08x}\t{k}\t{owner.get(k, "vmlinux")}\tEXPORT_SYMBOL_GPL\t\n')
+    print(out, len(crc), 'symbols')
+
+if __name__ == '__main__':
+    main()
