@@ -5,12 +5,12 @@ redwood, running the DerpFest 17 (Android 17) ROM in place of the stock 5.4 kern
 
 Kernel **#135** (2026-12-26) is the source in `kernel/`: Linux 6.18.71 with our port, the touch fixes of #128, the
 audio fixes of #119 (WMA included), 6.18.71's F2FS fixes, 201 more fixes taken from mainline Linux (listed in the
-commit messages) and a corrected battery module. Its build and QEMU tests are **not finished**, and it
-has **not run on a phone**; #134 is the last image that passed in QEMU. See "Testing #135" below. It is #134 with small bugs fixed in our drivers (inline encryption keys, vibration, flash LED,
-memory buffers, CPU frequency scaling). #134 was #133 without our old debug code, and with volume down working while the power key is
-blocked during a call. #133 replaced #132, which had 176 of these fixes and lost data without an error when the file
-below a loop device was full. It still calls itself `6.18.39-4k-g0ad52ee4b5df`, because the ROM only
-loads its modules for that name.
+commit messages) and a corrected battery module. It passes the tests in QEMU and has **not run on a phone**; see
+"Testing #135" below. It is #134 with small bugs fixed in our drivers (inline encryption keys, vibration, flash LED,
+NFC, memory buffers, CPU frequency scaling) and almost 10,000 lines of driver code removed that was never built. #134
+was #133 without our old debug code, and with volume down working while the power key is blocked during a call. #133
+replaced #132, which had 176 of these fixes and lost data without an error when the file below a loop device was full.
+It still calls itself `6.18.39-4k-g0ad52ee4b5df`, because the ROM only loads its modules for that name.
 
 Module **#128** (2026-12-26, `build/redwood-128-ksu.zip`) fixes touch and random audio/video skips on #118 and newer
 without writing the boot partition. Confirmed on the phone. It does not bring WMA back.
@@ -78,12 +78,10 @@ build; #135 has the same fixes built in). Start it from RAM; nothing on the phon
 
 `fastboot boot boot-6.18.71-135-TEST.img`
 
-(sha256: added when the image is built; the #118 boot image with only the kernel replaced)
+(sha256 `a29a1c1d4daa031fa79e7fb0384baf321eae2b69460d5d514696749798126426`; the #118 boot image with only the kernel replaced)
 
 If it does not start, hold the power button: the phone comes back with the installed kernel. Flash it only after a few
 days of normal use from RAM boots. `docs/PHONE-TASKS.md` has the full list of checks for the phone.
-
-The table shows the results of #134; #135 is being tested.
 
 | Checked in QEMU | Not checked: needs the phone |
 |---|---|
