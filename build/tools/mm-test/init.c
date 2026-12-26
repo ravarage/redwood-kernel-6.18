@@ -47,15 +47,22 @@ static void shm(u id){ int f=syscall(__NR_memfd_create,"t",0); ftruncate(f,N*PG)
 		switch(rnd()%4){ case 0: case 1: for(i=s;i<s+l;i++){ if(!++gen[i]) gen[i]=1; fill(p,id,i,gen[i]); } break;
 		case 2: if(!syscall(__NR_fallocate,f,FALLOC_FL_PUNCH_HOLE|FALLOC_FL_KEEP_SIZE,s*PG,l*PG)) memset(gen+s,0,l); break;
 		case 3: madvise(p+s*PG,l*PG,MADV_PAGEOUT_); break; } __sync_fetch_and_add(&sh[5],l); } }
+/* memory cgroups that come and go like apps do, each leaving cached directory entries behind (list_lru, reused ids) */
+static int walk(const char*d,int left){ static char bb[6][4096]; static int dep; int f,n; if(dep>5||left<=0||(f=open(d,O_RDONLY|O_DIRECTORY))<0) return left; char*b=bb[dep++];
+	while(left>0&&(n=syscall(__NR_getdents64,f,b,4096))>0) for(int o=0;o<n&&left>0;o+=*(unsigned short*)(b+o+16)){ char*m=b+o+19,p[256]; if(*m=='.') continue; snprintf(p,sizeof p,"%s/%s",d,m); int g=open(p,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_PATH); if(g>=0) close(g); left--; if(b[o+18]==4) left=walk(p,left); }
+	dep--; close(f); return left; }
+static void cgroups(int id){ static const char*d[]={"/sys/devices","/sys/class","/sys/module","/sys/bus","/sys/kernel"}; for(u g=0;!sh[1];g++){ char p[40],q[60]; snprintf(p,sizeof p,"/cg/t%d_%lu",id,g%16); if(mkdir(p,0755)&&errno!=17){ bad("mkdir cgroup",g,errno,0); return; } snprintf(q,sizeof q,"%s/cgroup.procs",p);
+		int c=fork(); if(!c){ put(q,"0"); walk(d[rnd()%5],200+rnd()%600); char*m=map(64); for(u i=0;i<64;i++) fill(m,id,i,g&0xff); _exit(0); } if(c>0) waitpid(c,0,0);
+		for(int t=0;syscall(__NR_unlinkat,AT_FDCWD,p,AT_REMOVEDIR)&&t<100;t++) msleep(2); __sync_fetch_and_add(&sh[6],1); } }
 static void poke(void){ static char b[65536]; for(u n=0;!sh[1];n++){ put("/proc/sys/vm/compact_memory","1"); if(n%8==0) put("/proc/sys/vm/drop_caches","3"); if(n%40==20) put("/sys/kernel/mm/lru_gen/enabled","0"); if(n%40==25) put("/sys/kernel/mm/lru_gen/enabled","7");
 		for(int p=1;p<20;p++){ char f[32]; snprintf(f,sizeof f,"/proc/%d/maps",p); int d=open(f,O_RDONLY); if(d>=0){ while(read(d,b,sizeof b)>0); close(d);} } msleep(100); } }
 int main(void){ mkdir("/proc",0755); mkdir("/sys",0755); mount("proc","/proc","proc",0,0); mount("sysfs","/sys","sysfs",0,0); mount("dev","/dev","devtmpfs",0,0); mknod("/dev/kmsg",S_IFCHR|0600,makedev(1,11)); k=open("/dev/kmsg",O_WRONLY);
 	sh=mmap(0,PG,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0);
 	put("/sys/block/zram0/disksize","1073741824"); static u s[512]; unsigned*h=(unsigned*)((char*)s+1024); h[0]=1; h[1]=1073741824/PG-1; memcpy((char*)s+4086,"SWAPSPACE2",10);
 	char mm[16]={0}; int z=open("/sys/block/zram0/dev",O_RDONLY); read(z,mm,15); close(z); char*c=strchr(mm,':'); mknod("/zram0",S_IFBLK|0600,makedev(atoi(mm),c?atoi(c+1):0)); z=open("/zram0",O_RDWR); write(z,s,PG); close(z); int r=syscall(__NR_swapon,"/zram0",0); say("MMT swapon %d errno %d\n",r,r?errno:0);
-	for(int w=0;w<8;w++) if(!fork()){ rs=0x9e3779b97f4a7c15UL*(w+3); if(w<2) anon(w+1,0); else if(w<4) anon(w+1,1); else if(w<6) lazy(w+1); else if(w<7) shm(w+1); else poke(); _exit(0); }
+	mkdir("/cg",0755); if(mount("cg","/cg","cgroup2",0,0)) say("MMT no cgroup2 %d\n",errno); put("/cg/cgroup.subtree_control","+memory"); for(int w=0;w<10;w++) if(!fork()){ rs=0x9e3779b97f4a7c15UL*(w+3); if(w<2) anon(w+1,0); else if(w<4) anon(w+1,1); else if(w<6) lazy(w+1); else if(w<7) shm(w+1); else if(w<9) cgroups(w+1); else poke(); _exit(0); }
 	for(int i=0;i<SECS;i++) sleep(1);
 	sh[1]=1; int st,died=0; while(waitpid(-1,&st,0)>0) if(st) died++;
 	static char b[8192]; int f=open("/proc/vmstat",O_RDONLY),n=read(f,b,sizeof b-1); if(n>0) b[n]=0; static const char*w[]={"pswpin","pswpout","pglazyfreed","compact_isolated","thp_fault_alloc","thp_split_page","pgmigrate_success","oom_kill",0};
 	for(int i=0;w[i];i++){ for(char*l=b;*l;){ char*e=strchr(l,'\n'); if(!e)break; if(!strncmp(l,w[i],strlen(w[i]))&&l[strlen(w[i])]==' ') say("MMT %s\n",strndup(l,e-l)); l=e+1; } }
-	say("MMT pages anon=%lu thp=%lu lazy=%lu shmem=%lu\n",sh[2],sh[3],sh[4],sh[5]); say("MMT END bad=%lu died=%d\n",sh[0],died); sleep(1); reboot(RB_POWER_OFF); return 0; }
+	say("MMT pages anon=%lu thp=%lu lazy=%lu shmem=%lu, cgroups %lu\n",sh[2],sh[3],sh[4],sh[5],sh[6]); say("MMT END bad=%lu died=%d\n",sh[0],died); sleep(1); reboot(RB_POWER_OFF); return 0; }
