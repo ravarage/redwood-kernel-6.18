@@ -177,9 +177,15 @@ static irqreturn_t pm8941_pwrkey_irq(int irq, void *_data)
 	 * as the proximity sensor blanks the screen. Userspace sets this while a
 	 * call is off-hook so those presses are not reported (the proximity
 	 * sensor brings the screen back when the phone leaves the ear).
+	 * The volume down key (resin) uses this driver too and keeps working. A
+	 * release is always reported, as the press may be from before the call.
 	 */
-	if (redwood_block_power) {
+	if (redwood_block_power && pwrkey->code == KEY_POWER) {
 		pwrkey->last_status = sts;
+		if (!sts) {
+			input_report_key(pwrkey->input, pwrkey->code, 0);
+			input_sync(pwrkey->input);
+		}
 		return IRQ_HANDLED;
 	}
 
