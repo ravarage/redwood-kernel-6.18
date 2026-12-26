@@ -1352,7 +1352,7 @@ int ath11k_hal_srng_init(struct ath11k_base *ab)
 
 	ret = ath11k_hal_alloc_cont_rdp(ab);
 	if (ret)
-		goto err_hal;
+		goto err_free_config;
 
 	ret = ath11k_hal_alloc_cont_wrp(ab);
 	if (ret)
@@ -1364,7 +1364,9 @@ int ath11k_hal_srng_init(struct ath11k_base *ab)
 
 err_free_cont_rdp:
 	ath11k_hal_free_cont_rdp(ab);
-
+err_free_config:
+	kfree(hal->srng_config);
+	hal->srng_config = NULL;
 err_hal:
 	return ret;
 }
