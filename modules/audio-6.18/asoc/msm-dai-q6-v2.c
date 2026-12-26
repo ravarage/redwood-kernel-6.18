@@ -3200,10 +3200,9 @@ static int msm_dai_q6_cdc_hw_params(struct snd_pcm_hw_params *params,
 		dai_data->port_config.i2s.mono_stereo = MSM_AFE_MONO;
 		break;
 	default:
-		return -EINVAL;
 		pr_err("%s: err channels %d\n",
 			__func__, dai_data->channels);
-		break;
+		return -EINVAL;
 	}
 
 	switch (params_format(params)) {
@@ -6147,7 +6146,6 @@ static int msm_dai_q6_dai_mi2s_probe(struct snd_soc_dai *dai)
 			dev_get_drvdata(dai->dev);
 	struct msm_mi2s_pdata *mi2s_pdata =
 			(struct msm_mi2s_pdata *) dai->dev->platform_data;
-	struct snd_kcontrol *kcontrol = NULL;
 	int rc = 0;
 	const struct snd_kcontrol_new *ctrl = NULL;
 	const struct snd_kcontrol_new *vi_feed_ctrl = NULL;
@@ -6187,13 +6185,9 @@ static int msm_dai_q6_dai_mi2s_probe(struct snd_soc_dai *dai)
 		rc = snd_ctl_add(dai->component->card->snd_card,
 				snd_ctl_new1(ctrl,
 				&mi2s_dai_data->mi2s_dai.mi2s_dai_data));
-		if (rc < 0) {
-			if (kcontrol)
-				snd_ctl_remove(dai->component->card->snd_card,
-						kcontrol);
+		if (rc < 0)
 			dev_err(dai->dev, "%s: err add MI2S fmt ctl DAI = %s\n",
 				__func__, dai->name);
-		}
 	}
 
 	if (dai->id == MSM_INT5_MI2S_TX)

@@ -1037,10 +1037,6 @@ static int msm_pcm_close(struct snd_soc_component *component,
 			goto capt;
 		}
 		p_dma_buf = &p_substream->dma_buffer;
-		if (p_dma_buf == NULL) {
-			pr_debug("p_dma_buf is NULL\n");
-			goto capt;
-		}
 		if (p_dma_buf->area != NULL) {
 			spin_lock_irqsave(&prtd->dsp_lock, dsp_flags);
 			list_for_each_safe(ptr, next, &prtd->in_queue) {
@@ -1055,7 +1051,7 @@ static int msm_pcm_close(struct snd_soc_component *component,
 			}
 			spin_unlock_irqrestore(&prtd->dsp_lock, dsp_flags);
 			dma_free_coherent(p_substream->pcm->card->dev,
-				runtime->hw.buffer_bytes_max, p_dma_buf->area,
+				p_dma_buf->bytes, p_dma_buf->area,
 				p_dma_buf->addr);
 			p_dma_buf->area = NULL;
 		}
@@ -1066,10 +1062,6 @@ capt:		c_substream = prtd->capture_substream;
 			goto done;
 		}
 		c_dma_buf = &c_substream->dma_buffer;
-		if (c_substream == NULL) {
-			pr_debug("c_dma_buf is NULL.\n");
-			goto done;
-		}
 		if (c_dma_buf->area != NULL) {
 			spin_lock_irqsave(&prtd->dsp_ul_lock, dsp_flags);
 			list_for_each_safe(ptr, next, &prtd->out_queue) {
@@ -1084,7 +1076,7 @@ capt:		c_substream = prtd->capture_substream;
 			}
 			spin_unlock_irqrestore(&prtd->dsp_ul_lock, dsp_flags);
 			dma_free_coherent(c_substream->pcm->card->dev,
-				runtime->hw.buffer_bytes_max, c_dma_buf->area,
+				c_dma_buf->bytes, c_dma_buf->area,
 				c_dma_buf->addr);
 			c_dma_buf->area = NULL;
 		}
@@ -1416,7 +1408,8 @@ static int msm_voip_rate_config_put(struct snd_kcontrol *kcontrol,
 		voip_info.rate = rate;
 		pr_debug("%s: rate=%d\n", __func__, voip_info.rate);
 
-		if (voip_info.state == VOIP_STARTED &&
+		/* a closed capture stream has no runtime any more */
+		if (voip_info.state == VOIP_STARTED && voip_info.capture_prepare &&
 		   (voip_info.mode == MODE_AMR ||
 		    voip_info.mode == MODE_AMR_WB)) {
 			ret = voip_config_vocoder(

@@ -157,7 +157,7 @@ static int msm_qti_pp_get_eq_band_count_audio_mixer(
 
 	pr_debug("%s: EQ #%d bands %d\n", __func__,
 		eq_idx, eq_data[eq_idx].num_bands);
-	return eq_data[eq_idx].num_bands;
+	return 0;
 }
 
 static int msm_qti_pp_put_eq_band_count_audio_mixer(
@@ -557,7 +557,7 @@ static int msm_qti_pp_get_rms_value_control(struct snd_kcontrol *kcontrol,
 		goto get_rms_value_err;
 	}
 	copp_idx = adm_get_default_copp_idx(SLIMBUS_0_TX);
-	if ((copp_idx < 0) || (copp_idx > MAX_COPPS_PER_PORT)) {
+	if ((copp_idx < 0) || (copp_idx >= MAX_COPPS_PER_PORT)) {
 		pr_err("%s, no active copp to query rms copp_idx:%d\n",
 			__func__, copp_idx);
 		rc = -EINVAL;
@@ -1003,10 +1003,11 @@ static int msm_qti_pp_asphere_send_params(int port_id, int copp_idx, bool force)
 		/* add enable command */
 		param_hdr.param_id = AUDPROC_PARAM_ID_AUDIOSPHERE_ENABLE;
 		param_hdr.param_size = sizeof(asphere_state.enabled);
-		q6common_pack_pp_params(packed_params + packed_params_size,
-					&param_hdr,
-					(u8 *) &asphere_state.enabled,
-					&param_size);
+		ret = q6common_pack_pp_params(packed_params +
+						      packed_params_size,
+					      &param_hdr,
+					      (u8 *) &asphere_state.enabled,
+					      &param_size);
 		if (ret) {
 			pr_err("%s: Failed to pack params for audio sphere"
 				" enable, error %d\n", __func__, ret);
@@ -1023,7 +1024,7 @@ static int msm_qti_pp_asphere_send_params(int port_id, int copp_idx, bool force)
 
 done:
 	kfree(packed_params);
-	return 0;
+	return ret;
 }
 
 #if defined(CONFIG_QTI_PP) && defined(CONFIG_QTI_PP_AUDIOSPHERE)
@@ -1112,326 +1113,84 @@ static int msm_qti_pp_asphere_set(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
+static struct snd_kcontrol *msm_adsp_get_stream_callback_ctl(
+			struct snd_soc_pcm_runtime *rtd)
+{
+	char name[SNDRV_CTL_ELEM_ID_NAME_MAXLEN];
+
+	snprintf(name, sizeof(name), "%s %d", DSP_STREAM_CALLBACK,
+		 rtd->pcm->device);
+	return snd_soc_card_get_kcontrol(rtd->card, name);
+}
+
+static void msm_adsp_purge_event_queue(struct dsp_stream_callback_prtd *prtd)
+{
+	struct dsp_stream_callback_list *node, *n;
+	unsigned long flags;
+
+	spin_lock_irqsave(&prtd->prtd_spin_lock, flags);
+	list_for_each_entry_safe(node, n, &prtd->event_queue, list) {
+		list_del(&node->list);
+		kfree(node);
+	}
+	prtd->event_count = 0;
+	spin_unlock_irqrestore(&prtd->prtd_spin_lock, flags);
+}
+
+static void msm_adsp_free_event_queue(struct snd_kcontrol *kctl)
+{
+	struct dsp_stream_callback_prtd *prtd = kctl->private_data;
+
+	if (prtd)
+		msm_adsp_purge_event_queue(prtd);
+	kfree(prtd);
+}
+
+/*
+ * The queue is allocated at the first open and lives as long as the control:
+ * a reader of the control does not hold any lock of the stream, so closing
+ * the stream only empties the queue.
+ */
 int msm_adsp_init_mixer_ctl_pp_event_queue(struct snd_soc_pcm_runtime *rtd)
 {
+	struct dsp_stream_callback_prtd *prtd;
 	struct snd_kcontrol *kctl;
-	const char *deviceNo = "NN";
-	char *mixer_str = NULL;
-	int ctl_len = 0, ret = 0;
-	const char *mixer_ctl_name = DSP_STREAM_CALLBACK;
-	struct dsp_stream_callback_prtd *kctl_prtd = NULL;
 
-	if (!rtd) {
-		pr_err("%s: rtd is NULL\n", __func__);
-		ret = -EINVAL;
-		goto done;
-	}
-
-	ctl_len = strlen(mixer_ctl_name) + 1 + strlen(deviceNo) + 1;
-	mixer_str = kzalloc(ctl_len, GFP_KERNEL);
-	if (!mixer_str) {
-		ret = -EINVAL;
-		goto done;
-	}
-
-	snprintf(mixer_str, ctl_len, "%s %d", mixer_ctl_name,
-		rtd->pcm->device);
-	kctl = snd_soc_card_get_kcontrol(rtd->card, mixer_str);
-	kfree(mixer_str);
+	kctl = msm_adsp_get_stream_callback_ctl(rtd);
 	if (!kctl) {
 		pr_err("%s: failed to get kctl.\n", __func__);
-		ret = -EINVAL;
-		goto done;
-	}
-
-	if (kctl->private_data != NULL) {
-		pr_err("%s: kctl_prtd is not NULL at initialization.\n",
-			__func__);
 		return -EINVAL;
 	}
 
-	kctl_prtd = kzalloc(sizeof(struct dsp_stream_callback_prtd),
-			GFP_KERNEL);
-	if (!kctl_prtd) {
-		ret = -ENOMEM;
-		goto done;
-	}
+	if (kctl->private_data)
+		return 0;
 
-	spin_lock_init(&kctl_prtd->prtd_spin_lock);
-	INIT_LIST_HEAD(&kctl_prtd->event_queue);
-	kctl_prtd->event_count = 0;
-	kctl->private_data = kctl_prtd;
+	prtd = kzalloc(sizeof(*prtd), GFP_KERNEL);
+	if (!prtd)
+		return -ENOMEM;
 
-done:
-	return ret;
+	spin_lock_init(&prtd->prtd_spin_lock);
+	INIT_LIST_HEAD(&prtd->event_queue);
+	kctl->private_free = msm_adsp_free_event_queue;
+	smp_store_release(&kctl->private_data, prtd);
+
+	return 0;
 }
 
 int msm_adsp_clean_mixer_ctl_pp_event_queue(struct snd_soc_pcm_runtime *rtd)
 {
 	struct snd_kcontrol *kctl;
-	const char *deviceNo = "NN";
-	char *mixer_str = NULL;
-	int ctl_len = 0, ret = 0;
-	struct dsp_stream_callback_list *node, *n;
-	unsigned long spin_flags;
-	const char *mixer_ctl_name = DSP_STREAM_CALLBACK;
-	struct dsp_stream_callback_prtd *kctl_prtd = NULL;
 
-	if (!rtd) {
-		pr_err("%s: rtd is NULL\n", __func__);
-		ret = -EINVAL;
-		goto done;
-	}
-
-	ctl_len = strlen(mixer_ctl_name) + 1 + strlen(deviceNo) + 1;
-	mixer_str = kzalloc(ctl_len, GFP_KERNEL);
-	if (!mixer_str) {
-		ret = -EINVAL;
-		goto done;
-	}
-
-	snprintf(mixer_str, ctl_len, "%s %d", mixer_ctl_name,
-		rtd->pcm->device);
-	kctl = snd_soc_card_get_kcontrol(rtd->card, mixer_str);
-	kfree(mixer_str);
+	kctl = msm_adsp_get_stream_callback_ctl(rtd);
 	if (!kctl) {
 		pr_err("%s: failed to get kctl.\n", __func__);
-		ret = -EINVAL;
-		goto done;
-	}
-
-	kctl_prtd = (struct dsp_stream_callback_prtd *)
-			kctl->private_data;
-	if (kctl_prtd != NULL) {
-		spin_lock_irqsave(&kctl_prtd->prtd_spin_lock, spin_flags);
-		/* clean the queue */
-		list_for_each_entry_safe(node, n,
-				&kctl_prtd->event_queue, list) {
-			list_del(&node->list);
-			kctl_prtd->event_count--;
-			pr_debug("%s: %d remaining events after del.\n",
-				__func__, kctl_prtd->event_count);
-			kfree(node);
-		}
-		spin_unlock_irqrestore(&kctl_prtd->prtd_spin_lock, spin_flags);
-	}
-
-	kfree(kctl_prtd);
-	kctl->private_data = NULL;
-
-done:
-	return ret;
-}
-
-int msm_adsp_init_mixer_ctl_adm_pp_event_queue(struct snd_soc_pcm_runtime *rtd)
-{
-	struct snd_kcontrol *kctl = NULL;
-	char *mixer_str = NULL;
-	int ctl_len = 0, ret = 0;
-	const char *mixer_ctl_name = DSP_ADM_CALLBACK;
-	struct dsp_adm_callback_prtd *kctl_prtd = NULL;
-
-	if (!rtd) {
-		pr_err("%s: rtd is NULL\n", __func__);
-		ret = -EINVAL;
-		goto done;
-	}
-
-	ctl_len = strlen(mixer_ctl_name) + 1;
-	mixer_str = kzalloc(ctl_len, GFP_KERNEL);
-	if (!mixer_str) {
-		ret = -EINVAL;
-		goto done;
-	}
-
-	snprintf(mixer_str, ctl_len, "%s", mixer_ctl_name);
-	kctl = snd_soc_card_get_kcontrol(rtd->card, mixer_str);
-	kfree(mixer_str);
-	if (!kctl) {
-		pr_err("%s: failed to get kctl.\n", __func__);
-		ret = -EINVAL;
-		goto done;
-	}
-
-	if (kctl->private_data != NULL) {
-		pr_err("%s: kctl_prtd is not NULL at initialization.\n",
-			__func__);
 		return -EINVAL;
 	}
 
-	kctl_prtd = kzalloc(sizeof(struct dsp_adm_callback_prtd),
-			GFP_KERNEL);
-	if (!kctl_prtd) {
-		ret = -ENOMEM;
-		goto done;
-	}
+	if (kctl->private_data)
+		msm_adsp_purge_event_queue(kctl->private_data);
 
-	spin_lock_init(&kctl_prtd->prtd_spin_lock);
-	INIT_LIST_HEAD(&kctl_prtd->event_queue);
-	kctl_prtd->event_count = 0;
-	kctl->private_data = kctl_prtd;
-
-done:
-	return ret;
-}
-
-int msm_adsp_clean_mixer_ctl_adm_pp_event_queue(struct snd_soc_pcm_runtime *rtd)
-{
-	struct snd_kcontrol *kctl = NULL;
-	char *mixer_str = NULL;
-	int ctl_len = 0, ret = 0;
-	struct dsp_adm_callback_list *node = NULL, *n = NULL;
-	unsigned long spin_flags = 0;
-	const char *mixer_ctl_name = DSP_ADM_CALLBACK;
-	struct dsp_adm_callback_prtd *kctl_prtd = NULL;
-
-	if (!rtd) {
-		pr_err("%s: rtd is NULL\n", __func__);
-		ret = -EINVAL;
-		goto done;
-	}
-
-	ctl_len = strlen(mixer_ctl_name) + 1;
-	mixer_str = kzalloc(ctl_len, GFP_KERNEL);
-	if (!mixer_str) {
-		ret = -EINVAL;
-		goto done;
-	}
-
-	snprintf(mixer_str, ctl_len, "%s", mixer_ctl_name);
-	kctl = snd_soc_card_get_kcontrol(rtd->card, mixer_str);
-	kfree(mixer_str);
-	if (!kctl) {
-		pr_err("%s: failed to get kctl.\n", __func__);
-		ret = -EINVAL;
-		goto done;
-	}
-
-	kctl_prtd = (struct dsp_adm_callback_prtd *)
-			kctl->private_data;
-	if (kctl_prtd != NULL) {
-		spin_lock_irqsave(&kctl_prtd->prtd_spin_lock, spin_flags);
-		/* clean the queue */
-		list_for_each_entry_safe(node, n,
-				&kctl_prtd->event_queue, list) {
-			list_del(&node->list);
-			kctl_prtd->event_count--;
-			pr_debug("%s: %d remaining events after del.\n",
-				__func__, kctl_prtd->event_count);
-			kfree(node);
-		}
-		spin_unlock_irqrestore(&kctl_prtd->prtd_spin_lock, spin_flags);
-	}
-
-	kfree(kctl_prtd);
-	kctl->private_data = NULL;
-
-done:
-	return ret;
-}
-
-int msm_adsp_copp_inform_mixer_ctl(struct snd_soc_pcm_runtime *rtd,
-			uint32_t *payload)
-{
-	/* adsp adm pp event notifier */
-	struct snd_kcontrol *kctl = NULL;
-	struct snd_ctl_elem_value control = {0};
-	char *mixer_str = NULL;
-	int ctl_len = 0, ret = 0;
-	struct dsp_adm_callback_list *new_event = NULL;
-	struct dsp_adm_callback_list *oldest_event = NULL;
-	unsigned long spin_flags = 0;
-	struct dsp_adm_callback_prtd *kctl_prtd = NULL;
-	struct msm_adsp_event_data *event_data = NULL;
-	const char *mixer_ctl_name = DSP_ADM_CALLBACK;
-	struct snd_ctl_elem_info kctl_info = {0};
-
-	if (!rtd || !payload) {
-		pr_err("%s: %s is NULL\n", __func__,
-			(!rtd) ? "rtd" : "payload");
-		ret = -EINVAL;
-		goto done;
-	}
-
-	if (rtd->card->snd_card == NULL) {
-		pr_err("%s: snd_card is null.\n", __func__);
-		ret = -EINVAL;
-		goto done;
-	}
-
-	ctl_len = strlen(mixer_ctl_name) + 1;
-	mixer_str = kzalloc(ctl_len, GFP_ATOMIC);
-	if (!mixer_str) {
-		ret = -EINVAL;
-		goto done;
-	}
-
-	snprintf(mixer_str, ctl_len, "%s", mixer_ctl_name);
-	kctl = snd_soc_card_get_kcontrol(rtd->card, mixer_str);
-	kfree(mixer_str);
-	if (!kctl) {
-		pr_err("%s: failed to get kctl.\n", __func__);
-		ret = -EINVAL;
-		goto done;
-	}
-
-	event_data = (struct msm_adsp_event_data *)payload;
-	kctl->info(kctl, &kctl_info);
-	if (sizeof(struct msm_adsp_event_data)
-		+ event_data->payload_len > kctl_info.count) {
-		pr_err("%s: payload length exceeds limit of %u bytes.\n",
-			__func__, kctl_info.count);
-		ret = -EINVAL;
-		goto done;
-	}
-
-	kctl_prtd = (struct dsp_adm_callback_prtd *)
-			kctl->private_data;
-	if (kctl_prtd == NULL) {
-		/* queue is not initialized */
-		ret = -EINVAL;
-		pr_err("%s: event queue is not initialized.\n", __func__);
-		goto done;
-	}
-
-	new_event = kzalloc(sizeof(struct dsp_adm_callback_list)
-			+ event_data->payload_len + sizeof(uint32_t),
-			GFP_ATOMIC);
-	if (new_event == NULL) {
-		ret = -ENOMEM;
-		goto done;
-	}
-	memcpy((void *)&new_event->event, (void *)payload,
-		   event_data->payload_len
-		   + sizeof(struct msm_adsp_event_data));
-
-
-	spin_lock_irqsave(&kctl_prtd->prtd_spin_lock, spin_flags);
-	while (kctl_prtd->event_count >= DSP_ADM_CALLBACK_QUEUE_SIZE) {
-		pr_info("%s: queue of size %d is full. delete oldest one.\n",
-			__func__, DSP_ADM_CALLBACK_QUEUE_SIZE);
-		oldest_event = list_first_entry(&kctl_prtd->event_queue,
-				struct dsp_adm_callback_list, list);
-		pr_info("%s: event deleted: type %d length %d\n",
-			__func__, oldest_event->event.event_type,
-			oldest_event->event.payload_len);
-		list_del(&oldest_event->list);
-		kctl_prtd->event_count--;
-		kfree(oldest_event);
-	}
-
-	list_add_tail(&new_event->list, &kctl_prtd->event_queue);
-	kctl_prtd->event_count++;
-	spin_unlock_irqrestore(&kctl_prtd->prtd_spin_lock, spin_flags);
-
-	control.id = kctl->id;
-
-	snd_ctl_notify(rtd->card->snd_card,
-			SNDRV_CTL_EVENT_MASK_INFO,
-			&control.id);
-
-done:
-	return ret;
+	return 0;
 }
 
 int msm_adsp_inform_mixer_ctl(struct snd_soc_pcm_runtime *rtd,
@@ -1440,15 +1199,12 @@ int msm_adsp_inform_mixer_ctl(struct snd_soc_pcm_runtime *rtd,
 	/* adsp pp event notifier */
 	struct snd_kcontrol *kctl;
 	struct snd_ctl_elem_value control;
-	const char *deviceNo = "NN";
-	char *mixer_str = NULL;
-	int ctl_len = 0, ret = 0;
+	int ret = 0;
 	struct dsp_stream_callback_list *new_event;
 	struct dsp_stream_callback_list *oldest_event;
 	unsigned long spin_flags = 0;
 	struct dsp_stream_callback_prtd *kctl_prtd = NULL;
 	struct msm_adsp_event_data *event_data = NULL;
-	const char *mixer_ctl_name = DSP_STREAM_CALLBACK;
 	struct snd_ctl_elem_info kctl_info;
 
 	if (!rtd || !payload) {
@@ -1464,17 +1220,7 @@ int msm_adsp_inform_mixer_ctl(struct snd_soc_pcm_runtime *rtd,
 		goto done;
 	}
 
-	ctl_len = strlen(mixer_ctl_name) + 1 + strlen(deviceNo) + 1;
-	mixer_str = kzalloc(ctl_len, GFP_ATOMIC);
-	if (!mixer_str) {
-		ret = -EINVAL;
-		goto done;
-	}
-
-	snprintf(mixer_str, ctl_len, "%s %d", mixer_ctl_name,
-		rtd->pcm->device);
-	kctl = snd_soc_card_get_kcontrol(rtd->card, mixer_str);
-	kfree(mixer_str);
+	kctl = msm_adsp_get_stream_callback_ctl(rtd);
 	if (!kctl) {
 		pr_err("%s: failed to get kctl.\n", __func__);
 		ret = -EINVAL;
@@ -1615,7 +1361,7 @@ static int msm_multichannel_ec_primary_mic_ch_put(struct snd_kcontrol *kcontrol,
 	pr_debug("%s: msm_multichannel_ec_primary_mic_ch = %u\n",
 		__func__, msm_multichannel_ec_primary_mic_ch);
 	copp_idx = adm_get_default_copp_idx(port_id);
-	if ((copp_idx < 0) || (copp_idx > MAX_COPPS_PER_PORT)) {
+	if ((copp_idx < 0) || (copp_idx >= MAX_COPPS_PER_PORT)) {
 		pr_err("%s : no active copp to query multichannel ec copp_idx: %u\n",
 			__func__, copp_idx);
 		return -EINVAL;

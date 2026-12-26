@@ -5690,8 +5690,10 @@ int msm_compr_new(struct snd_soc_pcm_runtime *rtd)
 		return 0;
 	}
 	rc = snd_soc_new_compress(rtd);
-	if (rc)
+	if (rc) {
 		pr_err("%s: Fail to create pcm for compress\n", __func__);
+		return rc;
+	}
 
 	rc = msm_compr_add_volume_control(rtd);
 	if (rc)

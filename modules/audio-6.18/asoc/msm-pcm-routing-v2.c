@@ -212,7 +212,7 @@ static int pcm_soft_volume_ctl_info(struct snd_kcontrol *kcontrol,
 
 static void pcm_soft_volume_ctl_private_free(struct snd_kcontrol *kcontrol)
 {
-	struct snd_pcm_volume *info = snd_kcontrol_chip(kcontrol);
+	struct snd_pcm_soft_volume *info = snd_kcontrol_chip(kcontrol);
 
 	kfree(info);
 }
@@ -263,7 +263,7 @@ int snd_pcm_add_soft_volume_ctls(struct snd_pcm *pcm, int stream,
 	info->kctl->private_free = pcm_soft_volume_ctl_private_free;
 	err = snd_ctl_add(pcm->card, info->kctl);
 	if (err < 0) {
-		kfree(info);
+		/* info was released by private_free */
 		kfree(knew.name);
 		return -ENOMEM;
 	}
@@ -352,7 +352,7 @@ int snd_pcm_add_volume_ctls(struct snd_pcm *pcm, int stream,
 	info->kctl->private_free = pcm_volume_ctl_private_free;
 	err = snd_ctl_add(pcm->card, info->kctl);
 	if (err < 0) {
-		kfree(info);
+		/* info was released by private_free */
 		kfree(knew.name);
 		return -ENOMEM;
 	}
@@ -399,10 +399,9 @@ int snd_pcm_add_va_ctls(struct snd_pcm *pcm, int stream,
 	}
 	info->kctl->private_free = pcm_va_ctl_private_free;
 	err = snd_ctl_add(pcm->card, info->kctl);
-	if (err < 0) {
-		kfree(info);
-		return -ENOMEM;
-	}
+	if (err < 0)
+		return -ENOMEM;	/* info was released by private_free */
+
 	if (info_ret)
 		*info_ret = info;
 	return 0;
@@ -480,7 +479,7 @@ int snd_pcm_add_usr_ctls(struct snd_pcm *pcm, int stream,
 	info->kctl->private_free = pcm_usr_ctl_private_free;
 	err = snd_ctl_add(pcm->card, info->kctl);
 	if (err < 0) {
-		kfree(info);
+		/* info was released by private_free */
 		pr_err("%s: snd_ctl_add failed:%d\n", __func__,
 			err);
 		return -ENOMEM;
@@ -1510,10 +1509,10 @@ int msm_pcm_routing_send_chmix_cfg(int fe_id, int ip_channel_cnt,
 				session_copp_map[fe_id][session_type][be_index];
 			if (!test_bit(idx, &copp))
 				continue;
-			msm_qti_pp_send_chmix_cfg_cmd(port_id, idx,
-						session_id, ip_channel_cnt,
-						op_channel_cnt, ch_wght_coeff,
-						session_type, stream_type);
+			rc = msm_qti_pp_send_chmix_cfg_cmd(port_id, idx,
+					session_id, ip_channel_cnt,
+					op_channel_cnt, ch_wght_coeff,
+					session_type, stream_type);
 			if (rc < 0)
 				pr_err("%s: err setting channel mix config\n",
 					__func__);
@@ -2722,10 +2721,13 @@ int msm_pcm_routing_reg_phy_stream_v2(int fedai_id, int perf_mode,
 		return -EINVAL;
 	}
 
+	mutex_lock(&routing_lock);
 	if (stream_type == SNDRV_PCM_STREAM_PLAYBACK)
 		fe_dai_map[fedai_id][SESSION_TYPE_RX].event_info = event_info;
 	else
 		fe_dai_map[fedai_id][SESSION_TYPE_TX].event_info = event_info;
+	mutex_unlock(&routing_lock);
+
 	return 0;
 }
 
@@ -2789,6 +2791,9 @@ void msm_pcm_routing_dereg_phy_stream(int fedai_id, int stream_type)
 
 	fe_dai_map[fedai_id][session_type].strm_id = INVALID_SESSION;
 	fe_dai_map[fedai_id][session_type].be_srate = 0;
+	/* priv_data belongs to the stream, which is about to be freed */
+	memset(&fe_dai_map[fedai_id][session_type].event_info, 0,
+	       sizeof(fe_dai_map[fedai_id][session_type].event_info));
 	mutex_unlock(&routing_lock);
 }
 
@@ -3148,7 +3153,7 @@ static void msm_pcm_routing_process_voice(u16 reg, u16 val, int set)
 
 	if (session_id != 0 && afe_get_port_type(msm_bedais[reg].port_id) ==
 						MSM_AFE_PORT_TYPE_RX) {
-		pr_err("%s(): set=%d port id=0x%x for dtmf generation\n",
+		pr_debug("%s(): set=%d port id=0x%x for dtmf generation\n",
 			 __func__, set, msm_bedais[reg].port_id);
 		session_idx = voice_get_idx_for_session(session_id);
 		afe_set_dtmf_gen_rx_portid_session(msm_bedais[reg].port_id, set, session_idx);
@@ -3881,16 +3886,14 @@ static int msm_routing_lsm_port_put(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
-static int msm_routing_lsm_func_get(struct snd_kcontrol *kcontrol,
-				    struct snd_ctl_elem_value *ucontrol)
+static int msm_routing_lsm_func_port(struct snd_kcontrol *kcontrol,
+				     u16 *port_id)
 {
 	int i;
-	u16 port_id;
-	enum afe_mad_type mad_type;
 
 	pr_debug("%s: id name %s\n", __func__, kcontrol->id.name);
 	for (i = 0; i < ARRAY_SIZE(lsm_port_text); i++)
-		if (!strnstr(kcontrol->id.name, lsm_port_text[i],
+		if (strnstr(kcontrol->id.name, lsm_port_text[i],
 			    strlen(lsm_port_text[i])))
 			break;
 
@@ -3900,36 +3903,50 @@ static int msm_routing_lsm_func_get(struct snd_kcontrol *kcontrol,
 		return -EINVAL;
 	}
 
-	port_id = i * 2 + 1 + SLIMBUS_0_RX;
+	*port_id = i * 2 + 1 + SLIMBUS_0_RX;
 
 	/*Check for Tertiary/Quaternary/INT3 TX port*/
 	if (strnstr(kcontrol->id.name, lsm_port_text[7],
 			strlen(lsm_port_text[7])))
-		port_id = AFE_PORT_ID_TERTIARY_MI2S_TX;
+		*port_id = AFE_PORT_ID_TERTIARY_MI2S_TX;
 
 	if (strnstr(kcontrol->id.name, lsm_port_text[8],
 			strlen(lsm_port_text[8])))
-		port_id = AFE_PORT_ID_QUATERNARY_MI2S_TX;
+		*port_id = AFE_PORT_ID_QUATERNARY_MI2S_TX;
 
 	if (strnstr(kcontrol->id.name, lsm_port_text[10],
 			strlen(lsm_port_text[10])))
-		port_id = AFE_PORT_ID_INT3_MI2S_TX;
+		*port_id = AFE_PORT_ID_INT3_MI2S_TX;
 
 	if (strnstr(kcontrol->id.name, lsm_port_text[14],
 			strlen(lsm_port_text[14])))
-		port_id = AFE_PORT_ID_TX_CODEC_DMA_TX_3;
+		*port_id = AFE_PORT_ID_TX_CODEC_DMA_TX_3;
 
 	if (strnstr(kcontrol->id.name, lsm_port_text[15],
 			strlen(lsm_port_text[15])))
-		port_id = AFE_PORT_ID_QUINARY_TDM_TX;
+		*port_id = AFE_PORT_ID_QUINARY_TDM_TX;
 
 	if (strnstr(kcontrol->id.name, lsm_port_text[16],
 			strlen(lsm_port_text[16])))
-		port_id = AFE_PORT_ID_TERTIARY_TDM_TX;
+		*port_id = AFE_PORT_ID_TERTIARY_TDM_TX;
 
 	if (strnstr(kcontrol->id.name, lsm_port_text[17],
 			strlen(lsm_port_text[17])))
-		port_id = RT_PROXY_PORT_001_TX;
+		*port_id = RT_PROXY_PORT_001_TX;
+
+	return 0;
+}
+
+static int msm_routing_lsm_func_get(struct snd_kcontrol *kcontrol,
+				    struct snd_ctl_elem_value *ucontrol)
+{
+	int ret;
+	u16 port_id;
+	enum afe_mad_type mad_type;
+
+	ret = msm_routing_lsm_func_port(kcontrol, &port_id);
+	if (ret)
+		return ret;
 
 	mad_type = afe_port_get_mad_type(port_id);
 	pr_debug("%s: port_id 0x%x, mad_type %d\n", __func__, port_id,
@@ -3949,7 +3966,7 @@ static int msm_routing_lsm_func_get(struct snd_kcontrol *kcontrol,
 		break;
 	case MAD_SW_AUDIO:
 		ucontrol->value.integer.value[0] = MADSWAUDIO;
-	break;
+		break;
 	default:
 		pr_warn("%s: Unknown\n", __func__);
 		return -EINVAL;
@@ -3960,23 +3977,14 @@ static int msm_routing_lsm_func_get(struct snd_kcontrol *kcontrol,
 static int msm_routing_lsm_func_put(struct snd_kcontrol *kcontrol,
 				    struct snd_ctl_elem_value *ucontrol)
 {
-	int i;
+	int ret;
 	u16 port_id;
 	enum afe_mad_type mad_type;
 
-	pr_debug("%s: id name %s\n", __func__, kcontrol->id.name);
-	for (i = 0; i < ARRAY_SIZE(lsm_port_text); i++)
-		if (strnstr(kcontrol->id.name, lsm_port_text[i],
-			    strlen(lsm_port_text[i])))
-			break;
+	ret = msm_routing_lsm_func_port(kcontrol, &port_id);
+	if (ret)
+		return ret;
 
-	if (i-- == ARRAY_SIZE(lsm_port_text)) {
-		pr_warn("%s: Invalid id name %s\n", __func__,
-			kcontrol->id.name);
-		return -EINVAL;
-	}
-
-	port_id = i * 2 + 1 + SLIMBUS_0_RX;
 	switch (ucontrol->value.integer.value[0]) {
 	case MADNONE:
 		mad_type = MAD_HW_NONE;
@@ -3997,35 +4005,6 @@ static int msm_routing_lsm_func_put(struct snd_kcontrol *kcontrol,
 		pr_warn("%s: Unknown\n", __func__);
 		return -EINVAL;
 	}
-
-	/*Check for Tertiary/Quaternary/INT3 TX port*/
-	if (strnstr(kcontrol->id.name, lsm_port_text[7],
-			strlen(lsm_port_text[7])))
-		port_id = AFE_PORT_ID_TERTIARY_MI2S_TX;
-
-	if (strnstr(kcontrol->id.name, lsm_port_text[8],
-			strlen(lsm_port_text[8])))
-		port_id = AFE_PORT_ID_QUATERNARY_MI2S_TX;
-
-	if (strnstr(kcontrol->id.name, lsm_port_text[10],
-			strlen(lsm_port_text[10])))
-		port_id = AFE_PORT_ID_INT3_MI2S_TX;
-
-	if (strnstr(kcontrol->id.name, lsm_port_text[14],
-			strlen(lsm_port_text[14])))
-		port_id = AFE_PORT_ID_TX_CODEC_DMA_TX_3;
-
-	if (strnstr(kcontrol->id.name, lsm_port_text[15],
-			strlen(lsm_port_text[15])))
-		port_id = AFE_PORT_ID_QUINARY_TDM_TX;
-
-	if (strnstr(kcontrol->id.name, lsm_port_text[16],
-			strlen(lsm_port_text[16])))
-		port_id = AFE_PORT_ID_TERTIARY_TDM_TX;
-
-	if (strnstr(kcontrol->id.name, lsm_port_text[17],
-			strlen(lsm_port_text[17])))
-		port_id = RT_PROXY_PORT_001_TX;
 
 	pr_debug("%s: port_id 0x%x, mad_type %d\n", __func__, port_id,
 		 mad_type);
@@ -32132,95 +32111,65 @@ static int msm_routing_put_stereo_to_custom_stereo_control(
 					struct snd_kcontrol *kcontrol,
 					struct snd_ctl_elem_value *ucontrol)
 {
-	int flag = 0, i = 0, rc = 0, idx = 0;
-	int be_index = 0, port_id, topo_id;
-	unsigned int session_id = 0;
-	uint16_t op_FL_ip_FL_weight = 0;
-	uint16_t op_FL_ip_FR_weight = 0;
-	uint16_t op_FR_ip_FL_weight = 0;
-	uint16_t op_FR_ip_FR_weight = 0;
+	bool enable = ucontrol->value.integer.value[0];
+	uint16_t direct = enable ? Q14_GAIN_ZERO_POINT_FIVE : Q14_GAIN_UNITY;
+	uint16_t cross = enable ? Q14_GAIN_ZERO_POINT_FIVE : 0;
+	int i, idx, be_index, port_id, topo_id, rc;
+	unsigned long copp;
 
-	flag = ucontrol->value.integer.value[0];
-	pr_debug("%s E flag %d\n", __func__, flag);
+	mutex_lock(&routing_lock);
+	if (is_custom_stereo_on == enable)
+		goto done;
 
-	if ((is_custom_stereo_on && flag) || (!is_custom_stereo_on && !flag)) {
-		pr_err("%s: is_custom_stereo_on %d, flag %d\n",
-			__func__, is_custom_stereo_on, flag);
-		return 0;
-	}
-	is_custom_stereo_on = flag ? true : false;
-	pr_debug("%s:is_custom_stereo_on %d\n", __func__, is_custom_stereo_on);
+	is_custom_stereo_on = enable;
 	for (be_index = 0; be_index < MSM_BACKEND_DAI_MAX; be_index++) {
 		port_id = msm_bedais[be_index].port_id;
 		if (!msm_bedais[be_index].active)
 			continue;
 		if ((port_id != SLIMBUS_0_RX) &&
-		     (port_id != RT_PROXY_PORT_001_RX) &&
-			(port_id != RT_PROXY_PORT_002_RX) &&
-			(port_id != AFE_PORT_ID_PRIMARY_MI2S_RX) &&
-			(port_id != AFE_PORT_ID_INT4_MI2S_RX))
+		    (port_id != RT_PROXY_PORT_001_RX) &&
+		    (port_id != RT_PROXY_PORT_002_RX) &&
+		    (port_id != AFE_PORT_ID_PRIMARY_MI2S_RX) &&
+		    (port_id != AFE_PORT_ID_INT4_MI2S_RX))
 			continue;
 
 		for_each_set_bit(i, &msm_bedais[be_index].fe_sessions[0],
-				MSM_FRONTEND_DAI_MM_SIZE) {
+				 MSM_FRONTEND_DAI_MAX) {
 			if (fe_dai_map[i][SESSION_TYPE_RX].perf_mode !=
 			    LEGACY_PCM_MODE)
-				goto skip_send_custom_stereo;
-			session_id =
-				fe_dai_map[i][SESSION_TYPE_RX].strm_id;
-			if (is_custom_stereo_on) {
-				op_FL_ip_FL_weight =
-					Q14_GAIN_ZERO_POINT_FIVE;
-				op_FL_ip_FR_weight =
-					Q14_GAIN_ZERO_POINT_FIVE;
-				op_FR_ip_FL_weight =
-					Q14_GAIN_ZERO_POINT_FIVE;
-				op_FR_ip_FR_weight =
-					Q14_GAIN_ZERO_POINT_FIVE;
-			} else {
-				op_FL_ip_FL_weight = Q14_GAIN_UNITY;
-				op_FL_ip_FR_weight = 0;
-				op_FR_ip_FL_weight = 0;
-				op_FR_ip_FR_weight = Q14_GAIN_UNITY;
-			}
-			for (idx = 0; idx < MAX_COPPS_PER_PORT; idx++) {
-				unsigned long copp =
-					session_copp_map[i]
-					[SESSION_TYPE_RX][be_index];
-				if (!test_bit(idx, &copp))
-					goto skip_send_custom_stereo;
+				continue;
+
+			copp = session_copp_map[i][SESSION_TYPE_RX][be_index];
+			for_each_set_bit(idx, &copp, MAX_COPPS_PER_PORT) {
 				topo_id = adm_get_topology_for_port_copp_idx(
-					msm_bedais[be_index].port_id, idx);
+							port_id, idx);
 				if (topo_id < 0)
-					pr_debug("%s:Err:custom stereo topo %d",
+					pr_debug("%s: Err:custom stereo topo %d\n",
 						 __func__, topo_id);
-					pr_debug("idx %d\n", idx);
 #if defined(CONFIG_DOLBY_DS2) || defined(CONFIG_DOLBY_LICENSE)
 				if (topo_id == DS2_ADM_COPP_TOPOLOGY_ID)
 					rc = msm_ds2_dap_set_custom_stereo_onoff
-						(msm_bedais[be_index].port_id,
+						(port_id,
 						idx, is_custom_stereo_on);
 				else if (topo_id == DOLBY_ADM_COPP_TOPOLOGY_ID)
 					rc = dolby_dap_set_custom_stereo_onoff(
-						msm_bedais[be_index].port_id,
+						port_id,
 						idx, is_custom_stereo_on);
 				else
 #endif
-				rc = msm_qti_pp_send_stereo_to_custom_stereo_cmd
-						(msm_bedais[be_index].port_id,
-						idx, session_id,
-						op_FL_ip_FL_weight,
-						op_FL_ip_FR_weight,
-						op_FR_ip_FL_weight,
-						op_FR_ip_FR_weight);
+				rc = msm_qti_pp_send_stereo_to_custom_stereo_cmd(
+						port_id, idx,
+						fe_dai_map[i][SESSION_TYPE_RX].strm_id,
+						direct, cross, cross, direct);
 				if (rc < 0)
-skip_send_custom_stereo:
 					pr_err("%s: err setting custom stereo\n",
-						__func__);
+					       __func__);
 			}
-
 		}
 	}
+done:
+	mutex_unlock(&routing_lock);
+
 	return 0;
 }
 

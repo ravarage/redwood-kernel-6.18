@@ -50,11 +50,6 @@
 #define LSM_IS_LAST_STAGE(client, stage_idx) \
 	(client->num_stages == (stage_idx + 1))
 
-#define LSM_MAX_SESSION_COUNT 8
-
-#define ENABLE_SVA_MIXER_CTL
-#ifdef ENABLE_SVA_MIXER_CTL
-
 /*The below one should be always aligned with that in ST HAL*/
 #define LSM_LUT_CLEAR_INFO  _IOW('U', 0xF0, int)
 #define LSM_CDEV_GET_MODULE_PARAMS  _IOWR('U', 0xF1, struct lsm_cdev_param)
@@ -93,24 +88,15 @@ struct lsm_char_dev {
 	struct device *dev;
 	struct cdev cdev;
 	dev_t dev_num;
-	/* Protects access to LSM client sessions and shared resources */
+	/*
+	 * Keeps a session alive while a control or the char device uses it.
+	 * Taken before a session's lsm_api_lock.
+	 */
 	struct mutex lock;
+	struct list_head sessions;
+	/* close waits here for threads in LSM_GENERIC_DET_EVENT */
+	wait_queue_head_t close_wait;
 };
-
-/*Commands for lookup table*/
-enum
-{
-	SET_INFO = 1,
-	GET_INFO,
-	CLEAR_INFO,
-	CLEAR_PCM_INFO
-};
-
-#endif
-
-#ifdef ENABLE_SVA_MIXER_CTL
-static struct snd_pcm_substream sub_str_info[LSM_MAX_SESSION_COUNT] = {0};
-#endif
 
 static struct snd_pcm_hardware msm_pcm_hardware_capture = {
 	.info =                 (SNDRV_PCM_INFO_MMAP |
@@ -164,6 +150,12 @@ struct lsm_priv {
 	int xrun_index;
 	spinlock_t xrun_lock;
 	struct wakeup_source *ws;
+	struct lsm_char_dev *lsm_dev;
+	/* the rest is protected by lsm_dev->lock */
+	struct list_head node;
+	int cdev_waiters;
+	bool cdev_visible;
+	bool closing;
 };
 
 enum { /* lsm session states */
@@ -762,43 +754,12 @@ static int msm_lsm_set_conf(struct snd_pcm_substream *substream,
 	struct lsm_priv *prtd = runtime->private_data;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	int rc = 0;
-	struct lsm_char_dev *lsm_dev;
-	struct snd_soc_component *component = NULL;
-
-	if (!rtd) {
-		pr_err("%s substream runtime or private_data not found\n",
-			__func__);
-		return -EINVAL;
-	}
-	component = snd_soc_rtdcom_lookup(rtd, DRV_NAME);
-	if (!component || !component->dev) {
-		pr_err("%s: invalid component\n", __func__);
-		return -EINVAL;
-	}
-	lsm_dev = (struct lsm_char_dev *) dev_get_drvdata(component->dev);
-	if (!lsm_dev) {
-		pr_err("%s: platform data is NULL\n", __func__);
-		return -EINVAL;
-	}
-
-	mutex_lock(&lsm_dev->lock);
-	if (!runtime) {
-		pr_err("%s: Invalid runtime\n", __func__);
-		mutex_unlock(&lsm_dev->lock);
-		return -EINVAL;
-	}
-	if (!prtd || !prtd->lsm_client) {
-		pr_err("%s: No LSM session active\n", __func__);
-		mutex_unlock(&lsm_dev->lock);
-		return -EINVAL;
-	}
 
 	if (p_info->param_type == LSM_MULTI_SND_MODEL_CONFIDENCE_LEVELS) {
 		if (p_info->param_size > MAX_KEYWORDS_SUPPORTED) {
 			dev_err(rtd->dev,
 				"%s: invalid number of snd_model keywords %d, the max is %d\n",
 				__func__, p_info->param_size, MAX_KEYWORDS_SUPPORTED);
-			mutex_unlock(&lsm_dev->lock);
 			return -EINVAL;
 		}
 
@@ -809,7 +770,6 @@ static int msm_lsm_set_conf(struct snd_pcm_substream *substream,
 			dev_err(rtd->dev,
 				"%s: get_conf_levels failed for snd_model %d, err = %d\n",
 				__func__, p_info->model_id, rc);
-			mutex_unlock(&lsm_dev->lock);
 			return rc;
 		}
 
@@ -830,7 +790,6 @@ static int msm_lsm_set_conf(struct snd_pcm_substream *substream,
 			dev_err(rtd->dev,
 				"%s: invalid confidence levels %d\n",
 				__func__, p_info->param_size);
-			mutex_unlock(&lsm_dev->lock);
 			return -EINVAL;
 		}
 
@@ -842,7 +801,6 @@ static int msm_lsm_set_conf(struct snd_pcm_substream *substream,
 			dev_err(rtd->dev,
 				"%s: get_conf_levels failed, err = %d\n",
 				__func__, rc);
-			mutex_unlock(&lsm_dev->lock);
 			return rc;
 		}
 
@@ -859,7 +817,6 @@ static int msm_lsm_set_conf(struct snd_pcm_substream *substream,
 			prtd->lsm_client->confidence_levels = NULL;
 		}
 	}
-	mutex_unlock(&lsm_dev->lock);
 	return rc;
 }
 
@@ -972,6 +929,7 @@ static int msm_lsm_reg_model(struct snd_pcm_substream *substream,
 		dev_err(rtd->dev,
 			"%s: snd_model id %d is invalid for param type %d\n",
 			__func__, p_info->model_id, p_info->param_type);
+		rc = -EINVAL;
 	}
 	return rc;
 
@@ -1103,64 +1061,28 @@ err_ret:
 static int msm_lsm_check_and_set_lab_controls(struct snd_pcm_substream *substream,
 			u32 enable, struct lsm_params_info_v2 *p_info)
 {
-	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct lsm_priv *prtd = NULL;
+	struct lsm_priv *prtd = substream->runtime->private_data;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct lsm_hw_params *out_hw_params = NULL;
-	struct snd_soc_component *component = NULL;
-	struct lsm_char_dev *lsm_dev = NULL;
+	struct lsm_hw_params *out_hw_params = &prtd->lsm_client->out_hw_params;
 	u8 *chmap = NULL;
 	u32 ch_idx;
 	int rc = 0, stage_idx = p_info->stage_idx;
-
-	if (!rtd) {
-		pr_err("%s substream runtime or private_data not found\n",
-			__func__);
-		return -EINVAL;
-	}
-	component = snd_soc_rtdcom_lookup(rtd, DRV_NAME);
-	if (!component || !component->dev) {
-		pr_err("%s: invalid component\n", __func__);
-		return -EINVAL;
-	}
-	lsm_dev = (struct lsm_char_dev *) dev_get_drvdata(component->dev);
-	if (!lsm_dev) {
-		pr_err("%s: platform data is NULL\n", __func__);
-		return -EINVAL;
-	}
-
-	mutex_lock(&lsm_dev->lock);
-	if (!runtime) {
-		pr_err("%s: Invalid runtime\n", __func__);
-		mutex_unlock(&lsm_dev->lock);
-		return -EINVAL;
-	}
-	prtd = runtime->private_data;
-	if (!prtd || !prtd->lsm_client) {
-		pr_err("%s: No LSM session active\n", __func__);
-		mutex_unlock(&lsm_dev->lock);
-		return -EINVAL;
-	}
-	out_hw_params = &prtd->lsm_client->out_hw_params;
-	if (!out_hw_params) {
-		pr_err("%s: Invalid hw params\n", __func__);
-		mutex_unlock(&lsm_dev->lock);
-		return -EINVAL;
-	}
 
 	if (prtd->lsm_client->stage_cfg[stage_idx].lab_enable == enable) {
 		dev_dbg(rtd->dev, "%s: Lab for session %d, stage %d already %s\n",
 				__func__, prtd->lsm_client->session,
 				stage_idx, enable ? "enabled" : "disabled");
-		mutex_unlock(&lsm_dev->lock);
 		return rc;
 	}
 
-	chmap = kzalloc(out_hw_params->num_chs, GFP_KERNEL);
-	if (!chmap) {
-		mutex_unlock(&lsm_dev->lock);
-		return -ENOMEM;
+	if (!out_hw_params->num_chs) {
+		dev_err(rtd->dev, "%s: lab control sent before hw_params\n", __func__);
+		return -EINVAL;
 	}
+
+	chmap = kzalloc(out_hw_params->num_chs, GFP_KERNEL);
+	if (!chmap)
+		return -ENOMEM;
 
 	rc = q6lsm_lab_control(prtd->lsm_client, enable, p_info);
 	if (rc) {
@@ -1201,7 +1123,6 @@ static int msm_lsm_check_and_set_lab_controls(struct snd_pcm_substream *substrea
 
 fail:
 	kfree(chmap);
-	mutex_unlock(&lsm_dev->lock);
 	return rc;
 }
 
@@ -1435,13 +1356,79 @@ static int msm_lsm_start_lab_buffer(struct lsm_priv *prtd, uint16_t status)
 	return rc;
 }
 
+static int msm_lsm_reg_snd_model_v2(struct lsm_priv *prtd,
+				    const struct snd_lsm_sound_model_v2 *model)
+{
+	/*
+	 * With multi-stage support sm buff allocation/free usage param info
+	 * to check stage index for which this sound model is being set, and
+	 * to check whether sm data is sent using set param command or not.
+	 * Hence, set param ids to '0' to indicate allocation is for legacy
+	 * reg_sm cmd, where buffer for param header need not be allocated,
+	 * also set stage index to LSM_STAGE_INDEX_FIRST.
+	 */
+	struct lsm_params_info_v2 p_info = {
+		.stage_idx = LSM_STAGE_INDEX_FIRST,
+		.param_type = LSM_DEREG_SND_MODEL,
+	};
+	struct lsm_client *client = prtd->lsm_client;
+	struct lsm_sound_model *sm = &client->stage_cfg[p_info.stage_idx].sound_model;
+	struct snd_soc_pcm_runtime *rtd = prtd->substream->private_data;
+	int rc;
+
+	if (model->num_confidence_levels > MAX_NUM_CONFIDENCE) {
+		dev_err(rtd->dev,
+			"%s: Invalid conf_levels = %d, maximum allowed = %d\n",
+			__func__, model->num_confidence_levels,
+			MAX_NUM_CONFIDENCE);
+		return -EINVAL;
+	}
+
+	rc = q6lsm_snd_model_buf_alloc(client, model->data_size, &p_info, sm);
+	if (rc) {
+		dev_err(rtd->dev, "%s: q6lsm buffer alloc failed V2, size %d\n",
+			__func__, model->data_size);
+		return rc;
+	}
+
+	if (copy_from_user(sm->data, model->data, model->data_size)) {
+		dev_err(rtd->dev, "%s: copy of sound model failed, size %d\n",
+			__func__, model->data_size);
+		rc = -EFAULT;
+		goto free_model;
+	}
+
+	client->num_confidence_levels = model->num_confidence_levels;
+	rc = msm_lsm_get_conf_levels(client, model->confidence_level);
+	if (rc) {
+		dev_err(rtd->dev, "%s: get_conf_levels failed, err = %d\n",
+			__func__, rc);
+		goto free_model;
+	}
+
+	rc = q6lsm_register_sound_model(client, model->detection_mode,
+					model->detect_failure);
+	kfree(client->confidence_levels);
+	client->confidence_levels = NULL;
+	if (rc < 0) {
+		dev_err(rtd->dev, "%s: Register snd Model v2 failed =%d\n",
+			__func__, rc);
+		goto free_model;
+	}
+
+	return rc;
+
+free_model:
+	q6lsm_snd_model_buf_free(client, &p_info, sm);
+	return rc;
+}
+
 static int msm_lsm_ioctl_shared(struct snd_pcm_substream *substream,
 			 unsigned int cmd, void *arg)
 {
 	struct snd_soc_pcm_runtime *rtd;
 	unsigned long flags = 0;
 	int ret;
-	struct snd_lsm_sound_model_v2 snd_model_v2;
 	struct snd_lsm_session_data session_data;
 	struct snd_lsm_session_data_v2 ses_data_v2 = {0};
 	int rc = 0, stage_idx;
@@ -1537,80 +1524,10 @@ static int msm_lsm_ioctl_shared(struct snd_pcm_substream *substream,
 			prtd->lsm_client->app_id,
 			prtd->lsm_client->num_stages);
 		break;
-	case SNDRV_LSM_REG_SND_MODEL_V2: {
-		/*
-		 * With multi-stage support sm buff allocation/free usage param info
-		 * to check stage index for which this sound model is being set, and
-		 * to check whether sm data is sent using set param command or not.
-		 * Hence, set param ids to '0' to indicate allocation is for legacy
-		 * reg_sm cmd, where buffer for param header need not be allocated,
-		 * also set stage index to LSM_STAGE_INDEX_FIRST.
-		 */
-		struct lsm_params_info_v2 p_info = {0};
-		struct lsm_sound_model *sm = NULL;
-		p_info.stage_idx = LSM_STAGE_INDEX_FIRST;
-		p_info.param_type = LSM_DEREG_SND_MODEL;
-		sm = &prtd->lsm_client->stage_cfg[p_info.stage_idx].sound_model;
-
-		dev_dbg(rtd->dev, "%s: Registering sound model V2\n",
-			__func__);
-		memcpy(&snd_model_v2, arg,
-		       sizeof(struct snd_lsm_sound_model_v2));
-		if (snd_model_v2.num_confidence_levels >
-		    MAX_NUM_CONFIDENCE) {
-			dev_err(rtd->dev,
-				"%s: Invalid conf_levels = %d, maximum allowed = %d\n",
-				__func__, snd_model_v2.num_confidence_levels,
-				MAX_NUM_CONFIDENCE);
-			rc = -EINVAL;
-			break;
-		}
-		rc = q6lsm_snd_model_buf_alloc(prtd->lsm_client,
-					snd_model_v2.data_size, &p_info, sm);
-		if (rc) {
-			dev_err(rtd->dev,
-				"%s: q6lsm buffer alloc failed V2, size %d\n",
-			       __func__, snd_model_v2.data_size);
-			break;
-		}
-		if (copy_from_user(sm->data, snd_model_v2.data,
-						   snd_model_v2.data_size)) {
-			dev_err(rtd->dev,
-				"%s: copy from user data failed\n"
-			       "data %pK size %d\n", __func__,
-			       snd_model_v2.data, snd_model_v2.data_size);
-			q6lsm_snd_model_buf_free(prtd->lsm_client, &p_info, sm);
-			rc = -EFAULT;
-			break;
-		}
-
-		prtd->lsm_client->num_confidence_levels =
-			snd_model_v2.num_confidence_levels;
-
-		rc = msm_lsm_get_conf_levels(prtd->lsm_client,
-				snd_model_v2.confidence_level);
-		if (rc) {
-			dev_err(rtd->dev,
-				"%s: get_conf_levels failed, err = %d\n",
-				__func__, rc);
-			break;
-		}
-
-		rc = q6lsm_register_sound_model(prtd->lsm_client,
-					snd_model_v2.detection_mode,
-					snd_model_v2.detect_failure);
-		if (rc < 0) {
-			dev_err(rtd->dev,
-				"%s: Register snd Model v2 failed =%d\n",
-			       __func__, rc);
-			q6lsm_snd_model_buf_free(prtd->lsm_client, &p_info, sm);
-		}
-		if (prtd->lsm_client->confidence_levels) {
-			kfree(prtd->lsm_client->confidence_levels);
-			prtd->lsm_client->confidence_levels = NULL;
-		}
+	case SNDRV_LSM_REG_SND_MODEL_V2:
+		dev_dbg(rtd->dev, "%s: Registering sound model V2\n", __func__);
+		rc = msm_lsm_reg_snd_model_v2(prtd, arg);
 		break;
-	}
 	case SNDRV_LSM_SET_PARAMS:
 		dev_dbg(rtd->dev, "%s: set_params\n", __func__);
 		memcpy(&det_params, arg,
@@ -2102,8 +2019,7 @@ enum {
 		_IOWR('U', 0x14, struct lsm_params_get_info_32),
 };
 
-/* redwood 6.18: built without QGKI too; called via snd_pcm_set_vendor_compat_ioctl (32-bit audio HAL) */
-#if IS_ENABLED(CONFIG_AUDIO_QGKI) || 1
+/* 32-bit audio HAL, called through snd_pcm_set_vendor_compat_ioctl() */
 static int msm_lsm_ioctl_compat(struct snd_pcm_substream *substream,
 			  unsigned int cmd, void __user *arg)
 {
@@ -2514,8 +2430,14 @@ static int msm_lsm_ioctl_compat(struct snd_pcm_substream *substream,
 			err = -EFAULT;
 			goto done;
 		}
-		size = sizeof(p_info_32);
-		p_info = kzalloc(size, GFP_KERNEL);
+		if (__builtin_uadd_overflow(sizeof(p_info_32), p_info_32.param_size, &size)) {
+			pr_err("%s: param size exceeds limit of %u bytes.\n",
+				__func__, UINT_MAX);
+			err = -EINVAL;
+			goto done;
+		}
+
+		p_info = kzalloc(sizeof(*p_info), GFP_KERNEL);
 
 		if (!p_info) {
 			err = -ENOMEM;
@@ -2549,13 +2471,6 @@ static int msm_lsm_ioctl_compat(struct snd_pcm_substream *substream,
 			prtd->lsm_client->get_param_payload = NULL;
 			goto done;
 		}
-		if (__builtin_uadd_overflow(sizeof(p_info_32), p_info_32.param_size, &size)) {
-			pr_err("%s: param size exceeds limit of %u bytes.\n",
-				__func__, UINT_MAX);
-			err = -EINVAL;
-			goto done;
-		}
-
 		param_info_rsp = kzalloc(size, GFP_KERNEL);
 
 		if (!param_info_rsp) {
@@ -2613,10 +2528,7 @@ done:
 	mutex_unlock(&prtd->lsm_api_lock);
 	return err;
 }
-#endif /* CONFIG_AUDIO_QGKI */
-#else
-#define msm_lsm_ioctl_compat NULL
-#endif
+#endif /* CONFIG_COMPAT */
 
 static int msm_lsm_ioctl(struct snd_soc_component *component, struct snd_pcm_substream *substream,
 			 unsigned int cmd, void __user *arg)
@@ -3056,95 +2968,32 @@ done:
 	return err;
 }
 
-#ifdef ENABLE_SVA_MIXER_CTL
-
-static int msm_lsm_cdev_session_lut(struct snd_pcm_substream *substream, uint8_t operation)
+/* The session the char device knows by its PCM device number; hold lsm_dev->lock */
+static struct lsm_priv *msm_lsm_cdev_get_session(struct lsm_char_dev *lsm_dev,
+						 int dev_num)
 {
+	struct lsm_priv *prtd;
 
-	uint8_t i = 0;
-	int ret = 0;
-
-	if (!substream)
-		return -EINVAL;
-
-	switch (operation)
-	{
-		case SET_INFO:
-			ret = -ENODEV;
-			/* reuse the slot of this PCM if one is left, so a lookup never finds an older copy first */
-			for (i = 0; i < LSM_MAX_SESSION_COUNT; i++) {
-				if (sub_str_info[i].pcm == substream->pcm)
-					break;
-			}
-			if (i == LSM_MAX_SESSION_COUNT) {
-				for (i = 0; i < LSM_MAX_SESSION_COUNT; i++) {
-					if (sub_str_info[i].pcm == NULL)
-						break;
-				}
-			}
-			if (i < LSM_MAX_SESSION_COUNT) {
-				memcpy(&sub_str_info[i], substream,
-						sizeof(struct snd_pcm_substream));
-				ret = 0;
-			}
-			break;
-		case GET_INFO:
-			ret = -ENODEV;
-			for (i = 0; i < LSM_MAX_SESSION_COUNT; i++)
-			{
-				if (sub_str_info[i].pcm == NULL)
-					continue;
-
-				if (substream->number == sub_str_info[i].pcm->device)
-				{
-					memcpy(substream, &sub_str_info[i],
-							sizeof(struct snd_pcm_substream));
-					ret = 0;
-					break;
-				}
-			}
-			break;
-		case CLEAR_INFO:
-			for (i = 0; i < LSM_MAX_SESSION_COUNT; i++)
-			{
-				if (sub_str_info[i].pcm == NULL)
-					continue;
-
-				if (substream->number == sub_str_info[i].pcm->device)
-				{
-					memset(&sub_str_info[i], 0,
-							sizeof(struct snd_pcm_substream));
-					ret = 0;
-					break;
-				}
-				else
-				{
-					ret = -ENODEV;
-				}
-			}
-			break;
-		case CLEAR_PCM_INFO:
-			for (i = 0; i < LSM_MAX_SESSION_COUNT; i++) {
-				if (sub_str_info[i].pcm == substream->pcm)
-					memset(&sub_str_info[i], 0,
-							sizeof(struct snd_pcm_substream));
-			}
-			break;
-		default:
-			ret = -EINVAL;
+	list_for_each_entry(prtd, &lsm_dev->sessions, node) {
+		if (prtd->cdev_visible && prtd->substream->pcm->device == dev_num)
+			return prtd;
 	}
-	return ret;
+	return NULL;
 }
-#endif
 
 static int msm_lsm_open(struct snd_soc_component *component, struct snd_pcm_substream *substream)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct lsm_priv *prtd;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
+	struct lsm_char_dev *lsm_dev = dev_get_drvdata(component->dev);
 	int ret = 0, i;
 
 	pr_debug("%s\n", __func__);
+	if (!lsm_dev) {
+		pr_err("%s: platform data is NULL\n", __func__);
+		return -EINVAL;
+	}
 	prtd = kzalloc(sizeof(struct lsm_priv), GFP_KERNEL);
 	if (!prtd) {
 		pr_err("%s: Failed to allocate memory for lsm_priv\n",
@@ -3157,6 +3006,7 @@ static int msm_lsm_open(struct snd_soc_component *component, struct snd_pcm_subs
 	init_waitqueue_head(&prtd->event_wait);
 	init_waitqueue_head(&prtd->period_wait);
 	prtd->substream = substream;
+	prtd->lsm_dev = lsm_dev;
 	runtime->private_data = prtd;
 	runtime->hw = msm_pcm_hardware_capture;
 
@@ -3217,9 +3067,10 @@ static int msm_lsm_open(struct snd_soc_component *component, struct snd_pcm_subs
 
 	prtd->ws = wakeup_source_register(rtd->dev, "lsm-client");
 
-#ifdef ENABLE_SVA_MIXER_CTL
-	msm_lsm_cdev_session_lut(substream, SET_INFO);
-#endif
+	mutex_lock(&lsm_dev->lock);
+	prtd->cdev_visible = true;
+	list_add_tail(&prtd->node, &lsm_dev->sessions);
+	mutex_unlock(&lsm_dev->lock);
 
 	return 0;
 }
@@ -3348,7 +3199,6 @@ static int msm_lsm_prepare(struct snd_soc_component *component, struct snd_pcm_s
 
 static int msm_lsm_close(struct snd_soc_component *component, struct snd_pcm_substream *substream)
 {
-	unsigned long flags;
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct lsm_priv *prtd = NULL;
 	struct snd_soc_pcm_runtime *rtd;
@@ -3484,29 +3334,22 @@ static int msm_lsm_close(struct snd_soc_component *component, struct snd_pcm_sub
 
 	q6lsm_client_free(prtd->lsm_client);
 
-	/* Signal any cdev ioctl thread blocked in wait_event_freezable to wake
-	 * and detect session closure, before prtd is freed. */
-	atomic_set(&prtd->event_wait_stop, 1);
+	/*
+	 * From here on no control and no char device call finds the session.
+	 * Let the threads that wait for a detection leave before freeing it.
+	 */
+	list_del(&prtd->node);
+	prtd->closing = true;
+	runtime->private_data = NULL;
 	wake_up(&prtd->event_wait);
-
-	/* Clear LUT *before* freeing, so ioctl re-validation returns -EINVAL. */
-	msm_lsm_cdev_session_lut(substream, CLEAR_PCM_INFO);
-
-	/* Serialize: wait for any ioctl currently holding lsm_api_lock to finish. */
-	mutex_lock(&prtd->lsm_api_lock);
-	mutex_unlock(&prtd->lsm_api_lock);
+	mutex_unlock(&lsm_dev->lock);
+	wait_event(lsm_dev->close_wait, !READ_ONCE(prtd->cdev_waiters));
 
 	wakeup_source_unregister(prtd->ws);
-	spin_lock_irqsave(&prtd->event_lock, flags);
 	kfree(prtd->event_status);
-	prtd->event_status = NULL;
 	kfree(prtd->det_event);
-	prtd->det_event = NULL;
-	spin_unlock_irqrestore(&prtd->event_lock, flags);
 	mutex_destroy(&prtd->lsm_api_lock);
 	kfree(prtd);
-	runtime->private_data = NULL;
-	mutex_unlock(&lsm_dev->lock);
 
 	return 0;
 }
@@ -3669,6 +3512,12 @@ static int msm_lsm_pcm_copy(struct snd_soc_component *component,
 	}
 	prtd->appl_cnt = prtd->appl_cnt %
 		prtd->lsm_client->out_hw_params.period_count;
+	if (fbytes > (prtd->lsm_client->out_hw_params.period_count - prtd->appl_cnt) *
+		     prtd->lsm_client->lab_buffer[0].size) {
+		dev_err(rtd->dev, "%s: read of %lu bytes is beyond the buffer\n",
+			__func__, fbytes);
+		return -EINVAL;
+	}
 	pcm_buf = prtd->lsm_client->lab_buffer[prtd->appl_cnt].data;
 	dev_dbg(rtd->dev,
 		"%s: copy the pcm data size %lu\n",
@@ -3855,60 +3704,64 @@ static int msm_lsm_add_afe_data_controls(struct snd_soc_pcm_runtime *rtd)
 	return 0;
 }
 
-#ifdef ENABLE_SVA_MIXER_CTL
-static int get_substream_info(struct snd_kcontrol *kcontrol,
-		struct snd_pcm_substream **substream)
+/*
+ * Find the open session behind a control and lock it. Returns NULL without
+ * a lock if the PCM is not open, else msm_lsm_ctl_put_session() must follow.
+ */
+static struct lsm_priv *msm_lsm_ctl_get_session(struct snd_kcontrol *kcontrol)
 {
-	struct snd_pcm_va_info *pdata;
-	struct snd_soc_pcm_runtime *soc_prtd;
+	struct snd_pcm_va_info *info = snd_kcontrol_chip(kcontrol);
+	struct snd_soc_component *component;
+	struct lsm_char_dev *lsm_dev;
+	struct lsm_priv *prtd;
 
-	pdata = snd_kcontrol_chip(kcontrol);
-	if (!pdata)
-	{
-		pr_err("%s: pdata is NULL", __func__);
-		return -ENODEV;
+	component = snd_soc_rtdcom_lookup(info->pcm->private_data, DRV_NAME);
+	lsm_dev = component ? dev_get_drvdata(component->dev) : NULL;
+	if (!lsm_dev) {
+		pr_err("%s: platform data is NULL\n", __func__);
+		return NULL;
 	}
 
-	if (!pdata->pcm)
-	{
-		pr_err("%s: pdata->pcm is NULL\n", __func__);
-		return -ENODEV;
+	mutex_lock(&lsm_dev->lock);
+	list_for_each_entry(prtd, &lsm_dev->sessions, node) {
+		if (prtd->substream->pcm == info->pcm) {
+			mutex_lock(&prtd->lsm_api_lock);
+			return prtd;
+		}
 	}
+	mutex_unlock(&lsm_dev->lock);
 
-	*substream = pdata->pcm->streams[pdata->stream].substream;
-	if (!(*substream)) {
-		pr_err("%s substream not found\n", __func__);
-		return -ENODEV;
-	}
+	return NULL;
+}
 
-	soc_prtd = (*substream)->private_data;
-	if (!(*substream)->runtime || !soc_prtd) {
-		pr_debug("%s substream runtime or private_data not found\n",
-				__func__);
-		return -ENODEV;
-	}
+static void msm_lsm_ctl_put_session(struct lsm_priv *prtd)
+{
+	struct lsm_char_dev *lsm_dev = prtd->lsm_dev;
 
-	return 0;
-
+	mutex_unlock(&prtd->lsm_api_lock);
+	mutex_unlock(&lsm_dev->lock);
 }
 
 static int msm_lsm_va_ctl_put(struct snd_kcontrol *kcontrol,
 				    struct snd_ctl_elem_value *ucontrol)
 {
-	u32 enable = 0;
-	struct lsm_params_info_v2 p_info = {0};
-	struct snd_pcm_substream *substream = NULL;
+	struct lsm_params_info_v2 p_info = {
+		.param_type = LSM_LAB_CONTROL,
+		.module_id = LSM_MODULE_ID_LAB,
+		.instance_id = INSTANCE_ID_0,
+		.stage_idx = LSM_STAGE_INDEX_FIRST,
+	};
+	struct lsm_priv *prtd;
+	int ret;
 
-	if (get_substream_info(kcontrol, &substream))
+	prtd = msm_lsm_ctl_get_session(kcontrol);
+	if (!prtd)
 		return -ENODEV;
 
-	enable = ucontrol->value.integer.value[0];
-	p_info.param_type = LSM_LAB_CONTROL;
-	p_info.module_id = LSM_MODULE_ID_LAB;
-	p_info.instance_id = INSTANCE_ID_0;
-	p_info.stage_idx = LSM_STAGE_INDEX_FIRST;
-	p_info.param_size = 0;
-	return msm_lsm_check_and_set_lab_controls(substream, enable, &p_info);
+	ret = msm_lsm_check_and_set_lab_controls(prtd->substream,
+				ucontrol->value.integer.value[0], &p_info);
+	msm_lsm_ctl_put_session(prtd);
+	return ret;
 }
 
 /*place holder for control get function*/
@@ -3931,51 +3784,24 @@ static int msm_lsm_va_sess_data_ctl_put(struct snd_kcontrol *kcontrol,
 	int ret;
 	int stage_idx;
 	struct lsm_priv *prtd;
-	struct snd_pcm_runtime *runtime;
 	struct snd_soc_pcm_runtime *rtd;
 	struct snd_lsm_session_data_v2 ses_data;
-	struct snd_pcm_substream *substream = NULL;
-	struct snd_soc_component *component = NULL;
-	struct lsm_char_dev *lsm_dev = NULL;
 	uint32_t max_detection_stages_supported = LSM_MAX_STAGES_PER_SESSION;
 
-	if (get_substream_info(kcontrol, &substream))
+	prtd = msm_lsm_ctl_get_session(kcontrol);
+	if (!prtd)
 		return -ENODEV;
+	rtd = prtd->substream->private_data;
 
-	runtime = substream->runtime;
-	rtd = substream->private_data;
-	component = snd_soc_rtdcom_lookup(rtd, DRV_NAME);
-	if (!component || !component->dev) {
-		pr_err("%s: Invalid component\n", __func__);
-		return -EINVAL;
-	}
-	lsm_dev = (struct lsm_char_dev *) dev_get_drvdata(component->dev);
-	if (!lsm_dev) {
-		pr_err("%s: platform data is NULL\n", __func__);
-		return -EINVAL;
-	}
-
-	mutex_lock(&lsm_dev->lock);
-	if (!runtime) {
-		pr_err("%s: Invalid runtime\n", __func__);
-		mutex_unlock(&lsm_dev->lock);
-		return -EINVAL;
-	}
-	prtd = runtime->private_data;
-	if (!prtd || !prtd->lsm_client) {
-		pr_err("%s: No LSM session active\n", __func__);
-		mutex_unlock(&lsm_dev->lock);
-		return -EINVAL;
-	}
 	if (size != sizeof(struct snd_lsm_session_data_v2))
 	{
-		mutex_unlock(&lsm_dev->lock);
+		msm_lsm_ctl_put_session(prtd);
 		return -EFAULT;
 	}
 
 	if (copy_from_user(&ses_data, bytes, size)) {
 		pr_err("%s: Error copying from user\n", __func__);
-		mutex_unlock(&lsm_dev->lock);
+		msm_lsm_ctl_put_session(prtd);
 		return -EFAULT;
 	}
 
@@ -3983,7 +3809,7 @@ static int msm_lsm_va_sess_data_ctl_put(struct snd_kcontrol *kcontrol,
 		dev_err(rtd->dev,
 				"%s:Invalid App id %d for Listen client\n",
 				__func__, ses_data.app_id);
-		mutex_unlock(&lsm_dev->lock);
+		msm_lsm_ctl_put_session(prtd);
 		return -EINVAL;
 	}
 
@@ -4005,7 +3831,7 @@ static int msm_lsm_va_sess_data_ctl_put(struct snd_kcontrol *kcontrol,
 			"%s: Unsupported number of stages req(%d)/max(%d)\n",
 				__func__, ses_data.num_stages,
 				max_detection_stages_supported);
-		mutex_unlock(&lsm_dev->lock);
+		msm_lsm_ctl_put_session(prtd);
 		return -EINVAL;
 	}
 
@@ -4024,14 +3850,14 @@ static int msm_lsm_va_sess_data_ctl_put(struct snd_kcontrol *kcontrol,
 	if (ret < 0) {
 		dev_err(rtd->dev, "%s: lsm open failed, %d\n", __func__, ret);
 		__pm_relax(prtd->ws);
-		mutex_unlock(&lsm_dev->lock);
+		msm_lsm_ctl_put_session(prtd);
 		return ret;
 	}
 	prtd->lsm_client->opened = true;
 	dev_dbg(rtd->dev, "%s: Session_ID = %d, APP ID = %d, Num stages %d\n",
 		__func__, prtd->lsm_client->session, prtd->lsm_client->app_id,
 			prtd->lsm_client->num_stages);
-	mutex_unlock(&lsm_dev->lock);
+	msm_lsm_ctl_put_session(prtd);
 	return 0;
 }
 
@@ -4050,33 +3876,12 @@ static int msm_lsm_module_params_put(struct snd_kcontrol *kcontrol,
 	u8 *params_temp;
 	struct lsm_priv *prtd;
 	size_t p_size = 0, count;
-	struct snd_pcm_runtime *runtime;
 	struct snd_soc_pcm_runtime *rtd;
 	struct lsm_params_info_v2 info_v2, entry;
 	struct lsm_params_info_v2 *src;
 	struct snd_lsm_module_params lsm_params = {0};
 	size_t info_size = sizeof(struct lsm_params_info_v2);
 	bool compat = in_compat_syscall();
-	struct snd_pcm_substream *substream = NULL;
-	struct lsm_char_dev *lsm_dev;
-	struct snd_soc_component *component = NULL;
-	struct lsm_params_info_v2 *ptr_info_v2 = NULL;
-
-	if (get_substream_info(kcontrol, &substream))
-		return -ENODEV;
-
-	runtime = substream->runtime;
-	rtd = substream->private_data;
-	component = snd_soc_rtdcom_lookup(rtd, DRV_NAME);
-	if (!component || !component->dev) {
-		pr_err("%s: invalid component\n", __func__);
-		return -EINVAL;
-	}
-	lsm_dev = (struct lsm_char_dev *) dev_get_drvdata(component->dev);
-	if (!lsm_dev) {
-		pr_err("%s: platform data is NULL\n", __func__);
-		return -EINVAL;
-	}
 
 	/* a 32-bit HAL sends 4-byte user pointers, so its structs need their compat layout */
 	if (compat) {
@@ -4094,16 +3899,10 @@ static int msm_lsm_module_params_put(struct snd_kcontrol *kcontrol,
 		return -EFAULT;
 	}
 
-	if (!runtime) {
-		pr_err("%s: Invalid runtime\n", __func__);
-		return -EINVAL;
-	}
-	prtd = runtime->private_data;
-	if (!prtd || !prtd->lsm_client) {
-		pr_err("%s: No LSM session active\n", __func__);
-		return -EINVAL;
-	}
-	mutex_lock(&prtd->lsm_api_lock);
+	prtd = msm_lsm_ctl_get_session(kcontrol);
+	if (!prtd)
+		return -ENODEV;
+	rtd = prtd->substream->private_data;
 
 	if (lsm_params.num_params > LSM_PARAMS_MAX) {
 		dev_err(rtd->dev, "%s: %s: Invalid num_params %d\n",
@@ -4175,21 +3974,20 @@ static int msm_lsm_module_params_put(struct snd_kcontrol *kcontrol,
 			pr_debug("%s Setting model_id : %d \n", __func__, info_v2.model_id);
 		}
 		params = params + info_size;
-		ptr_info_v2 = &info_v2;
 
-		err = msm_lsm_process_params(substream, ptr_info_v2);
+		err = msm_lsm_process_params(prtd->substream, &info_v2);
 		if (err)
 			dev_err(rtd->dev,
 				"%s: Failed to process param, type=%d stage=%d err=%d\n",
-					__func__, ptr_info_v2->param_type,
-					ptr_info_v2->stage_idx, err);
+					__func__, info_v2.param_type,
+					info_v2.stage_idx, err);
 	}
 	kfree(params_temp);
-	mutex_unlock(&prtd->lsm_api_lock);
+	msm_lsm_ctl_put_session(prtd);
 	return 0;
 
 err_free_pdata:
-	mutex_unlock(&prtd->lsm_api_lock);
+	msm_lsm_ctl_put_session(prtd);
 	return err;
 }
 
@@ -4205,42 +4003,14 @@ static int msm_lsm_fwk_mode_put(struct snd_kcontrol *kcontrol,
 	u32 mode;
 	int ret = 0;
 	struct lsm_priv *prtd;
-	struct snd_pcm_runtime *runtime;
 	struct snd_soc_pcm_runtime *rtd;
-	struct snd_pcm_substream *substream;
-	struct lsm_char_dev *lsm_dev;
-	struct snd_soc_component *component = NULL;
 
-
-	if (get_substream_info(kcontrol, &substream))
+	prtd = msm_lsm_ctl_get_session(kcontrol);
+	if (!prtd)
 		return -ENODEV;
+	rtd = prtd->substream->private_data;
 
-	runtime = substream->runtime;
-	rtd = substream->private_data;
 	mode = ucontrol->value.integer.value[0];
-	component = snd_soc_rtdcom_lookup(rtd, DRV_NAME);
-	if (!component || !component->dev) {
-		pr_err("%s: invalid component\n", __func__);
-		return -EINVAL;
-	}
-	lsm_dev = (struct lsm_char_dev *) dev_get_drvdata(component->dev);
-	if (!lsm_dev) {
-		pr_err("%s: platform data is NULL\n", __func__);
-		return -EINVAL;
-	}
-
-	mutex_lock(&lsm_dev->lock);
-	if (!runtime) {
-		pr_err("%s: Invalid runtime\n", __func__);
-		mutex_unlock(&lsm_dev->lock);
-		return -EINVAL;
-	}
-	prtd = runtime->private_data;
-	if (!prtd || !prtd->lsm_client) {
-		pr_err("%s: No LSM session active\n", __func__);
-		mutex_unlock(&lsm_dev->lock);
-		return -EINVAL;
-	}
 	if (prtd->lsm_client->event_mode == mode) {
 		dev_dbg(rtd->dev,
 			"%s: mode for %d already set to %d\n",
@@ -4259,7 +4029,7 @@ static int msm_lsm_fwk_mode_put(struct snd_kcontrol *kcontrol,
 				__func__, ret);
 	}
 
-	mutex_unlock(&lsm_dev->lock);
+	msm_lsm_ctl_put_session(prtd);
 	return ret;
 }
 
@@ -4275,41 +4045,13 @@ static int msm_lsm_port_put(struct snd_kcontrol *kcontrol,
 {
 	int ret = 0;
 	struct lsm_priv *prtd;
-	struct snd_pcm_runtime *runtime;
-	struct snd_pcm_substream *substream;
-	struct lsm_char_dev *lsm_dev;
-	struct snd_soc_component *component = NULL;
-	struct snd_soc_pcm_runtime *rtd;
 
-	if (get_substream_info(kcontrol, &substream))
+	prtd = msm_lsm_ctl_get_session(kcontrol);
+	if (!prtd)
 		return -ENODEV;
 
-	runtime = substream->runtime;
-	rtd = substream->private_data;
-	component = snd_soc_rtdcom_lookup(rtd, DRV_NAME);
-	if (!component || !component->dev) {
-		pr_err("%s: invalid component\n", __func__);
-		return -EINVAL;
-	}
-	lsm_dev = (struct lsm_char_dev *) dev_get_drvdata(component->dev);
-	if (!lsm_dev) {
-		pr_err("%s: platform data is NULL\n", __func__);
-		return -EINVAL;
-	}
-	mutex_lock(&lsm_dev->lock);
-	if (!runtime) {
-		pr_err("%s: Invalid runtime\n", __func__);
-		mutex_unlock(&lsm_dev->lock);
-		return -EINVAL;
-	}
-	prtd = runtime->private_data;
-	if (!prtd || !prtd->lsm_client) {
-		pr_err("%s: No LSM session active\n", __func__);
-		mutex_unlock(&lsm_dev->lock);
-		return -EINVAL;
-	}
 	ret = q6lsm_set_port_connected(prtd->lsm_client);
-	mutex_unlock(&lsm_dev->lock);
+	msm_lsm_ctl_put_session(prtd);
 	return ret;
 }
 
@@ -4325,41 +4067,14 @@ static int msm_lsm_ape_control_put(struct snd_kcontrol *kcontrol,
 {
 	int ret = 0;
 	struct lsm_priv *prtd;
-	struct snd_pcm_runtime *runtime;
 	struct snd_soc_pcm_runtime *rtd;
-	struct snd_pcm_substream *substream;
-	struct lsm_char_dev *lsm_dev;
-	struct snd_soc_component *component = NULL;
 	int operation = ucontrol->value.integer.value[0];
 
-	if (get_substream_info(kcontrol, &substream))
+	prtd = msm_lsm_ctl_get_session(kcontrol);
+	if (!prtd)
 		return -ENODEV;
+	rtd = prtd->substream->private_data;
 
-	runtime = substream->runtime;
-	rtd = substream->private_data;
-	component = snd_soc_rtdcom_lookup(rtd, DRV_NAME);
-	if (!component || !component->dev) {
-		pr_err("%s: invalid component\n", __func__);
-		return -EINVAL;
-	}
-	lsm_dev = (struct lsm_char_dev *) dev_get_drvdata(component->dev);
-	if (!lsm_dev) {
-		pr_err("%s: platform data is NULL\n", __func__);
-		return -EINVAL;
-	}
-
-	mutex_lock(&lsm_dev->lock);
-	if (!runtime) {
-		pr_err("%s: Invalid runtime\n", __func__);
-		mutex_unlock(&lsm_dev->lock);
-		return -EINVAL;
-	}
-	prtd = runtime->private_data;
-	if (!prtd || !prtd->lsm_client) {
-		pr_err("%s: No LSM session active\n", __func__);
-		mutex_unlock(&lsm_dev->lock);
-		return -EINVAL;
-	}
 	switch (operation) {
 	case LSM_START:
 		dev_dbg(rtd->dev, "%s: Starting LSM client session\n",
@@ -4425,7 +4140,7 @@ static int msm_lsm_ape_control_put(struct snd_kcontrol *kcontrol,
 		wake_up(&prtd->event_wait);
 		break;
 	}
-	mutex_unlock(&lsm_dev->lock);
+	msm_lsm_ctl_put_session(prtd);
 	return 0;
 }
 
@@ -4439,127 +4154,39 @@ static int msm_lsm_reg_snd_model_get(struct snd_kcontrol *kcontrol,
 static int msm_lsm_reg_snd_model_put(struct snd_kcontrol *kcontrol,
 		const unsigned int __user *bytes, unsigned int size)
 {
-	/*
-	 * With multi-stage support sm buff allocation/free usage param info
-	 * to check stage index for which this sound model is being set, and
-	 * to check whether sm data is sent using set param command or not.
-	 * Hence, set param ids to '0' to indicate allocation is for legacy
-	 * reg_sm cmd, where buffer for param header need not be allocated,
-	 * also set stage index to LSM_STAGE_INDEX_FIRST.
-	 */
-	int rc = 0;
+	struct snd_lsm_sound_model_v2 model;
 	struct lsm_priv *prtd;
-	struct snd_pcm_runtime *runtime;
-	struct snd_soc_pcm_runtime *rtd;
-	struct lsm_sound_model *sm = NULL;
-	struct snd_pcm_substream *substream;
-	struct lsm_params_info_v2 p_info = {0};
-	struct snd_lsm_sound_model_v2 snd_model_v2;
-	struct lsm_char_dev *lsm_dev;
-	struct snd_soc_component *component = NULL;
+	int rc;
 
-	if (get_substream_info(kcontrol, &substream))
+	if (in_compat_syscall()) {
+#ifdef CONFIG_COMPAT
+		struct snd_lsm_sound_model_v2_32 model32;
+
+		if (size < sizeof(model32))
+			return -EINVAL;
+		if (copy_from_user(&model32, bytes, sizeof(model32)))
+			return -EFAULT;
+		model.data = compat_ptr(model32.data);
+		model.confidence_level = compat_ptr(model32.confidence_level);
+		model.data_size = model32.data_size;
+		model.detection_mode = model32.detection_mode;
+		model.num_confidence_levels = model32.num_confidence_levels;
+		model.detect_failure = model32.detect_failure;
+#endif
+	} else {
+		if (size < sizeof(model))
+			return -EINVAL;
+		if (copy_from_user(&model, bytes, sizeof(model)))
+			return -EFAULT;
+	}
+
+	prtd = msm_lsm_ctl_get_session(kcontrol);
+	if (!prtd)
 		return -ENODEV;
 
-	runtime = substream->runtime;
-	rtd = substream->private_data;
-	component = snd_soc_rtdcom_lookup(rtd, DRV_NAME);
-	if (!component || !component->dev) {
-		pr_err("%s: invalid component\n", __func__);
-		return -EINVAL;
-	}
-	lsm_dev = (struct lsm_char_dev *) dev_get_drvdata(component->dev);
-	if (!lsm_dev) {
-		pr_err("%s: platform data is NULL\n", __func__);
-		return -EINVAL;
-	}
-
-	mutex_lock(&lsm_dev->lock);
-	if (!runtime) {
-		pr_err("%s: Invalid runtime\n", __func__);
-		mutex_unlock(&lsm_dev->lock);
-		return -EINVAL;
-	}
-	prtd = runtime->private_data;
-	if (!prtd || !prtd->lsm_client) {
-		pr_err("%s: No LSM session active\n", __func__);
-		mutex_unlock(&lsm_dev->lock);
-		return -EINVAL;
-	}
-	p_info.stage_idx = LSM_STAGE_INDEX_FIRST;
-	p_info.param_type = LSM_DEREG_SND_MODEL;
-	sm = &prtd->lsm_client->stage_cfg[p_info.stage_idx].sound_model;
-
-	dev_dbg(rtd->dev, "%s: Registering sound model V2\n",
-			__func__);
-	if (copy_from_user(&snd_model_v2, bytes,
-			sizeof(struct snd_lsm_sound_model_v2))) {
-		dev_err(rtd->dev, "%s: copy_from_user failed\n",
-				__func__);
-		mutex_unlock(&lsm_dev->lock);
-		return -EFAULT;
-	}
-	if (snd_model_v2.num_confidence_levels >
-			MAX_NUM_CONFIDENCE) {
-		dev_err(rtd->dev,
-				"%s: Invalid conf_levels = %d, maximum allowed = %d\n",
-				__func__, snd_model_v2.num_confidence_levels,
-				MAX_NUM_CONFIDENCE);
-		mutex_unlock(&lsm_dev->lock);
-		return -EINVAL;
-	}
-	rc = q6lsm_snd_model_buf_alloc(prtd->lsm_client,
-			snd_model_v2.data_size, &p_info, sm);
-	if (rc) {
-		dev_err(rtd->dev,
-				"%s: q6lsm buffer alloc failed V2, size %d\n",
-				__func__, snd_model_v2.data_size);
-		mutex_unlock(&lsm_dev->lock);
-		return rc;
-	}
-	if (memcpy(sm->data, snd_model_v2.data,
-				snd_model_v2.data_size)) {
-		dev_err(rtd->dev,
-				"%s: copy from user data failed\n"
-				"data %pK size %d\n", __func__,
-				snd_model_v2.data, snd_model_v2.data_size);
-		q6lsm_snd_model_buf_free(prtd->lsm_client, &p_info, sm);
-		mutex_unlock(&lsm_dev->lock);
-		return -EFAULT;
-	}
-
-	dev_dbg(rtd->dev, "SND Model Magic no byte[0] %x,\n"
-			"byte[1] %x, byte[2] %x byte[3] %x\n",
-			snd_model_v2.data[0], snd_model_v2.data[1],
-			snd_model_v2.data[2], snd_model_v2.data[3]);
-	prtd->lsm_client->num_confidence_levels =
-		snd_model_v2.num_confidence_levels;
-
-	rc = msm_lsm_get_conf_levels(prtd->lsm_client,
-			snd_model_v2.confidence_level);
-	if (rc) {
-		dev_err(rtd->dev,
-				"%s: get_conf_levels failed, err = %d\n",
-				__func__, rc);
-		mutex_unlock(&lsm_dev->lock);
-		return rc;
-	}
-
-	rc = q6lsm_register_sound_model(prtd->lsm_client,
-			snd_model_v2.detection_mode,
-			snd_model_v2.detect_failure);
-	if (rc < 0) {
-		dev_err(rtd->dev,
-				"%s: Register snd Model v2 failed =%d\n",
-				__func__, rc);
-		q6lsm_snd_model_buf_free(prtd->lsm_client, &p_info, sm);
-	}
-	if (prtd->lsm_client->confidence_levels) {
-		kfree(prtd->lsm_client->confidence_levels);
-		prtd->lsm_client->confidence_levels = NULL;
-	}
-	mutex_unlock(&lsm_dev->lock);
-	return 0;
+	rc = msm_lsm_reg_snd_model_v2(prtd, &model);
+	msm_lsm_ctl_put_session(prtd);
+	return rc;
 }
 
 /*place holder for control get function*/
@@ -4573,53 +4200,26 @@ static int msm_lsm_input_hw_params_put(struct snd_kcontrol *kcontrol,
 		const unsigned int __user *bytes, unsigned int size)
 {
 	struct lsm_priv *prtd;
-	struct snd_pcm_runtime *runtime;
 	struct snd_soc_pcm_runtime *rtd;
 	struct lsm_hw_params *in_params;
-	struct snd_pcm_substream *substream;
 	struct snd_lsm_input_hw_params params;
-	struct lsm_char_dev *lsm_dev;
-	struct snd_soc_component *component = NULL;
 
-	if (get_substream_info(kcontrol, &substream))
+	prtd = msm_lsm_ctl_get_session(kcontrol);
+	if (!prtd)
 		return -ENODEV;
+	rtd = prtd->substream->private_data;
 
-	runtime = substream->runtime;
-	rtd = substream->private_data;
-	component = snd_soc_rtdcom_lookup(rtd, DRV_NAME);
-	if (!component || !component->dev) {
-		pr_err("%s: invalid component\n", __func__);
-		return -EINVAL;
-	}
-	lsm_dev = (struct lsm_char_dev *) dev_get_drvdata(component->dev);
-	if (!lsm_dev) {
-		pr_err("%s: platform data is NULL\n", __func__);
-		return -EINVAL;
-	}
-
-	mutex_lock(&lsm_dev->lock);
-	if (!runtime) {
-		pr_err("%s: Invalid runtime\n", __func__);
-		mutex_unlock(&lsm_dev->lock);
-		return -EINVAL;
-	}
-	prtd = runtime->private_data;
-	if (!prtd || !prtd->lsm_client) {
-		pr_err("%s: No LSM session active\n", __func__);
-		mutex_unlock(&lsm_dev->lock);
-		return -EINVAL;
-	}
 	if (size > sizeof(struct snd_lsm_input_hw_params)) {
 		dev_err(rtd->dev, "%s: %s: Invalid size: %d\n",
 				__func__, "LSM_SET_INPUT_HW_PARAMS", size);
-		mutex_unlock(&lsm_dev->lock);
+		msm_lsm_ctl_put_session(prtd);
 		return -EINVAL;
 	}
 	if (copy_from_user(&params, bytes, size)) {
 		dev_err(rtd->dev, "%s: %s: copy_from_user failed\n",
 				__func__, "LSM_SET_INPUT_HW_PARAMS");
 		__pm_relax(prtd->ws);
-		mutex_unlock(&lsm_dev->lock);
+		msm_lsm_ctl_put_session(prtd);
 		return -EFAULT;
 	}
 
@@ -4627,7 +4227,7 @@ static int msm_lsm_input_hw_params_put(struct snd_kcontrol *kcontrol,
 	in_params->sample_rate = params.sample_rate;
 	in_params->sample_size = params.bit_width;
 	in_params->num_chs = params.num_channels;
-	mutex_unlock(&lsm_dev->lock);
+	msm_lsm_ctl_put_session(prtd);
 
 	return 0;
 }
@@ -4661,132 +4261,56 @@ static bool msm_lsm_get_det_event(struct lsm_priv *prtd, uint16_t *status,
 static int msm_lsm_det_event_info_get(struct snd_kcontrol *kcontrol,
 		unsigned int __user *bytes, unsigned int size)
 {
-	int err = 0;
-	struct lsm_priv *prtd;
-	unsigned long flags = 0;
-	int user_payload_size = 0;
-	struct snd_pcm_runtime *runtime;
-	struct snd_soc_pcm_runtime *rtd;
 	struct snd_lsm_event_status *user;
-	struct snd_pcm_substream *substream;
-	uint16_t status = 0, payload_size = 0;
+	struct snd_soc_pcm_runtime *rtd;
+	uint16_t status, payload_size;
 	uint8_t *event_payload;
-	struct lsm_char_dev *lsm_dev;
-	struct snd_soc_component *component = NULL;
+	struct lsm_priv *prtd;
+	unsigned long flags;
+	int err = 0;
 
-	if (get_substream_info(kcontrol, &substream))
-		return -ENODEV;
-
-	runtime = substream->runtime;
-	rtd = substream->private_data;
-	component = snd_soc_rtdcom_lookup(rtd, DRV_NAME);
-	if (!component || !component->dev) {
-		pr_err("%s: invalid component\n", __func__);
+	if (size < sizeof(*user))
 		return -EINVAL;
-	}
-	lsm_dev = (struct lsm_char_dev *) dev_get_drvdata(component->dev);
-	if (!lsm_dev) {
-		pr_err("%s: platform data is NULL\n", __func__);
-		return -EINVAL;
-	}
-
-	mutex_lock(&lsm_dev->lock);
-	if (!runtime) {
-		pr_err("%s: Invalid runtime\n", __func__);
-		mutex_unlock(&lsm_dev->lock);
-		return -EINVAL;
-	}
-	prtd = runtime->private_data;
-	if (!prtd || !prtd->lsm_client) {
-		pr_err("%s: No LSM session active\n", __func__);
-		mutex_unlock(&lsm_dev->lock);
-		return -EINVAL;
-	}
-	user_payload_size = size - sizeof(struct snd_lsm_event_status);
-
-	if (user_payload_size > LISTEN_MAX_STATUS_PAYLOAD_SIZE) {
-		dev_err(rtd->dev,
-			"%s: payload_size %d is invalid, max allowed = %d\n",
-				__func__, user_payload_size,
-				LISTEN_MAX_STATUS_PAYLOAD_SIZE);
-		mutex_unlock(&lsm_dev->lock);
+	if (size - sizeof(*user) > LISTEN_MAX_STATUS_PAYLOAD_SIZE) {
+		pr_err("%s: size %u is invalid, max allowed payload = %d\n",
+		       __func__, size, LISTEN_MAX_STATUS_PAYLOAD_SIZE);
 		return -EFAULT;
 	}
 
 	user = kzalloc(size, GFP_KERNEL);
-	if (!user) {
-		mutex_unlock(&lsm_dev->lock);
+	if (!user)
 		return -ENOMEM;
+
+	prtd = msm_lsm_ctl_get_session(kcontrol);
+	if (!prtd) {
+		kfree(user);
+		return -ENODEV;
 	}
+	rtd = prtd->substream->private_data;
 
-	user->payload_size = user_payload_size;
-
-	mutex_lock(&prtd->lsm_api_lock);
-
-	{
-		dev_dbg(rtd->dev, "%s: %s: New event available %ld\n",
-				__func__, "SNDRV_LSM_GENERIC_DET_EVENT",
-				prtd->event_avail);
-
-		spin_lock_irqsave(&prtd->event_lock, flags);
-
-		if (!msm_lsm_get_det_event(prtd, &status, &payload_size,
-					   &event_payload)) {
-			spin_unlock_irqrestore(&prtd->event_lock, flags);
-			dev_err(rtd->dev,
-					"%s: %s: prtd->event_status is NULL\n",
-					__func__,
-					"SNDRV_LSM_GENERIC_DET_EVENT");
-			err = -EINVAL;
-			goto err_free_user_unlock;
-		}
-
-		if (user->payload_size < payload_size) {
-			spin_unlock_irqrestore(&prtd->event_lock, flags);
-			dev_err(rtd->dev,
-				"%s: provided %d bytes isn't enough, needs %d bytes\n",
-					__func__, user->payload_size,
-					payload_size);
-			err = -ENOMEM;
-			goto err_free_user_unlock;
-		}
-
+	spin_lock_irqsave(&prtd->event_lock, flags);
+	if (!msm_lsm_get_det_event(prtd, &status, &payload_size, &event_payload)) {
+		err = -EINVAL;
+	} else if (size - sizeof(*user) < payload_size) {
+		err = -ENOMEM;
+	} else {
 		user->status = status;
 		user->payload_size = payload_size;
 		memcpy((uint8_t *)user + sizeof(*user), event_payload,
-				payload_size);
-		spin_unlock_irqrestore(&prtd->event_lock, flags);
+		       payload_size);
+	}
+	spin_unlock_irqrestore(&prtd->event_lock, flags);
 
+	if (err)
+		dev_err(rtd->dev, "%s: no event that fits %u bytes, err = %d\n",
+			__func__, size, err);
+	else
 		msm_lsm_start_lab_buffer(prtd, status);
-	}
+	msm_lsm_ctl_put_session(prtd);
 
-	mutex_unlock(&prtd->lsm_api_lock);
-
-	if (!access_ok(bytes, size)) {
-		dev_err(rtd->dev,
-				"%s: Failed to verify write, size = %d\n",
-				__func__, size);
-		kfree(user);
-		mutex_unlock(&lsm_dev->lock);
-		return -EFAULT;
-	}
-
-	if (copy_to_user(bytes, user, size)) {
-		dev_err(rtd->dev,
-				"%s: Failed to copy payload to user, size = %d",
-				__func__, size);
+	if (!err && copy_to_user(bytes, user, size))
 		err = -EFAULT;
-		goto err_free_user;
-	}
 	kfree(user);
-	mutex_unlock(&lsm_dev->lock);
-	return 0;
-
-err_free_user_unlock:
-	mutex_unlock(&prtd->lsm_api_lock);
-err_free_user:
-	kfree(user);
-	mutex_unlock(&lsm_dev->lock);
 	return err;
 }
 
@@ -5018,7 +4542,6 @@ static int msm_lsm_add_va_controls(struct snd_soc_pcm_runtime *rtd)
 
 	return 0;
 }
-#endif
 
 static int msm_lsm_add_controls(struct snd_soc_pcm_runtime *rtd)
 {
@@ -5032,11 +4555,9 @@ static int msm_lsm_add_controls(struct snd_soc_pcm_runtime *rtd)
 	if (ret)
 		pr_err("%s, add afe data controls failed:%d\n", __func__, ret);
 
-#ifdef ENABLE_SVA_MIXER_CTL
 	ret = msm_lsm_add_va_controls(rtd);
 	if (ret)
 		pr_err("%s, add va controls failed: %d\n", __func__, ret);
-#endif
 	return ret;
 }
 
@@ -5076,13 +4597,9 @@ static struct snd_soc_component_driver msm_soc_component = {
 	.probe			= msm_asoc_lsm_probe,
 };
 
-#ifdef ENABLE_SVA_MIXER_CTL
 static int msm_lsm_cdev_open(struct inode *inode, struct file *filp)
 {
-	//Store lsm_dev for ioctl re-validation
-	struct lsm_char_dev *lsm_dev =
-		container_of(inode->i_cdev, struct lsm_char_dev, cdev);
-	filp->private_data = lsm_dev;
+	filp->private_data = container_of(inode->i_cdev, struct lsm_char_dev, cdev);
 	return 0;
 }
 
@@ -5091,135 +4608,99 @@ static int msm_lsm_cdev_close(struct inode *inode, struct file *filp)
 	return 0;
 }
 
+/* Wait for a detection in session info->dev_num and report its status */
+static int msm_lsm_cdev_wait_event(struct lsm_char_dev *lsm_dev,
+				   struct lsm_cdev_info *info)
+{
+	uint16_t status, payload_size;
+	uint8_t *event_payload;
+	struct lsm_priv *prtd;
+	unsigned long flags;
+	bool closing;
+	int stop = 0;
+	int rc;
+
+	mutex_lock(&lsm_dev->lock);
+	prtd = msm_lsm_cdev_get_session(lsm_dev, info->dev_num);
+	if (!prtd) {
+		mutex_unlock(&lsm_dev->lock);
+		pr_err("%s: no session for device %d\n", __func__, info->dev_num);
+		return -EFAULT;
+	}
+	atomic_set(&prtd->event_wait_stop, 0);
+	prtd->cdev_waiters++;
+	mutex_unlock(&lsm_dev->lock);
+
+	rc = wait_event_freezable(prtd->event_wait,
+			(cmpxchg(&prtd->event_avail, 1, 0) ||
+			 (stop = atomic_cmpxchg(&prtd->event_wait_stop, 1, 0)) ||
+			 READ_ONCE(prtd->closing)));
+
+	mutex_lock(&lsm_dev->lock);
+	closing = prtd->closing;
+	prtd->cdev_waiters--;
+	wake_up(&lsm_dev->close_wait);
+	/* once closing, prtd may be freed from here on */
+	if (closing || !prtd->cdev_visible) {
+		mutex_unlock(&lsm_dev->lock);
+		pr_err("%s: session closed during wait\n", __func__);
+		return -EINVAL;
+	}
+
+	info->det_status = 0;
+	if (!rc && !stop) {
+		spin_lock_irqsave(&prtd->event_lock, flags);
+		if (msm_lsm_get_det_event(prtd, &status, &payload_size,
+					  &event_payload))
+			info->det_status = status;
+		spin_unlock_irqrestore(&prtd->event_lock, flags);
+	}
+	__pm_relax(prtd->ws);
+	mutex_unlock(&lsm_dev->lock);
+
+	return 0;
+}
+
 static long msm_lsm_cdev_ioctl(struct file *file,
 			unsigned int ioctl, unsigned long arg)
 {
 	struct lsm_char_dev *lsm_dev = file->private_data;
+	void __user *argp = (void __user *)arg;
+	struct lsm_cdev_param param;
+	struct lsm_cdev_info info;
+	struct lsm_priv *prtd;
 	int rc = 0;
-	int xchg = 0;
-	unsigned long flags = 0;
-	struct lsm_priv *prtd = NULL;
-	struct lsm_cdev_info lsm_info;
-	struct snd_pcm_runtime *runtime;
-	struct snd_soc_pcm_runtime *rtd;
-	struct snd_pcm_substream substream;
 
 	switch (ioctl) {
 	case SNDRV_LSM_GENERIC_DET_EVENT:
-		if (copy_from_user(&lsm_info, (void *)arg,sizeof(lsm_info)))
-			goto done;
-		/*Using substream.number to pass the device number*/
-		substream.number = lsm_info.dev_num;
-		if (msm_lsm_cdev_session_lut(&substream, GET_INFO))
-		{
-			pr_err(" %s Failed to get the required data", __func__);
+		if (copy_from_user(&info, argp, sizeof(info)))
 			return -EFAULT;
-		}
-		runtime = substream.runtime;
-		//Return -EINVAL if session has been closed instead of
-		//Prevents NULL dereference on both runtime and prtd pointers
-		if (!runtime) {
-			pr_err("%s: NULL runtime for dev %d\n", __func__, lsm_info.dev_num);
-			return -EINVAL;
-		}
-		prtd = runtime->private_data;
-		if (!prtd) {
-			pr_err("%s: NULL prtd for dev %d, session closed\n",
-				 __func__, lsm_info.dev_num);
-			return -EINVAL;
-		}
-		rtd = substream.private_data;
-
-		atomic_set(&prtd->event_wait_stop, 0);
-
-		rc = wait_event_freezable(prtd->event_wait,
-				(cmpxchg(&prtd->event_avail, 1, 0) ||
-				 (xchg = atomic_cmpxchg(&prtd->event_wait_stop,
-							1, 0))));
-		/* Re-validate session under lsm_dev->lock after sleeping.
-		* msm_lsm_close() clears the LUT before freeing prtd, so if
-		* the session was closed while we waited, GET_INFO fails here. */
-		if (lsm_dev) {
-			mutex_lock(&lsm_dev->lock);
-			substream.number = lsm_info.dev_num;
-			if (msm_lsm_cdev_session_lut(&substream, GET_INFO) != 0 ||
-				!substream.runtime ||
-				!substream.runtime->private_data) {
-				mutex_unlock(&lsm_dev->lock);
-				pr_err("%s: session closed during wait\n", __func__);
-				return -EINVAL;
-			}
-			prtd = substream.runtime->private_data;
-			mutex_lock(&prtd->lsm_api_lock);
-			mutex_unlock(&lsm_dev->lock);   /* release outer lock */
-		} else {
-			mutex_lock(&prtd->lsm_api_lock);
-		}
-
-		dev_dbg(rtd->dev, "%s: wait_event_freezable %d event_wait_stop %d\n",
-				__func__, rc, xchg);
-
-		lsm_info.det_status = 0;
-		if (!rc && !xchg) {
-			uint16_t status, payload_size;
-			uint8_t *event_payload;
-
-			dev_dbg(rtd->dev, "%s: %s: New event available %ld\n",
-					__func__, "SNDRV_LSM_GENERIC_DET_EVENT",
-					prtd->event_avail);
-
-			spin_lock_irqsave(&prtd->event_lock, flags);
-			if (msm_lsm_get_det_event(prtd, &status, &payload_size,
-						  &event_payload))
-				lsm_info.det_status = status;
-			else
-				dev_dbg(rtd->dev, "%s: %s: no detection event\n",
-						__func__,
-						"SNDRV_LSM_GENERIC_DET_EVENT");
-			spin_unlock_irqrestore(&prtd->event_lock, flags);
-		} else if (xchg) {
-			dev_dbg(rtd->dev, "%s: %s: Wait aborted\n",
-					__func__, "SNDRV_LSM_GENERIC_DET_EVENT");
-		}
-		__pm_relax(prtd->ws);
-		mutex_unlock(&prtd->lsm_api_lock);
-
-		if (copy_to_user((void *)arg, &lsm_info, sizeof(lsm_info)))
-		{
-			pr_err("%s: copy to user failed", __func__);
-		}
+		rc = msm_lsm_cdev_wait_event(lsm_dev, &info);
+		if (!rc && copy_to_user(argp, &info, sizeof(info)))
+			rc = -EFAULT;
 		break;
-	case LSM_CDEV_GET_MODULE_PARAMS: {
-		struct lsm_cdev_param param;
-
-		if (copy_from_user(&param, (void __user *)arg, sizeof(param)))
+	case LSM_CDEV_GET_MODULE_PARAMS:
+		if (copy_from_user(&param, argp, sizeof(param)))
 			return -EFAULT;
 		mutex_lock(&lsm_dev->lock);
-		substream.number = param.dev_num;
-		if (msm_lsm_cdev_session_lut(&substream, GET_INFO) ||
-		    !substream.runtime || !substream.runtime->private_data) {
-			mutex_unlock(&lsm_dev->lock);
-			return -EINVAL;
-		}
-		rc = msm_lsm_ioctl(NULL, &substream, SNDRV_LSM_GET_MODULE_PARAMS,
-				   u64_to_user_ptr(param.info));
+		prtd = msm_lsm_cdev_get_session(lsm_dev, param.dev_num);
+		rc = prtd ? msm_lsm_ioctl(NULL, prtd->substream,
+					  SNDRV_LSM_GET_MODULE_PARAMS,
+					  u64_to_user_ptr(param.info)) : -EINVAL;
 		mutex_unlock(&lsm_dev->lock);
-		return rc;
-	}
-		case LSM_LUT_CLEAR_INFO:
-		{
-			struct snd_pcm_substream substream;
-			substream.number = (int)arg;
-			if (msm_lsm_cdev_session_lut(&substream, CLEAR_INFO))
-				pr_err("%s: LUT clear info failed", __func__);
-		}
 		break;
-		default:
-		pr_err("Received cmd : 0x%x", ioctl);
+	case LSM_LUT_CLEAR_INFO:
+		mutex_lock(&lsm_dev->lock);
+		prtd = msm_lsm_cdev_get_session(lsm_dev, (int)arg);
+		if (prtd)
+			prtd->cdev_visible = false;
+		mutex_unlock(&lsm_dev->lock);
+		break;
+	default:
+		pr_err("%s: unknown command 0x%x\n", __func__, ioctl);
 	}
-	return 0;
-done:
-	return -EFAULT;
+
+	return rc;
 }
 
 static const struct file_operations lsm_cdev_fops = {
@@ -5242,6 +4723,10 @@ static int msm_lsm_create_char_dev(struct platform_device *pdev)
 		ret = -ENOMEM;
 		return ret;
 	}
+
+	mutex_init(&lsm_dev->lock);
+	INIT_LIST_HEAD(&lsm_dev->sessions);
+	init_waitqueue_head(&lsm_dev->close_wait);
 
 	ret = alloc_chrdev_region(&lsm_dev->dev_num, 0, MINOR_NUMBER_COUNT,
 			cdev_name);
@@ -5276,7 +4761,6 @@ static int msm_lsm_create_char_dev(struct platform_device *pdev)
 		goto destroy_device;
 	}
 
-	mutex_init(&lsm_dev->lock);
 	dev_set_drvdata(&pdev->dev, lsm_dev);
 
 	return 0;
@@ -5299,13 +4783,11 @@ static int msm_lsm_destroy_char_dev(struct lsm_char_dev *lsm_dev)
 
 	return 0;
 }
-#endif
 
 static int msm_lsm_probe(struct platform_device *pdev)
 {
-#ifdef ENABLE_SVA_MIXER_CTL
 	msm_lsm_create_char_dev(pdev);
-#endif
+
 	return snd_soc_register_component(&pdev->dev, &msm_soc_component,
 					  NULL, 0);
 }
@@ -5316,14 +4798,11 @@ static void msm_lsm_remove(struct platform_device *pdev)
 static int msm_lsm_remove(struct platform_device *pdev)
 #endif
 {
-#ifdef ENABLE_SVA_MIXER_CTL
-	struct lsm_char_dev *lsm_dev;
-	lsm_dev = dev_get_drvdata(&pdev->dev);
-	mutex_destroy(&lsm_dev->lock);
+	struct lsm_char_dev *lsm_dev = dev_get_drvdata(&pdev->dev);
 
 	msm_lsm_destroy_char_dev(lsm_dev);
-#endif
 	snd_soc_unregister_component(&pdev->dev);
+	mutex_destroy(&lsm_dev->lock);
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 10, 0)
 	return 0;
