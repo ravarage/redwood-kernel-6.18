@@ -403,7 +403,7 @@ static int mem_buf_msgq_probe(struct platform_device *pdev)
 	return 0;
 
 err_gh_register:
-	gh_unregister_vm_notifier(&vm_nb);
+	device_destroy(mem_buf_class, mem_buf_dev_no);
 err_dev_create:
 	cdev_del(&mem_buf_char_dev);
 err_cdev_add:

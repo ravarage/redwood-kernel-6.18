@@ -341,14 +341,14 @@ int mem_buf_vmperm_try_reclaim(struct mem_buf_vmperm *vmperm, bool from_notifier
 
 	if (vmperm->dtor) {
 		ret = vmperm->dtor(vmperm->dtor_data);
+		if (ret)
+			pr_err_ratelimited("dma-buf destructor %pS hdl: %#x failed with %d\n",
+					vmperm->dtor, vmperm->memparcel_hdl, ret);
 		/*
 		 * Clear dtor to prevent it from being called later by gh_notifier path.
 		 * Errors are logged, but otherwise ignored (can't unclose a dmabuf's file).
 		 */
 		vmperm->dtor = NULL;
-		if (ret)
-			pr_err_ratelimited("dma-buf destructor %pS hdl: %#x failed with %d\n",
-					vmperm->dtor, vmperm->memparcel_hdl, ret);
 	}
 
 	if (vmperm->flags & MEM_BUF_WRAPPER_FLAG_LENDSHARE)
@@ -1000,7 +1000,7 @@ static int summary_show(struct seq_file *s, void *unused)
 				if (vmperm->vmids[i] == d[j].vmid) {
 					d[j].total += vmperm->size;
 					d[j].total_pss += vmperm->size / vmperm->nr_acl_entries;
-					total_pss += d[j].total_pss;
+					total_pss += vmperm->size / vmperm->nr_acl_entries;
 				}
 			}
 		}

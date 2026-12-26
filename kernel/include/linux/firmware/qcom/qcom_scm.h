@@ -111,7 +111,7 @@ int qcom_scm_mem_protect_video_var(u32 cp_start, u32 cp_size,
 int qcom_scm_assign_mem(phys_addr_t mem_addr, size_t mem_sz, u64 *src,
 			const struct qcom_scm_vmperm *newvm,
 			unsigned int dest_cnt);
-/* redwood: built-in only (not exported) */
+/* Assign several regions in one call; also used by the video module. */
 int redwood_scm_assign_mem_regions(const phys_addr_t *addr, const size_t *size,
 				   unsigned int nregions, u64 *srcvm,
 				   const struct qcom_scm_vmperm *newvm,

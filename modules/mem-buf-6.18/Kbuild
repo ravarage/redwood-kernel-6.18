@@ -1,4 +1,4 @@
-ccflags-y += -I$(src)/include -I$(src)/mem_buf -I$(src)/heaps -I$(src)/include/uapi -I/home/rava/kernal/out/ufs-active-phy-20261201/recovery-src
+ccflags-y += -I$(src)/include -I$(src)/mem_buf -I$(src)/heaps -I$(src)/include/uapi -I$(srctree)
 
 obj-m += mem_buf_dev.o mem_buf.o deferred-free-helper.o qcom_dma_heaps.o
 

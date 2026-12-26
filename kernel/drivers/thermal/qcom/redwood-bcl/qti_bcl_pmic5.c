@@ -1350,8 +1350,8 @@ static int bcl_probe(struct platform_device *pdev)
 	bcl_configure_bcl_peripheral(bcl_perph);
 
 	if (!bcl_perph->desc->vbat_zone_enabled) {
-		bcl_pmic5_notifier_register(&bcl_perph->nb);
 		bcl_perph->nb.notifier_call = bcl_config_vph_cb;
+		bcl_pmic5_notifier_register(&bcl_perph->nb);
 	}
 
 	ret = bcl_write_register(bcl_perph, BPM_EN_OFFSET, BIT(7));

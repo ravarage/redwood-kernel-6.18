@@ -10,7 +10,6 @@
 #include <linux/mutex.h>
 #include <linux/input.h>
 #include <linux/version.h>
-/* redwood m4: pinctrl API no longer comes in via the input/i2c headers */
 #include <linux/pinctrl/consumer.h>
 #include <sound/soc.h>
 #include <sound/pcm_params.h>

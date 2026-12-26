@@ -2084,6 +2084,7 @@ static int memlat_mon_probe(struct platform_device *pdev)
 	mon->min_freq = memlat_grp->hw_min_freq;
 	mon->max_freq = memlat_grp->hw_max_freq;
 	mon->cur_freq = mon->min_freq;
+	mutex_init(&mon->sysfs_lock);
 
 	if (mon->is_compute)
 		ret = kobject_init_and_add(&mon->kobj, &compute_mon_ktype,
@@ -2098,7 +2099,6 @@ static int memlat_mon_probe(struct platform_device *pdev)
 	}
 
 	mon->index = memlat_grp->num_inited_mons++;
-	mutex_init(&mon->sysfs_lock);
 unlock_out_init:
 	if (memlat_grps_and_mons_inited()) {
 		memlat_data->inited = true;

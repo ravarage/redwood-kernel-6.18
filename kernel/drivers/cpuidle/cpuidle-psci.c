@@ -353,7 +353,7 @@ static int psci_idle_init_cpu(struct device *dev, int cpu)
 	struct cpuidle_driver *drv;
 	struct device_node *cpu_node;
 	const char *enable_method;
-	int i, ret = 0;
+	int ret = 0;
 
 	cpu_node = of_cpu_device_node_get(cpu);
 	if (!cpu_node)

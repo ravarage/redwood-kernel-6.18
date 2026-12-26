@@ -863,7 +863,7 @@ static int qti_handle_set_tpkey(struct ice_mmio_data *mmio_data, const struct hw
  * @cmd_in:     Pointer to input commnad packet.
  * @rsp_in:     Pointer to output response packet.
  *
- * 254 * NOTE: To anyone maintaining or porting this code wondering why the key
+ * NOTE: To anyone maintaining or porting this code wondering why the key
  * is reversed in the command packet: the plaintext key value is expected by
  * the HW in reverse byte order.
  *       See section 1.8.2.2 of the HWKM CPAS for more details
@@ -957,8 +957,8 @@ static int qti_handle_keyslot_rdwr(struct ice_mmio_data *mmio_data, const struct
 	}
 
 	/* Clear cmd and rsp buffers, since they may contain plaintext keys */
-	memset(cmd, 0, sizeof(cmd));
-	memset(rsp, 0, sizeof(rsp));
+	memzero_explicit(cmd, sizeof(cmd));
+	memzero_explicit(rsp, sizeof(rsp));
 
 	return status;
 }
@@ -1357,10 +1357,9 @@ static int qti_hwkm_init(const struct ice_mmio_data *mmio_data)
 
 static int qcom_hwkm_evict_slot(unsigned int slot, bool double_key)
 {
-	struct hwkm_cmd cmd_clear;
-	struct hwkm_rsp rsp_clear;
+	struct hwkm_cmd cmd_clear = {};
+	struct hwkm_rsp rsp_clear = {};
 
-	memset(&cmd_clear, 0, sizeof(cmd_clear));
 	cmd_clear.op = KEY_SLOT_CLEAR;
 	cmd_clear.clear.dks = slot;
 	if (double_key)
@@ -1375,10 +1374,10 @@ static int qcom_hwkm_program_key_v1(const struct ice_mmio_data *mmio_data,
 {
 	int err_program = 0;
 	int err_clear = 0;
-	struct hwkm_cmd cmd_unwrap;
-	struct hwkm_cmd cmd_kdf;
-	struct hwkm_rsp rsp_unwrap;
-	struct hwkm_rsp rsp_kdf;
+	struct hwkm_cmd cmd_unwrap = {};
+	struct hwkm_cmd cmd_kdf = {};
+	struct hwkm_rsp rsp_unwrap = {};
+	struct hwkm_rsp rsp_kdf = {};
 
 	struct hwkm_key_policy policy_kdf = {
 		.security_lvl = MANAGED_KEY,
@@ -1571,7 +1570,6 @@ void qcom_hwkm_notify_ice_reset(void)
 }
 EXPORT_SYMBOL_GPL(qcom_hwkm_notify_ice_reset);
 
-
 int qcom_hwkm_invalidate_key(unsigned int slot)
 {
 	int err = 0;
@@ -1590,7 +1588,9 @@ int qcom_hwkm_invalidate_key(unsigned int slot)
 	}
 	/* Clear key from ICE keyslot */
 	err = qcom_hwkm_evict_slot(KEYMANAGER_ICE_MAP_SLOT(slot), true);
-	if (err && (err != SLOT_EMPTY_ERROR)) {
+	if (err == SLOT_EMPTY_ERROR)
+		err = 0;
+	if (err) {
 		pr_err("%s: Error clearing slot %d, err %d\n",
 			__func__, slot, err);
 		qti_hwkm_clocks(false);
@@ -1609,12 +1609,12 @@ int qcom_hwkm_derive_raw_secret_platform(
 {
 	int err_program = 0;
 	int err_clear = 0;
-	struct hwkm_cmd cmd_unwrap;
-	struct hwkm_cmd cmd_kdf;
-	struct hwkm_cmd cmd_read;
-	struct hwkm_rsp rsp_unwrap;
-	struct hwkm_rsp rsp_kdf;
-	struct hwkm_rsp rsp_read;
+	struct hwkm_cmd cmd_unwrap = {};
+	struct hwkm_cmd cmd_kdf = {};
+	struct hwkm_cmd cmd_read = {};
+	struct hwkm_rsp rsp_unwrap = {};
+	struct hwkm_rsp rsp_kdf = {};
+	struct hwkm_rsp rsp_read = {};
 
 	struct hwkm_key_policy policy_kdf = {
 		.security_lvl = SW_KEY,
@@ -1791,8 +1791,6 @@ static int qti_hwkm_probe(struct platform_device *pdev)
 	hwkm_dev->is_hwkm_enabled = true;
 	mmio_data_ref = hwkm_dev;
 	platform_set_drvdata(pdev, hwkm_dev);
-
-	pr_err("%s %d:HWKM probe ends\n", __func__, __LINE__);
 
 	return ret;
 

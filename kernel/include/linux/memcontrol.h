@@ -337,6 +337,9 @@ struct mem_cgroup {
  * size of first charge trial.
  * TODO: maybe necessary to use big numbers in big irons or dynamic based of the
  * workload.
+ *
+ * Upstream uses 64. A larger batch means fewer trips to the shared page counters;
+ * consume_stock() needs it to stay below 128.
  */
 #define MEMCG_CHARGE_BATCH 120U
 

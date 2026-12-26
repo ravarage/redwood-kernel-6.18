@@ -60,8 +60,9 @@ Nothing newer than #119's source has ever run on the phone. Do this before any t
 | 6 | During a call: power key does nothing, **volume down works**; after it, both keys work. Start a call with the power key held too | no key stays pressed |
 | 7 | Calls, mobile data on both SIMs, Wi-Fi, VPN, hotspot, GPS, both cameras, fingerprint, Netflix HD | work |
 | 8 | Battery module: `grep . /sys/class/power_supply/*/{status,temp,current_now,voltage_now}` every 10 s from 20 % to 80 % | fast charge starts, ends at 42 C and starts again after cooling; input is cut at 45 C (`xm_tbat_max_dc`, `xm_tbat_suspend_dc` in `build/battmgr/qcom_battmgr.c`). `temp` is in 0.1 C |
-| 9 | Night on battery, screen off, Wi-Fi on; `/sys/power/suspend_stats/*`, `dumpsys batterystats` before and after | the phone suspends; drain is not worse than with the installed kernel |
-| 10 | 3 restarts, then a day of normal use | no reboot, no freeze |
+| 9 | Vibration: keyboard taps, a long ringtone, then short effects right after it; torch at every level; camera flash; fingerprint unlock after a restart | all work, `dmesg \| grep -iE "haptic\|flash\|hwkm"` shows no error (these drivers changed in #135) |
+| 10 | Night on battery, screen off, Wi-Fi on; `/sys/power/suspend_stats/*`, `dumpsys batterystats` before and after | the phone suspends; drain is not worse than with the installed kernel |
+| 11 | 3 restarts, then a day of normal use | no reboot, no freeze |
 
 Watch check 8 in person the first time. Unplug if `temp` passes 450 or the current does not drop by then: the fast charge rules were only run on a
 PC with simulated temperatures. Never leave a first charge on a new battery module unattended.

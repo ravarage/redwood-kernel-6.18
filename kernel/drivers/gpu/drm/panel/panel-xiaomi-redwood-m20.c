@@ -183,9 +183,6 @@ static int xiaomi_m20_prepare(struct drm_panel *panel)
 
 	/* Stock sends the standard PPS after the on-commands and no compression-mode command */
 	drm_dsc_pps_payload_pack(&pps, &ctx->dsc);
-	print_hex_dump(KERN_INFO, "xiaomi-m20 pps: ", DUMP_PREFIX_OFFSET, 16, 1,
-		       &pps, sizeof(pps), false);
-
 	ret = mipi_dsi_picture_parameter_set(ctx->dsi, &pps);
 	if (ret < 0) {
 		dev_err(dev, "Failed to transmit PPS: %d\n", ret);

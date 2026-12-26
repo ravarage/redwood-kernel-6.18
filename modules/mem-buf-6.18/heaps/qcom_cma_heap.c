@@ -50,10 +50,10 @@ static void cma_heap_free(struct qcom_sg_buffer *buffer)
 }
 
 /* dmabuf heap CMA operations functions */
-struct dma_buf *cma_heap_allocate(struct dma_heap *heap,
-				  unsigned long len,
-				  u32 fd_flags,
-				  u64 heap_flags)
+static struct dma_buf *cma_heap_allocate(struct dma_heap *heap,
+					 unsigned long len,
+					 u32 fd_flags,
+					 u64 heap_flags)
 {
 	struct cma_heap *cma_heap;
 	struct qcom_sg_buffer *helper_buffer;
@@ -115,8 +115,10 @@ struct dma_buf *cma_heap_allocate(struct dma_heap *heap,
 
 	helper_buffer->vmperm = mem_buf_vmperm_alloc(&helper_buffer->sg_table,
 					qcom_sg_release, (void *)helper_buffer);
-	if (IS_ERR(helper_buffer->vmperm))
+	if (IS_ERR(helper_buffer->vmperm)) {
+		ret = PTR_ERR(helper_buffer->vmperm);
 		goto free_sgtable;
+	}
 
 	if (helper_buffer->uncached) {
 		dma_map_sgtable(dma_heap_get_dev(heap), &helper_buffer->sg_table,

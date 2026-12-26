@@ -87,12 +87,10 @@ int dynamic_page_pool_total(struct dynamic_page_pool *pool, bool high)
 
 struct dynamic_page_pool *dynamic_page_pool_create(gfp_t gfp_mask, unsigned int order)
 {
-	struct dynamic_page_pool *pool = kmalloc(sizeof(*pool), GFP_KERNEL);
+	struct dynamic_page_pool *pool = kzalloc(sizeof(*pool), GFP_KERNEL);
 
 	if (!pool)
 		return NULL;
-	pool->high_count = 0;
-	pool->low_count = 0;
 	INIT_LIST_HEAD(&pool->low_items);
 	INIT_LIST_HEAD(&pool->high_items);
 	pool->gfp_mask = gfp_mask | __GFP_COMP;
@@ -289,12 +287,7 @@ struct dynamic_page_pool **dynamic_page_pool_create_pools(int vmid,
 	for (i = 0; i < NUM_ORDERS; i++) {
 		pool_list[i] = dynamic_page_pool_create(order_flags[i],
 							orders[i]);
-		pool_list[i]->vmid = vmid;
-		pool_list[i]->prerelease_callback = callback;
-		atomic_set(&pool_list[i]->count, 0);
-		pool_list[i]->last_low_watermark_ktime = 0;
-
-		if (IS_ERR_OR_NULL(pool_list[i])) {
+		if (!pool_list[i]) {
 			int j;
 
 			pr_err("%s: page pool creation failed for the order %u pool!\n",
@@ -305,6 +298,9 @@ struct dynamic_page_pool **dynamic_page_pool_create_pools(int vmid,
 			ret = -ENOMEM;
 			goto free_pool_arr;
 		}
+
+		pool_list[i]->vmid = vmid;
+		pool_list[i]->prerelease_callback = callback;
 	}
 
 	return pool_list;

@@ -220,7 +220,7 @@ int qcom_q6v5_request_stop(struct qcom_q6v5 *q6v5, struct qcom_sysmon *sysmon)
 
 	ret = wait_for_completion_timeout(&q6v5->stop_done, timeout);
 	if (alive)
-		dev_info(q6v5->dev, "redwood: live firmware %s\n", ret ? "stopped" : "did not stop");
+		dev_info(q6v5->dev, "live firmware %s\n", ret ? "stopped" : "did not stop");
 
 	qcom_smem_state_update_bits(q6v5->state, BIT(q6v5->stop_bit), 0);
 

@@ -901,6 +901,8 @@ static int rtp_stream_upload(struct aw_haptic *aw_haptic, struct ff_effect *effe
 	mutex_lock(&aw_haptic->rtp_lock);
 	old_rtp = aw_haptic->aw_rtp;
 	aw_haptic->aw_rtp = aw_rtp;
+	/* The FIFO interrupt may still be feeding the previous effect. */
+	aw_haptic->rtp_cnt = 0;
 	aw_haptic->rtp_init = true;
 	aw_haptic->rtp_from_user = true;
 	mutex_unlock(&aw_haptic->rtp_lock);
@@ -1995,6 +1997,10 @@ static ssize_t loop_store(struct device *dev, struct device_attribute *attr,
 	uint32_t databuf[2] = { 0, 0 };
 
 	if (sscanf(buf, "%x %x", &databuf[0], &databuf[1]) == 2) {
+		if (databuf[0] >= AW_SEQUENCER_SIZE) {
+			aw_err("input value out of range!");
+			return count;
+		}
 		aw_info("seq%d loop=0x%02X", databuf[0], databuf[1]);
 		mutex_lock(&aw_haptic->lock);
 		aw_haptic->loop[databuf[0]] = (uint8_t)databuf[1];
@@ -2975,7 +2981,6 @@ static int vibrator_init(struct aw_haptic *aw_haptic)
 		aw_err("error creating sysfs attr files");
 		return ret;
 	}
-	/* redwood m4: 6.16+ hrtimer_setup() folds in the callback */
 	hrtimer_setup(&aw_haptic->timer, vibrator_timer_func, CLOCK_MONOTONIC,
 		      HRTIMER_MODE_REL);
 	INIT_WORK(&aw_haptic->vibrator_work, vibrator_work_routine);
@@ -2994,7 +2999,6 @@ static void haptic_init(struct aw_haptic *aw_haptic)
 	aw_haptic->haptic_audio.timer_val = 21318;
 	aw_haptic->rtp_num = sizeof(aw_rtp_name) / sizeof(*aw_rtp_name);
 	INIT_LIST_HEAD(&(aw_haptic->haptic_audio.ctr_list));
-	/* redwood m4: 6.16+ hrtimer_setup() folds in the callback */
 	hrtimer_setup(&aw_haptic->haptic_audio.timer, audio_timer_func,
 		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	INIT_WORK(&aw_haptic->haptic_audio.work, audio_work_routine);
@@ -3019,7 +3023,6 @@ static void haptic_init(struct aw_haptic *aw_haptic)
 	mutex_unlock(&aw_haptic->lock);
 }
 
-/* redwood m4: 6.18 i2c probe drops the i2c_device_id argument (id unused) */
 #ifdef KERNEL_OVER_6_1
 static int aw_i2c_probe(struct i2c_client *i2c)
 #else

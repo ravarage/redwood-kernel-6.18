@@ -138,7 +138,7 @@ int mem_buf_vm_uses_gunyah(int *vmids, unsigned int nr_acl_entries)
 	vm = xa_load(&mem_buf_vms, current_vmid);
 	if (!vm) {
 		pr_err_ratelimited("No vm with vmid=0x%x\n", current_vmid);
-		return PTR_ERR(vm);
+		return -EINVAL;
 	}
 
 	if (vm->allowed_api & MEM_BUF_API_GUNYAH)
@@ -181,6 +181,7 @@ static void mem_buf_vm_device_release(struct device *dev)
 
 /*
  * caller must fill in all fields of new_vm except for cdev & dev.
+ * Takes ownership of new_vm: it is freed on failure.
  */
 static int mem_buf_vm_add(struct mem_buf_vm *new_vm)
 {
@@ -230,36 +231,31 @@ err_cdev_add:
 err_xa_store:
 	xa_erase(&mem_buf_vm_minors, minor);
 	put_device(dev);
+	return ret;
 err_devt:
 err_duplicate:
+	kfree(new_vm);
 	return ret;
 }
 
 static int mem_buf_vm_add_pdata(struct mem_buf_vm *pdata)
 {
 	struct mem_buf_vm *vm;
-	int ret;
 
 	vm = kmemdup(pdata, sizeof(*vm), GFP_KERNEL);
 	if (!vm)
 		return -ENOMEM;
 
-	ret = mem_buf_vm_add(vm);
-	if (ret) {
-		kfree(vm);
-		return ret;
-	}
-	return 0;
+	return mem_buf_vm_add(vm);
 }
 
 static int mem_buf_vm_add_self(void)
 {
 	struct mem_buf_vm *vm, *self;
-	int ret;
 
 	vm = xa_load(&mem_buf_vms, current_vmid);
 	if (!vm)
-		return PTR_ERR(vm);
+		return -EINVAL;
 
 	self = kzalloc(sizeof(*self), GFP_KERNEL);
 	if (!self)
@@ -270,12 +266,7 @@ static int mem_buf_vm_add_self(void)
 	self->vmid = vm->vmid;
 	self->allowed_api = vm->allowed_api;
 
-	ret = mem_buf_vm_add(self);
-	if (ret) {
-		kfree(self);
-		return ret;
-	}
-	return 0;
+	return mem_buf_vm_add(self);
 }
 
 static char *mem_buf_vm_devnode(const struct device *dev, umode_t *mode)
