@@ -1333,6 +1333,10 @@ static int msm_pcm_hw_params(struct snd_soc_component *component,
 
 	mutex_lock(&voip_info.lock);
 
+	/* hw_params can come more than once, the buffer always has the full size */
+	if (dma_buf->area)
+		goto set_buffer;
+
 	dma_buf->dev.type = SNDRV_DMA_TYPE_DEV;
 	dma_buf->dev.dev = substream->pcm->card->dev;
 	dma_buf->private_data = NULL;
@@ -1366,6 +1370,7 @@ static int msm_pcm_hw_params(struct snd_soc_component *component,
 		}
 	}
 
+set_buffer:
 	mutex_unlock(&voip_info.lock);
 
 	snd_pcm_set_runtime_buffer(substream, &substream->dma_buffer);

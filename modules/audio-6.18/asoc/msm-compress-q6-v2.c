@@ -2376,6 +2376,51 @@ static bool msm_compr_validate_codec_compr(__u32 codec_id)
 }
 
 /* compress stream operations */
+/*
+ * SET_PARAMS between NEXT_TRACK and the partial drain is about the next track.
+ * It must not touch the stream that still plays: only hand the codec options
+ * to the stream that the NEXT_TRACK trigger opened.
+ */
+static int msm_compr_set_next_track_params(struct snd_compr_stream *cstream,
+					   struct snd_compr_params *params)
+{
+	struct msm_compr_audio *prtd = cstream->runtime->private_data;
+	int ret;
+
+	if (!prtd->gapless_state.set_next_stream_id ||
+	    params->codec.id != prtd->codec_param.codec.id ||
+	    params->codec.sample_rate != prtd->codec_param.codec.sample_rate ||
+	    (params->codec.id == SND_AUDIOCODEC_BESPOKE &&
+	     params->codec.options.generic.reserved[0] !=
+	     prtd->codec_param.codec.options.generic.reserved[0])) {
+		pr_err("%s: cannot change to codec %u, rate %u\n", __func__,
+		       params->codec.id, params->codec.sample_rate);
+		return -EINVAL;
+	}
+
+	switch (prtd->codec) {
+	case FORMAT_WMA_V9:
+	case FORMAT_WMA_V10PRO:
+	case FORMAT_FLAC:
+	case FORMAT_VORBIS:
+	case FORMAT_ALAC:
+	case FORMAT_APE:
+	case FORMAT_AMRNB:
+	case FORMAT_AMRWB:
+	case FORMAT_AMR_WB_PLUS:
+		prtd->gapless_state.codec_options = params->codec.options;
+		ret = msm_compr_send_media_format_block(cstream,
+			NEXT_STREAM_ID(prtd->audio_client->stream_id), true);
+		if (ret < 0)
+			pr_err("%s: failed to send media format block\n",
+			       __func__);
+		return ret;
+	default:
+		/* no codec options to send */
+		return 0;
+	}
+}
+
 static int msm_compr_set_params(struct snd_soc_component *component,
 				struct snd_compr_stream *cstream,
 				struct snd_compr_params *params)
@@ -2387,6 +2432,9 @@ static int msm_compr_set_params(struct snd_soc_component *component,
 	bool is_format_gapless = false;
 
 	pr_debug("%s\n", __func__);
+
+	if (cstream->next_track)
+		return msm_compr_set_next_track_params(cstream, params);
 
 	num_rates = sizeof(supported_sample_rates)/sizeof(unsigned int);
 	for (i = 0; i < num_rates; i++)
@@ -3560,59 +3608,6 @@ static int msm_compr_get_metadata(struct snd_soc_component *component,
 	}
 	return ret;
 }
-
-
-#if IS_ENABLED(CONFIG_AUDIO_QGKI)
-static int msm_compr_set_next_track_param(struct snd_compr_stream *cstream,
-				union snd_codec_options *codec_options)
-{
-	struct msm_compr_audio *prtd;
-	struct audio_client *ac;
-	int ret = 0;
-
-	if (!codec_options || !cstream)
-		return -EINVAL;
-
-	prtd = cstream->runtime->private_data;
-	if (!prtd || !prtd->audio_client) {
-		pr_err("%s: prtd or audio client is NULL\n", __func__);
-		return -EINVAL;
-	}
-
-	ac = prtd->audio_client;
-
-	pr_debug("%s: got codec options for codec type %u",
-		__func__, prtd->codec);
-	switch (prtd->codec) {
-	case FORMAT_WMA_V9:
-	case FORMAT_WMA_V10PRO:
-	case FORMAT_FLAC:
-	case FORMAT_VORBIS:
-	case FORMAT_ALAC:
-	case FORMAT_APE:
-	case FORMAT_AMRNB:
-	case FORMAT_AMRWB:
-	case FORMAT_AMR_WB_PLUS:
-		memcpy(&(prtd->gapless_state.codec_options),
-			codec_options,
-			sizeof(union snd_codec_options));
-		ret = msm_compr_send_media_format_block(cstream,
-						ac->stream_id, true);
-		if (ret < 0) {
-			pr_err("%s: failed to send media format block\n",
-				__func__);
-		}
-		break;
-
-	default:
-		pr_debug("%s: Ignore sending CMD Format block\n",
-			__func__);
-		break;
-	}
-
-	return ret;
-}
-#endif /* CONFIG_AUDIO_QGKI */
 
 static int msm_compr_volume_put(struct snd_kcontrol *kcontrol,
 				struct snd_ctl_elem_value *ucontrol)

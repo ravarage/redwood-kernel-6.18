@@ -19,6 +19,7 @@
 #include <sound/soc.h>
 #include <sound/soc-dapm.h>
 #include <sound/pcm.h>
+#include <sound/pcm_params.h>
 #include <sound/initval.h>
 #include <sound/control.h>
 #include <asm/dma.h>
@@ -779,6 +780,15 @@ static int msm_afe_hw_params(struct snd_soc_component *component,
 		dir = IN;
 	else
 		dir = OUT;
+
+	/* q6afe keeps a buffer that exists already, whatever its size */
+	buf = prtd->audio_client->port[dir].buf;
+	if (buf && (buf[0].size != params_period_bytes(params) ||
+		    prtd->audio_client->port[dir].max_buf_cnt !=
+		    params_periods(params))) {
+		mutex_unlock(&prtd->lock);
+		return -EBUSY;
+	}
 
 	rc = q6afe_audio_client_buf_alloc_contiguous(dir,
 		prtd->audio_client,

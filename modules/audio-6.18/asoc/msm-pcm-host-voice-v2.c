@@ -597,12 +597,30 @@ done:
 	return ret;
 }
 
+/* One entry per tap point: a stream can be prepared more than once */
+static void hpcm_set_tap_point(struct start_cmd *cmd, uint32_t tap_point,
+			       const struct tappnt_mxr_data *tmd)
+{
+	uint32_t i;
+
+	for (i = 0; i < cmd->no_of_tapoints; i++)
+		if (cmd->tap_pnt[i].tap_point == tap_point)
+			break;
+	if (i == ARRAY_SIZE(cmd->tap_pnt))
+		return;
+
+	cmd->tap_pnt[i].tap_point = tap_point;
+	cmd->tap_pnt[i].direction = tmd->direction;
+	cmd->tap_pnt[i].sampling_rate = tmd->sample_rate;
+	if (i == cmd->no_of_tapoints)
+		cmd->no_of_tapoints++;
+}
+
 static int hpcm_start_vocpcm(char *pcm_id, struct hpcm_drv *prtd,
 			     struct tap_point *tp)
 {
 	int indx = prtd->mixer_conf.sess_indx;
-	uint32_t *no_of_tp = &prtd->start_cmd.no_of_tapoints;
-	struct vss_ivpcm_tap_point *tap_pnt = &prtd->start_cmd.tap_pnt[0];
+	struct start_cmd *cmd = &prtd->start_cmd;
 	uint32_t no_of_tp_req = 0;
 	char *sess_name = hpcm_get_sess_name(indx);
 
@@ -615,13 +633,8 @@ static int hpcm_start_vocpcm(char *pcm_id, struct hpcm_drv *prtd,
 		if (hpcm_all_dais_are_ready(prtd->mixer_conf.rx.direction,
 					    tp, HPCM_PREPARED)) {
 			pr_debug("%s: RX conditions met\n", __func__);
-			tap_pnt[*no_of_tp].tap_point =
-					VSS_IVPCM_TAP_POINT_RX_DEFAULT;
-			tap_pnt[*no_of_tp].direction =
-					prtd->mixer_conf.rx.direction;
-			tap_pnt[*no_of_tp].sampling_rate =
-					prtd->mixer_conf.rx.sample_rate;
-			(*no_of_tp)++;
+			hpcm_set_tap_point(cmd, VSS_IVPCM_TAP_POINT_RX_DEFAULT,
+					   &prtd->mixer_conf.rx);
 		}
 	}
 
@@ -629,28 +642,17 @@ static int hpcm_start_vocpcm(char *pcm_id, struct hpcm_drv *prtd,
 		if (hpcm_all_dais_are_ready(prtd->mixer_conf.tx.direction,
 					    tp, HPCM_PREPARED)) {
 			pr_debug("%s: TX conditions met\n", __func__);
-			tap_pnt[*no_of_tp].tap_point =
-						VSS_IVPCM_TAP_POINT_TX_DEFAULT;
-			tap_pnt[*no_of_tp].direction =
-						prtd->mixer_conf.tx.direction;
-			tap_pnt[*no_of_tp].sampling_rate =
-						prtd->mixer_conf.tx.sample_rate;
-			(*no_of_tp)++;
+			hpcm_set_tap_point(cmd, VSS_IVPCM_TAP_POINT_TX_DEFAULT,
+					   &prtd->mixer_conf.tx);
 		}
 	}
 
-	if (*no_of_tp != no_of_tp_req && *no_of_tp > 2) {
-		pr_err("%s:: Invalid hpcm start request\n", __func__);
-		memset(&prtd->start_cmd, 0, sizeof(struct start_cmd));
-		return -EINVAL;
-	}
-
 	if ((prtd->mixer_conf.tx.enable || prtd->mixer_conf.rx.enable) &&
-	    *no_of_tp == no_of_tp_req) {
+	    cmd->no_of_tapoints == no_of_tp_req) {
 		voc_send_cvp_start_vocpcm(voc_get_session_id(sess_name),
-					  tap_pnt, *no_of_tp);
+					  cmd->tap_pnt, cmd->no_of_tapoints);
 		/* Reset the start command so that it is not called twice */
-		memset(&prtd->start_cmd, 0, sizeof(struct start_cmd));
+		memset(cmd, 0, sizeof(*cmd));
 	} else {
 		pr_debug("%s: required pcm handles not opened yet\n", __func__);
 	}
@@ -1022,7 +1024,6 @@ static struct snd_pcm_hw_constraint_list constraints_sample_rates = {
 
 static int msm_pcm_close(struct snd_soc_component *component, struct snd_pcm_substream *substream)
 {
-	int ret = 0;
 	struct list_head *ptr = NULL;
 	struct list_head *next = NULL;
 	struct hpcm_buf_node *buf_node = NULL;
@@ -1046,9 +1047,7 @@ static int msm_pcm_close(struct snd_soc_component *component, struct snd_pcm_sub
 
 	if (dai_data == NULL) {
 		pr_err("%s, dai_data is NULL\n", __func__);
-
-		ret = -EINVAL;
-		goto done;
+		return -EINVAL;
 	}
 
 	wake_up(&dai_data->queue_wait);
@@ -1102,7 +1101,7 @@ static int msm_pcm_close(struct snd_soc_component *component, struct snd_pcm_sub
 
 done:
 	mutex_unlock(&prtd->lock);
-	return ret;
+	return 0;
 }
 
 static int msm_pcm_playback_copy(struct snd_pcm_substream *substream, int a,
@@ -1398,6 +1397,10 @@ static int msm_pcm_hw_params(struct snd_soc_component *component,
 			 , __func__);
 	}
 
+	/* hw_params can come more than once, the buffer always has the full size */
+	if (dma_buf->area)
+		goto set_buffer;
+
 	dma_buf->dev.type = SNDRV_DMA_TYPE_DEV;
 	dma_buf->dev.dev = substream->pcm->card->dev;
 	dma_buf->private_data = NULL;
@@ -1418,6 +1421,7 @@ static int msm_pcm_hw_params(struct snd_soc_component *component,
 	hpcm_create_free_queue(dma_buf,
 		hpcm_get_dai_data(substream->pcm->id, prtd));
 
+set_buffer:
 	snd_pcm_set_runtime_buffer(substream, &substream->dma_buffer);
 
 done:

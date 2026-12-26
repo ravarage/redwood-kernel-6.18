@@ -1502,6 +1502,17 @@ static int msm_pcm_hw_params(struct snd_soc_component *component,
 		dir = IN;
 	else
 		dir = OUT;
+
+	/* q6asm keeps a buffer that exists already, whatever its size */
+	buf = prtd->audio_client->port[dir].buf;
+	if (buf && (buf[0].size != params_period_bytes(params) ||
+		    prtd->audio_client->port[dir].max_buf_cnt !=
+		    params_periods(params))) {
+		if (prtd->enabled)
+			return -EBUSY;
+		q6asm_audio_client_buf_free_contiguous(dir, prtd->audio_client);
+	}
+
 	ret = q6asm_audio_client_buf_alloc_contiguous(dir,
 			prtd->audio_client,
 			(params_buffer_bytes(params) / params_periods(params)),

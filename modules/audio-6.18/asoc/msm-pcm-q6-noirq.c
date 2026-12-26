@@ -322,6 +322,10 @@ static int msm_pcm_hw_params(struct snd_soc_component *component,
 					perf_mode :
 					LOW_LATENCY_PCM_MODE;
 
+	/* the buffer is shared with the DSP until close, its size is fixed */
+	if (prtd->enabled && params_buffer_bytes(params) != prtd->pcm_size)
+		return -EBUSY;
+
 	/* rate and channels are sent to audio driver */
 	prtd->samp_rate = params_rate(params);
 	prtd->channel_mode = params_channels(params);
@@ -335,7 +339,8 @@ static int msm_pcm_hw_params(struct snd_soc_component *component,
 			pdata->ch_map[soc_prtd->dai_link->id]->channel_map;
 	}
 
-	switch (runtime->format) {
+	/* runtime->format is only set after this callback */
+	switch (params_format(params)) {
 	case SNDRV_PCM_FORMAT_S24_LE:
 		bits_per_sample = 24;
 		sample_word_size = 32;
@@ -398,7 +403,7 @@ static int msm_pcm_hw_params(struct snd_soc_component *component,
 		return ret;
 	}
 
-	atomic_set(&prtd->out_count, runtime->periods);
+	atomic_set(&prtd->out_count, params_periods(params));
 	prtd->enabled = 1;
 	prtd->cmd_pending = 0;
 	prtd->cmd_interrupt = 0;
