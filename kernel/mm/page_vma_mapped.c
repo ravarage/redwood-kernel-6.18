@@ -281,12 +281,11 @@ restart:
 			/*
 			 * If PVMW_SYNC, take and drop THP pmd lock so that we
 			 * cannot return prematurely, while zap_huge_pmd() has
-			 * cleared *pmd but not decremented compound_mapcount().
+			 * cleared *pmd but not decremented compound_mapcount(),
+			 * or while try_get_and_clear_pmd() has cleared it and
+			 * the rmaps of the PTE table are not gone yet.
 			 */
-			if ((pvmw->flags & PVMW_SYNC) &&
-			    thp_vma_suitable_order(vma, pvmw->address,
-						   PMD_ORDER) &&
-			    (pvmw->nr_pages >= HPAGE_PMD_NR)) {
+			if (pvmw->flags & PVMW_SYNC) {
 				spinlock_t *ptl = pmd_lock(mm, pvmw->pmd);
 
 				spin_unlock(ptl);

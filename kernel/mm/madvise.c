@@ -1210,6 +1210,10 @@ static long madvise_guard_install(struct madvise_behavior *madv_behavior)
 {
 	struct vm_area_struct *vma = madv_behavior->vma;
 	struct madvise_behavior_range *range = &madv_behavior->range;
+	struct zap_details details = {
+		.even_cows = true,
+		.zap_flags = ZAP_FLAG_DROP_MARKER,
+	};
 	long err;
 	int i;
 
@@ -1264,10 +1268,12 @@ static long madvise_guard_install(struct madvise_behavior *madv_behavior)
 
 		/*
 		 * OK some of the range have non-guard pages mapped, zap
-		 * them. This leaves existing guard pages in place.
+		 * them. This also drops any PTE markers in the range,
+		 * including existing guard markers, which we reinstall on
+		 * the next attempt.
 		 */
 		zap_page_range_single(vma, range->start,
-				range->end - range->start, NULL);
+				range->end - range->start, &details);
 	}
 
 	/*
