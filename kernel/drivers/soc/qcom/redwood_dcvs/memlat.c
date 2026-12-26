@@ -81,7 +81,7 @@ struct cpu_stats {
 	bool				idle_sample;
 	ktime_t				sample_ts;
 	ktime_t				last_sample_ts;
-	spinlock_t			ctrs_lock;
+	raw_spinlock_t			ctrs_lock;
 	u32				freq_mhz;
 	u32				fe_stall_pct;
 	u32				be_stall_pct;
@@ -156,8 +156,8 @@ struct memlat_dev_data {
 	struct memlat_group		*groups[MAX_MEMLAT_GRPS];
 	int				num_grps;
 	int				num_inited_grps;
-	spinlock_t			fp_agg_lock;
-	spinlock_t			fp_commit_lock;
+	raw_spinlock_t			fp_agg_lock;
+	raw_spinlock_t			fp_commit_lock;
 	bool				fp_enabled;
 	bool				sampling_inited;
 	bool				sampling_enabled;
@@ -533,9 +533,9 @@ static void calculate_sampling_stats(void)
 	for_each_possible_cpu(cpu) {
 		stats = per_cpu(sampling_stats, cpu);
 		if (level == 0)
-			spin_lock(&stats->ctrs_lock);
+			raw_spin_lock(&stats->ctrs_lock);
 		else
-			spin_lock_nested(&stats->ctrs_lock, level);
+			raw_spin_lock_nested(&stats->ctrs_lock, level);
 		level++;
 	}
 
@@ -619,7 +619,7 @@ static void calculate_sampling_stats(void)
 
 	for_each_possible_cpu(cpu) {
 		stats = per_cpu(sampling_stats, cpu);
-		spin_unlock(&stats->ctrs_lock);
+		raw_spin_unlock(&stats->ctrs_lock);
 	}
 	local_irq_restore(flags);
 }
@@ -722,7 +722,7 @@ static void update_memlat_fp_vote(int cpu, u32 *fp_freqs)
 		return;
 
 	local_irq_save(flags);
-	spin_lock(&memlat_data->fp_agg_lock);
+	raw_spin_lock(&memlat_data->fp_agg_lock);
 	for (grp = 0; grp < MAX_MEMLAT_GRPS; grp++) {
 		memlat_grp = memlat_data->groups[grp];
 		if (!memlat_grp || !memlat_grp->fp_voting_enabled)
@@ -738,19 +738,19 @@ static void update_memlat_fp_vote(int cpu, u32 *fp_freqs)
 	}
 
 	if (!commit_mask) {
-		spin_unlock(&memlat_data->fp_agg_lock);
+		raw_spin_unlock(&memlat_data->fp_agg_lock);
 		local_irq_restore(flags);
 		return;
 	}
 
-	spin_lock_nested(&memlat_data->fp_commit_lock, SINGLE_DEPTH_NESTING);
+	raw_spin_lock_nested(&memlat_data->fp_commit_lock, SINGLE_DEPTH_NESTING);
 	for (grp = 0; grp < MAX_MEMLAT_GRPS; grp++) {
 		if (!(commit_mask & BIT(grp)))
 			continue;
 		memlat_grp = memlat_data->groups[grp];
 		memlat_grp->fp_freq = max_freqs[grp];
 	}
-	spin_unlock(&memlat_data->fp_agg_lock);
+	raw_spin_unlock(&memlat_data->fp_agg_lock);
 
 	for (grp = 0; grp < MAX_MEMLAT_GRPS; grp++) {
 		if (!(commit_mask & BIT(grp)))
@@ -762,7 +762,7 @@ static void update_memlat_fp_vote(int cpu, u32 *fp_freqs)
 							DCVS_FAST_PATH);
 	if (ret < 0)
 		pr_err("error updating qcom dcvs fp: %d\n", ret);
-	spin_unlock(&memlat_data->fp_commit_lock);
+	raw_spin_unlock(&memlat_data->fp_commit_lock);
 	local_irq_restore(flags);
 }
 
@@ -893,11 +893,11 @@ static void memlat_pmu_idle_cb(struct qcom_pmu_data *data, int cpu, int state)
 	if (unlikely(!memlat_data->inited))
 		return;
 
-	spin_lock_irqsave(&stats->ctrs_lock, flags);
+	raw_spin_lock_irqsave(&stats->ctrs_lock, flags);
 	memcpy(&stats->raw_ctrs, data, sizeof(*data));
 	process_raw_ctrs(stats);
 	stats->idle_sample = true;
-	spin_unlock_irqrestore(&stats->ctrs_lock, flags);
+	raw_spin_unlock_irqrestore(&stats->ctrs_lock, flags);
 }
 
 static struct qcom_pmu_notif_node memlat_idle_notif = {
@@ -915,7 +915,7 @@ static void memlat_sched_tick_cb(void *unused, struct rq *rq)
 	if (unlikely(!memlat_data->inited))
 		return;
 
-	spin_lock_irqsave(&stats->ctrs_lock, flags);
+	raw_spin_lock_irqsave(&stats->ctrs_lock, flags);
 	delta_ns = now - stats->last_sample_ts + HALF_TICK_NS;
 	if (delta_ns < ms_to_ktime(memlat_data->sample_ms))
 		goto out;
@@ -930,7 +930,7 @@ static void memlat_sched_tick_cb(void *unused, struct rq *rq)
 	process_raw_ctrs(stats);
 
 out:
-	spin_unlock_irqrestore(&stats->ctrs_lock, flags);
+	raw_spin_unlock_irqrestore(&stats->ctrs_lock, flags);
 }
 
 static int get_mask_from_pdev(struct platform_device *pdev, cpumask_t *mask)
@@ -1048,7 +1048,7 @@ static int memlat_sampling_enable(void)
 		if (!stats)
 			return -ENOMEM;
 		per_cpu(sampling_stats, cpu) = stats;
-		spin_lock_init(&stats->ctrs_lock);
+		raw_spin_lock_init(&stats->ctrs_lock);
 	}
 
 	register_trace_android_vh_scheduler_tick(memlat_sched_tick_cb, NULL);
@@ -1316,8 +1316,8 @@ static int memlat_grp_probe(struct platform_device *pdev)
 	memlat_data->num_inited_grps++;
 	memlat_data->groups[hw_type] = memlat_grp;
 	if (!memlat_data->fp_enabled && should_enable_memlat_fp()) {
-		spin_lock_init(&memlat_data->fp_agg_lock);
-		spin_lock_init(&memlat_data->fp_commit_lock);
+		raw_spin_lock_init(&memlat_data->fp_agg_lock);
+		raw_spin_lock_init(&memlat_data->fp_commit_lock);
 		memlat_data->fp_enabled = true;
 	}
 	mutex_unlock(&memlat_lock);

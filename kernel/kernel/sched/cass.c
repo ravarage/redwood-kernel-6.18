@@ -211,6 +211,9 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 	bool has_idle = false;
 	int cidx = 0, cpu, prev_llc_id;
 
+	/* For sd_llc and idle_get_state() */
+	guard(rcu)();
+
 	/*
 	 * Get the utilization and uclamp minimum threshold for this task. Note
 	 * that RT tasks don't have per-entity load tracking.
@@ -221,9 +224,8 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 	/*
 	 * When the LLC spans all CPUs (e.g. DynamIQ), every candidate shares
 	 * the cache with prev_cpu and the comparison can never produce a winner.
-	 * When sched domains are torn down, sd_llc_id holds stale values. We
-	 * identify this by making sd_llc RCU-safe. There is no need of rcu_read_lock()
-	 * here since this is a non-preemptible context.
+	 * When sched domains are torn down, sd_llc_id holds stale values and
+	 * sd_llc is NULL.
 	 *
 	 * In such scenarios, set prev_llc_id to -1 so that cass_cpu_better() skips
 	 * the check entirely, avoiding unnecessary per_cpu() reads in the hot-path.
@@ -235,10 +237,7 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		prev_llc_id = per_cpu(sd_llc_id, prev_cpu);
 
 	/*
-	 * Find the best CPU to wake @p on. Although idle_get_state() requires
-	 * an RCU read lock, an RCU read lock isn't needed because we're not
-	 * preemptible and RCU-sched is unified with normal RCU. Therefore,
-	 * non-preemptible contexts are implicitly RCU-safe.
+	 * Find the best CPU to wake @p on.
 	 *
 	 * Note: @curr->cpu must be initialized before this loop ends. This is
 	 * necessary to ensure @best->cpu contains a valid CPU upon returning;

@@ -49,7 +49,7 @@ struct cpu_data {
 	struct event_data	events[MAX_PMU_EVS];
 	u32			num_evs;
 	atomic_t		read_cnt;
-	spinlock_t		read_lock;
+	raw_spinlock_t		read_lock;
 };
 
 static DEFINE_PER_CPU(struct cpu_data *, cpu_ev_data);
@@ -57,7 +57,7 @@ static bool qcom_pmu_inited;
 static bool pmu_long_counter;
 static int cpuhp_state;
 static LIST_HEAD(idle_notif_list);
-static DEFINE_SPINLOCK(idle_list_lock);
+static DEFINE_RAW_SPINLOCK(idle_list_lock);
 static struct kobject pmu_kobj;
 static bool pmu_counters_enabled = true;
 static bool llcc_ignore_setup;
@@ -227,14 +227,14 @@ static int __qcom_pmu_read(int cpu, u32 event_id, u64 *pmu_data, bool local)
 	if (i == cpu_data->num_evs)
 		return -ENOENT;
 
-	spin_lock_irqsave(&cpu_data->read_lock, flags);
+	raw_spin_lock_irqsave(&cpu_data->read_lock, flags);
 	if (cpu_data->is_hp || cpu_data->is_idle || cpu_data->is_pc) {
-		spin_unlock_irqrestore(&cpu_data->read_lock, flags);
+		raw_spin_unlock_irqrestore(&cpu_data->read_lock, flags);
 		*pmu_data = event->cached_count;
 		return 0;
 	}
 	atomic_inc(&cpu_data->read_cnt);
-	spin_unlock_irqrestore(&cpu_data->read_lock, flags);
+	raw_spin_unlock_irqrestore(&cpu_data->read_lock, flags);
 	*pmu_data = read_event(event, local);
 	atomic_dec(&cpu_data->read_cnt);
 
@@ -256,12 +256,12 @@ static int __qcom_pmu_read_all(int cpu, struct qcom_pmu_data *data, bool local)
 		return -EINVAL;
 
 	cpu_data = per_cpu(cpu_ev_data, cpu);
-	spin_lock_irqsave(&cpu_data->read_lock, flags);
+	raw_spin_lock_irqsave(&cpu_data->read_lock, flags);
 	if (cpu_data->is_hp || cpu_data->is_idle || cpu_data->is_pc)
 		use_cache = true;
 	else
 		atomic_inc(&cpu_data->read_cnt);
-	spin_unlock_irqrestore(&cpu_data->read_lock, flags);
+	raw_spin_unlock_irqrestore(&cpu_data->read_lock, flags);
 
 	for (i = 0; i < cpu_data->num_evs; i++) {
 		event = &cpu_data->events[i];
@@ -348,13 +348,13 @@ int qcom_pmu_idle_register(struct qcom_pmu_notif_node *idle_node)
 	if (!idle_node || !idle_node->idle_cb)
 		return -EINVAL;
 
-	spin_lock(&idle_list_lock);
+	raw_spin_lock(&idle_list_lock);
 	list_for_each_entry(tmp_node, &idle_notif_list, node)
 		if (tmp_node->idle_cb == idle_node->idle_cb)
 			goto out;
 	list_add_tail(&idle_node->node, &idle_notif_list);
 out:
-	spin_unlock(&idle_list_lock);
+	raw_spin_unlock(&idle_list_lock);
 	return 0;
 }
 EXPORT_SYMBOL_GPL(qcom_pmu_idle_register);
@@ -367,7 +367,7 @@ int qcom_pmu_idle_unregister(struct qcom_pmu_notif_node *idle_node)
 	if (!idle_node || !idle_node->idle_cb)
 		return ret;
 
-	spin_lock(&idle_list_lock);
+	raw_spin_lock(&idle_list_lock);
 	list_for_each_entry(tmp_node, &idle_notif_list, node) {
 		if (tmp_node->idle_cb == idle_node->idle_cb) {
 			list_del(&tmp_node->node);
@@ -375,7 +375,7 @@ int qcom_pmu_idle_unregister(struct qcom_pmu_notif_node *idle_node)
 			break;
 		}
 	}
-	spin_unlock(&idle_list_lock);
+	raw_spin_unlock(&idle_list_lock);
 	return ret;
 }
 EXPORT_SYMBOL_GPL(qcom_pmu_idle_unregister);
@@ -390,14 +390,14 @@ static void qcom_pmu_idle_enter_notif(void *unused, int *state,
 	int i, cnt = 0;
 	unsigned long flags;
 
-	spin_lock_irqsave(&cpu_data->read_lock, flags);
+	raw_spin_lock_irqsave(&cpu_data->read_lock, flags);
 	if (cpu_data->is_idle || cpu_data->is_hp || cpu_data->is_pc) {
-		spin_unlock_irqrestore(&cpu_data->read_lock, flags);
+		raw_spin_unlock_irqrestore(&cpu_data->read_lock, flags);
 		return;
 	}
 	cpu_data->is_idle = true;
 	atomic_inc(&cpu_data->read_cnt);
-	spin_unlock_irqrestore(&cpu_data->read_lock, flags);
+	raw_spin_unlock_irqrestore(&cpu_data->read_lock, flags);
 	for (i = 0; i < cpu_data->num_evs; i++) {
 		ev = &cpu_data->events[i];
 		if (!is_event_valid(ev))
@@ -411,10 +411,10 @@ static void qcom_pmu_idle_enter_notif(void *unused, int *state,
 	pmu_data.num_evs = cnt;
 
 	/* send snapshot of pmu data to all registered idle clients */
-	spin_lock_irqsave(&idle_list_lock, flags);
+	raw_spin_lock_irqsave(&idle_list_lock, flags);
 	list_for_each_entry(idle_node, &idle_notif_list, node)
 		idle_node->idle_cb(&pmu_data, dev->cpu, *state);
-	spin_unlock_irqrestore(&idle_list_lock, flags);
+	raw_spin_unlock_irqrestore(&idle_list_lock, flags);
 }
 
 static void qcom_pmu_idle_exit_notif(void *unused, int state,
@@ -423,9 +423,9 @@ static void qcom_pmu_idle_exit_notif(void *unused, int state,
 	struct cpu_data *cpu_data = per_cpu(cpu_ev_data, dev->cpu);
 	unsigned long flags;
 
-	spin_lock_irqsave(&cpu_data->read_lock, flags);
+	raw_spin_lock_irqsave(&cpu_data->read_lock, flags);
 	cpu_data->is_idle = false;
-	spin_unlock_irqrestore(&cpu_data->read_lock, flags);
+	raw_spin_unlock_irqrestore(&cpu_data->read_lock, flags);
 }
 
 /* Between CPU_PM_ENTER and CPU_PM_EXIT readers get the cached counts. */
@@ -435,7 +435,7 @@ static int memlat_pm_notif(struct notifier_block *nb, unsigned long action,
 	struct cpu_data *cpu_data = per_cpu(cpu_ev_data, smp_processor_id());
 	unsigned long flags;
 
-	spin_lock_irqsave(&cpu_data->read_lock, flags);
+	raw_spin_lock_irqsave(&cpu_data->read_lock, flags);
 	/* Leave a cpu that is going down alone */
 	if (!cpu_data->is_hp) {
 		if (action == CPU_PM_ENTER)
@@ -443,7 +443,7 @@ static int memlat_pm_notif(struct notifier_block *nb, unsigned long action,
 		else if (action == CPU_PM_ENTER_FAILED || action == CPU_PM_EXIT)
 			cpu_data->is_pc = false;
 	}
-	spin_unlock_irqrestore(&cpu_data->read_lock, flags);
+	raw_spin_unlock_irqrestore(&cpu_data->read_lock, flags);
 
 	return NOTIFY_OK;
 }
@@ -477,9 +477,9 @@ static int qcom_pmu_hotplug_coming_up(unsigned int cpu)
 		}
 	}
 
-	spin_lock_irqsave(&cpu_data->read_lock, flags);
+	raw_spin_lock_irqsave(&cpu_data->read_lock, flags);
 	cpu_data->is_hp = false;
-	spin_unlock_irqrestore(&cpu_data->read_lock, flags);
+	raw_spin_unlock_irqrestore(&cpu_data->read_lock, flags);
 out:
 	kfree(attr);
 	return 0;
@@ -495,9 +495,9 @@ static int qcom_pmu_hotplug_going_down(unsigned int cpu)
 	if (!qcom_pmu_inited)
 		return 0;
 
-	spin_lock_irqsave(&cpu_data->read_lock, flags);
+	raw_spin_lock_irqsave(&cpu_data->read_lock, flags);
 	cpu_data->is_hp = true;
-	spin_unlock_irqrestore(&cpu_data->read_lock, flags);
+	raw_spin_unlock_irqrestore(&cpu_data->read_lock, flags);
 	while (atomic_read(&cpu_data->read_cnt) > 0)
 		udelay(10);
 	for (i = 0; i < cpu_data->num_evs; i++) {
@@ -561,11 +561,11 @@ static void delete_events(void)
 	cpu_pm_unregister_notifier(&memlat_event_pm_nb);
 	for_each_possible_cpu(cpu) {
 		cpu_data = per_cpu(cpu_ev_data, cpu);
-		spin_lock_irqsave(&cpu_data->read_lock, flags);
+		raw_spin_lock_irqsave(&cpu_data->read_lock, flags);
 		cpu_data->is_hp = true;
 		cpu_data->is_idle = true;
 		cpu_data->is_pc = true;
-		spin_unlock_irqrestore(&cpu_data->read_lock, flags);
+		raw_spin_unlock_irqrestore(&cpu_data->read_lock, flags);
 	}
 
 	for_each_possible_cpu(cpu) {
@@ -625,11 +625,11 @@ static int setup_events(void)
 					ret = 0;
 			}
 		}
-		spin_lock_irqsave(&cpu_data->read_lock, flags);
+		raw_spin_lock_irqsave(&cpu_data->read_lock, flags);
 		cpu_data->is_hp = !cpumask_test_cpu(cpu, cpu_online_mask);
 		cpu_data->is_idle = false;
 		cpu_data->is_pc = false;
-		spin_unlock_irqrestore(&cpu_data->read_lock, flags);
+		raw_spin_unlock_irqrestore(&cpu_data->read_lock, flags);
 	}
 
 	cpuhp_state = qcom_pmu_cpu_hp_init();
@@ -843,7 +843,7 @@ static int qcom_pmu_driver_probe(struct platform_device *pdev)
 		if (!cpu_data)
 			return -ENOMEM;
 
-		spin_lock_init(&cpu_data->read_lock);
+		raw_spin_lock_init(&cpu_data->read_lock);
 		atomic_set(&cpu_data->read_cnt, 0);
 		per_cpu(cpu_ev_data, cpu) = cpu_data;
 	}

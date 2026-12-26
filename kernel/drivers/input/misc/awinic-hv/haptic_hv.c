@@ -797,6 +797,7 @@ static int input_upload_effect(struct input_dev *dev, struct ff_effect *effect,
 		break;
 	default:
 		aw_err("Unsupported effect type: %d", effect->type);
+		ret = -EINVAL;
 		break;
 	}
 
@@ -886,9 +887,6 @@ static int input_framework_init(struct aw_haptic *aw_haptic)
 	input_dev->ff->playback = input_playback;
 	input_dev->ff->erase = input_erase;
 	input_dev->ff->set_gain = input_set_gain;
-	INIT_WORK(&aw_haptic->gain_work, input_gain_work_routine);
-	INIT_WORK(&aw_haptic->stop_work, input_stop_work_routine);
-	INIT_WORK(&aw_haptic->input_vib_work, input_vib_work_routine);
 	ret = input_register_device(input_dev);
 	if (ret < 0) {
 		aw_err("register input device failed, rc=%d\n", ret);
@@ -1206,14 +1204,6 @@ static void ram_work_routine(struct work_struct *work)
 	struct aw_haptic *aw_haptic = container_of(work, struct aw_haptic, ram_work.work);
 
 	ram_update(aw_haptic);
-}
-
-static void ram_work_init(struct aw_haptic *aw_haptic)
-{
-	int ram_timer_val = AW_RAM_WORK_DELAY_INTERVAL;
-
-	INIT_DELAYED_WORK(&aw_haptic->ram_work, ram_work_routine);
-	schedule_delayed_work(&aw_haptic->ram_work, msecs_to_jiffies(ram_timer_val));
 }
 
 /*****************************************************
@@ -2431,40 +2421,36 @@ static struct attribute_group vibrator_attribute_group = {
 	.attrs = vibrator_attributes
 };
 
-static int vibrator_init(struct aw_haptic *aw_haptic)
+/* everything the interrupt, sysfs and input handlers use */
+static void software_init(struct aw_haptic *aw_haptic)
 {
-	int ret = 0;
+	struct aw_haptic_audio *audio = &aw_haptic->haptic_audio;
 
-	ret = sysfs_create_group(&aw_haptic->i2c->dev.kobj, &vibrator_attribute_group);
-	if (ret < 0) {
-		aw_err("error creating sysfs attr files");
-		return ret;
-	}
+	mutex_init(&aw_haptic->lock);
+	mutex_init(&aw_haptic->rtp_lock);
+	sema_init(&aw_haptic->sema, 1);
 	hrtimer_setup(&aw_haptic->timer, vibrator_timer_func, CLOCK_MONOTONIC,
 		      HRTIMER_MODE_REL);
 	INIT_WORK(&aw_haptic->vibrator_work, vibrator_work_routine);
 	INIT_WORK(&aw_haptic->rtp_work, rtp_work_routine);
-	mutex_init(&aw_haptic->lock);
-	mutex_init(&aw_haptic->rtp_lock);
-	sema_init(&aw_haptic->sema, 1);
+	INIT_WORK(&aw_haptic->gain_work, input_gain_work_routine);
+	INIT_WORK(&aw_haptic->stop_work, input_stop_work_routine);
+	INIT_WORK(&aw_haptic->input_vib_work, input_vib_work_routine);
+	INIT_DELAYED_WORK(&aw_haptic->ram_work, ram_work_routine);
 
-	return 0;
+	audio->delay_val = 1;
+	audio->timer_val = 21318;
+	mutex_init(&audio->lock);
+	INIT_LIST_HEAD(&audio->ctr_list);
+	INIT_LIST_HEAD(&audio->list);
+	hrtimer_setup(&audio->timer, audio_timer_func, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+	INIT_WORK(&audio->work, audio_work_routine);
+
+	aw_haptic->rtp_num = ARRAY_SIZE(aw_rtp_name);
 }
 
 static void haptic_init(struct aw_haptic *aw_haptic)
 {
-	/* haptic audio */
-	aw_haptic->haptic_audio.delay_val = 1;
-	aw_haptic->haptic_audio.timer_val = 21318;
-	aw_haptic->rtp_num = sizeof(aw_rtp_name) / sizeof(*aw_rtp_name);
-	INIT_LIST_HEAD(&(aw_haptic->haptic_audio.ctr_list));
-	hrtimer_setup(&aw_haptic->haptic_audio.timer, audio_timer_func,
-		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	INIT_WORK(&aw_haptic->haptic_audio.work, audio_work_routine);
-	mutex_init(&aw_haptic->haptic_audio.lock);
-	INIT_LIST_HEAD(&(aw_haptic->haptic_audio.list));
-
-	/* haptic init */
 	mutex_lock(&aw_haptic->lock);
 	aw_haptic->bullet_nr = 0;
 	aw_haptic->gun_type = 0xff;
@@ -2516,9 +2502,7 @@ static int aw_i2c_probe(struct i2c_client *i2c)
 		aw_haptic->irq_gpio = -1;
 	}
 
-	ret = input_framework_init(aw_haptic);
-	if (ret < 0)
-		return ret;
+	software_init(aw_haptic);
 
 	aw_haptic->pinctrl = devm_pinctrl_get(&i2c->dev);
 	if (IS_ERR(aw_haptic->pinctrl)) {
@@ -2582,15 +2566,21 @@ static int aw_i2c_probe(struct i2c_client *i2c)
 		return ret;
 	}
 
-	vibrator_init(aw_haptic);
 	haptic_init(aw_haptic);
 	aw_haptic->work_queue = create_singlethread_workqueue("aw_haptic_vibrator_work_queue");
 	if (!aw_haptic->work_queue) {
 		aw_err("Error creating aw_haptic_vibrator_work_queue");
 		return -ENOMEM;
 	}
+	ret = input_framework_init(aw_haptic);
+	if (ret < 0) {
+		destroy_workqueue(aw_haptic->work_queue);
+		return ret;
+	}
+	if (sysfs_create_group(&i2c->dev.kobj, &vibrator_attribute_group))
+		aw_err("error creating sysfs attr files");
 	aw_haptic->func->creat_node(aw_haptic);
-	ram_work_init(aw_haptic);
+	schedule_delayed_work(&aw_haptic->ram_work, msecs_to_jiffies(AW_RAM_WORK_DELAY_INTERVAL));
 	aw_info("probe completed successfully!");
 
 	return 0;
@@ -2600,22 +2590,20 @@ static void aw_remove(struct i2c_client *i2c)
 {
 	struct aw_haptic *aw_haptic = i2c_get_clientdata(i2c);
 
-	cancel_work_sync(&aw_haptic->gain_work);
-	cancel_work_sync(&aw_haptic->input_vib_work);
 	input_unregister_device(aw_haptic->input_dev);
-	input_ff_destroy(aw_haptic->input_dev);
+	sysfs_remove_group(&i2c->dev.kobj, &vibrator_attribute_group);
 	cancel_delayed_work_sync(&aw_haptic->ram_work);
-	cancel_work_sync(&aw_haptic->haptic_audio.work);
+	if (!(aw_haptic->flags & AW_FLAG_SKIP_INTERRUPTS))
+		devm_free_irq(&i2c->dev, gpio_to_irq(aw_haptic->irq_gpio), aw_haptic);
+	/* a work starts the timer and the timer queues a work */
+	flush_workqueue(aw_haptic->work_queue);
 	hrtimer_cancel(&aw_haptic->haptic_audio.timer);
-	cancel_work_sync(&aw_haptic->rtp_work);
-	cancel_work_sync(&aw_haptic->vibrator_work);
 	hrtimer_cancel(&aw_haptic->timer);
+	destroy_workqueue(aw_haptic->work_queue);
+	vfree(aw_haptic->aw_rtp);
 	mutex_destroy(&aw_haptic->lock);
 	mutex_destroy(&aw_haptic->rtp_lock);
 	mutex_destroy(&aw_haptic->haptic_audio.lock);
-	destroy_workqueue(aw_haptic->work_queue);
-	devm_free_irq(&i2c->dev, gpio_to_irq(aw_haptic->irq_gpio), aw_haptic);
-
 }
 
 static int aw_i2c_suspend(struct device *dev)

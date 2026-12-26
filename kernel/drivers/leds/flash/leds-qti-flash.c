@@ -824,6 +824,14 @@ static void qti_flash_led_switch_brightness_set(
 
 	snode = container_of(led_cdev, struct flash_switch_data, cdev);
 
+	if (!state) {
+		/* A timed flash must not fire, or end, after it was switched off */
+		hrtimer_cancel(&snode->on_timer);
+		hrtimer_cancel(&snode->off_timer);
+		snode->on_time_ms = 0;
+		snode->off_time_ms = 0;
+	}
+
 	if (snode->enabled == state) {
 		pr_debug("Switch  is already %s!\n",
 			state ? "enabled" : "disabled");
