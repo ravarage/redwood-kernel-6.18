@@ -190,15 +190,7 @@ static void redwood_replay_fn(struct irq_work *work)
 		if (!desc)
 			continue;
 		guard(raw_spinlock)(&desc->lock);
-		if (!desc->action || irqd_irq_inprogress(&desc->irq_data))
-			continue;
-		/* disabled: keep it, enable_irq() runs it through irq_replay(), not the GIC */
-		if (irqd_irq_disabled(&desc->irq_data)) {
-			desc->istate |= IRQS_PENDING;
-			continue;
-		}
-		kstat_incr_irqs_this_cpu(desc);
-		handle_irq_event(desc);
+		irq_replay_desc(desc);
 	}
 }
 

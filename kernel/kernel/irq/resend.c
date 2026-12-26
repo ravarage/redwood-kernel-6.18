@@ -103,15 +103,7 @@ static void irq_replay_edges(struct irq_work *work)
 
 		scoped_guard(raw_spinlock, &desc->lock) {
 			desc->istate &= ~IRQS_REPLAY;
-			if (irqd_is_wakeup_armed(&desc->irq_data)) {
-				irq_pm_handle_wakeup(desc);
-			} else if (irqd_irq_disabled(&desc->irq_data)) {
-				/* disabled again: keep it for the next enable */
-				desc->istate |= IRQS_PENDING;
-			} else if (desc->action && !irqd_irq_inprogress(&desc->irq_data)) {
-				kstat_incr_irqs_this_cpu(desc);
-				handle_irq_event(desc);
-			}
+			irq_replay_desc(desc);
 		}
 
 		raw_spin_lock(&irq_resend_lock);
@@ -168,6 +160,37 @@ static int try_retrigger(struct irq_desc *desc)
 #else
 	return 0;
 #endif
+}
+
+/*
+ * Run the handlers of a latched edge interrupt in place of its flow handler.
+ * Called in hard interrupt context with desc->lock held.
+ */
+void irq_replay_desc(struct irq_desc *desc)
+{
+	if (irqd_is_wakeup_armed(&desc->irq_data)) {
+		irq_pm_handle_wakeup(desc);
+		return;
+	}
+
+	/* disabled: the next enable replays it; in progress: that handler runs once more */
+	if (irqd_irq_disabled(&desc->irq_data) || irqd_irq_inprogress(&desc->irq_data)) {
+		desc->istate |= IRQS_PENDING;
+		return;
+	}
+
+	if (!desc->action)
+		return;
+
+	/*
+	 * The interrupt is not active in the GIC, so the next edge can arrive on
+	 * another CPU while the handlers run here. Have it marked, not dropped.
+	 */
+	irqd_set_resend_when_in_progress(&desc->irq_data);
+	kstat_incr_irqs_this_cpu(desc);
+	handle_irq_event(desc);
+	if (desc->istate & IRQS_PENDING)
+		check_irq_resend(desc, false);
 }
 
 /*
