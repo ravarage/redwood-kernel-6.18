@@ -142,7 +142,8 @@ days of normal use from RAM boots. `docs/PHONE-TASKS.md` has the full list of ch
 | `/dev/msm_wma` and `/dev/msm_wmapro` exist; the audio module loads | All sound: the audio changes of #139 to #143 were only compiled and loaded, there is no DSP in QEMU |
 | Interrupts that arrive while a driver switches the line off and on, or while the phone suspends, and waking up by an alarm (`build/tools/irq-test`): #148 loses about 250 of 100,000, #149 none | The interrupts of the real chips after a long sleep |
 | Encryption below `/data` against openssl, and the guard of the F2FS superblocks (`build/tools/dmkey-test`) | The same with the crypto engine of the UFS controller |
-| Graphics and TrustZone buffers through `/dev/ion` (`build/tools/ion-test`): zeroed, right size, no leaks, wrong arguments | Caches, and secure buffers for protected video |
+| Graphics and TrustZone buffers through `/dev/ion` (`build/tools/ion-test`): zeroed, right size, no leaks, wrong arguments | Caches |
+| Protected video buffers and SMMU page tables (`build/tools/secure-test`), with a module that plays the firmware: owner of every page, no kernel access, nothing kept, failing firmware calls | The real TrustZone and the video hardware |
 | Battery and fast charge driver with a fake charger firmware (`build/tools/batt-test`): readings, heat, cold, swapped chargers, limits, lost answers, firmware restart, driver removed while in use | Battery module on the phone: real charging, cut-off and restart by temperature, suspend and battery life |
 
 ## Installing
