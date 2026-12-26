@@ -3821,8 +3821,11 @@ static void *__vmalloc_area_node(struct vm_struct *area, gfp_t gfp_mask,
 	do {
 		ret = vmap_pages_range(addr, addr + size, prot, area->pages,
 			page_shift);
-		if (nofail && (ret < 0))
+		if (nofail && (ret < 0)) {
+			/* Remove PTEs before next repeat. */
+			vunmap_range(addr, addr + size);
 			schedule_timeout_uninterruptible(1);
+		}
 	} while (nofail && (ret < 0));
 
 	if ((gfp_mask & (__GFP_FS | __GFP_IO)) == __GFP_IO)

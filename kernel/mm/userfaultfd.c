@@ -1971,8 +1971,11 @@ static void userfaultfd_clear_ptes(struct vm_area_struct *vma,
 		unsigned long start, unsigned long end)
 {
 	/* Reset ptes for the whole vma range if wr-protected */
-	if (userfaultfd_wp(vma))
+	if (userfaultfd_wp(vma)) {
+		/* keep uffd operations under the per-VMA lock away from the walk */
+		vma_start_write(vma);
 		uffd_wp_range(vma, start, end - start, false);
+	}
 }
 
 struct vm_area_struct *userfaultfd_clear_vma(struct vma_iterator *vmi,

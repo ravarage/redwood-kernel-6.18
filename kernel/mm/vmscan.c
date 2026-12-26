@@ -1466,11 +1466,15 @@ retry:
 
 			try_to_unmap(folio, flags);
 			/*
-			 * Flush deferred writable TLB entries before we could
-			 * drop the folio lock and others could start writeback.
+			 * Finish the deferred TLB flush while the folio is
+			 * locked, for clean folios too: as soon as it is
+			 * unlocked or out of the page or swap cache, a fault
+			 * can map a new folio while other CPUs still read
+			 * this one. Mainline (eccbd49e6cda) does it in batches.
+			 * On arm64 the TLBIs are out already, so this only
+			 * waits for them.
 			 */
-			if (folio_test_dirty(folio))
-				try_to_unmap_flush_dirty();
+			try_to_unmap_flush();
 			if (folio_mapped(folio)) {
 				stat->nr_unmap_fail += nr_pages;
 				if (!was_swapbacked &&
@@ -3438,7 +3442,8 @@ static bool positive_ctrl_err(struct ctrl_pos *sp, struct ctrl_pos *pv)
  ******************************************************************************/
 
 /* promote pages accessed through page tables */
-static int folio_update_gen(struct folio *folio, int gen, const vm_flags_t vm_flags)
+static int folio_update_gen(struct folio *folio, int gen, int *type,
+			    const vm_flags_t vm_flags)
 {
 	unsigned long new_flags, old_flags = READ_ONCE(folio->flags.f);
 
@@ -3464,6 +3469,8 @@ static int folio_update_gen(struct folio *folio, int gen, const vm_flags_t vm_fl
 		new_flags |= ((gen + 1UL) << LRU_GEN_PGOFF) | BIT(PG_workingset);
 	} while (!try_cmpxchg(&folio->flags.f, &old_flags, new_flags));
 
+	/* the type can change after the cmpxchg: use what it was then */
+	*type = !(old_flags & BIT(PG_swapbacked));
 	return ((old_flags & LRU_GEN_MASK) >> LRU_GEN_PGOFF) - 1;
 }
 
@@ -3498,9 +3505,8 @@ static int folio_inc_gen(struct lruvec *lruvec, struct folio *folio, bool reclai
 }
 
 static void update_batch_size(struct lru_gen_mm_walk *walk, struct folio *folio,
-			      int old_gen, int new_gen)
+			      int old_gen, int new_gen, int type)
 {
-	int type = folio_is_file_lru(folio);
 	int zone = folio_zonenum(folio);
 	int delta = folio_nr_pages(folio);
 
@@ -3689,7 +3695,7 @@ static bool suitable_to_scan(int total, int young)
 static void walk_update_folio(struct lru_gen_mm_walk *walk, struct vm_area_struct *vma,
 		struct folio *folio, int new_gen, bool dirty)
 {
-	int old_gen;
+	int old_gen, type;
 
 	if (!folio)
 		return;
@@ -3700,9 +3706,9 @@ static void walk_update_folio(struct lru_gen_mm_walk *walk, struct vm_area_struc
 		folio_mark_dirty(folio);
 
 	if (walk) {
-		old_gen = folio_update_gen(folio, new_gen, vma->vm_flags);
+		old_gen = folio_update_gen(folio, new_gen, &type, vma->vm_flags);
 		if (old_gen >= 0 && old_gen != new_gen)
-			update_batch_size(walk, folio, old_gen, new_gen);
+			update_batch_size(walk, folio, old_gen, new_gen, type);
 	} else if (lru_gen_set_refs(folio, vma->vm_flags)) {
 		old_gen = folio_lru_gen(folio);
 		if (old_gen >= 0 && old_gen != new_gen)
