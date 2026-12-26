@@ -1,4 +1,4 @@
-/* Second program for periph-test ("run.sh ... fuzz"): several processes write random values to every control file of our
+/* Second program for periph-test, dcvs-test (-DDCVS) and batt-test (-DBATT) ("run.sh ... fuzz"): several processes write random values to every control file of our
  * drivers and call their device nodes with random arguments, all at once. For a kernel built with debug.config: what
  * counts is that it reports nothing. Prints "ST END bad=<n>", n = processes that got stuck or were killed. */
 #include "nolibc.h"
@@ -6,6 +6,11 @@
 #include <linux/input.h>
 #include <linux/ioctl.h>
 #define NPROC 6
+#if defined(DCVS) || defined(BATT)
+#define PERIPH 0
+#else
+#define PERIPH 1
+#endif
 #ifndef SECS
 #define SECS 45
 #endif
@@ -116,31 +121,74 @@ static void nodes(int i)
 	}
 }
 
+static void put(const char *p, const char *v) { int f = open(p, O_WRONLY); if (f >= 0) { write(f, v, strlen(v)); close(f); } }
+static void load(const char *p, const char *arg) { int f = open(p, O_RDONLY | O_CLOEXEC); if (syscall(__NR_finit_module, f, arg, 0) < 0) say("ST BAD module %s\n", p); close(f); }
+
+/* what the hardware does meanwhile; 1 = nothing now */
+static int other(int i)
+{
+	char c[64];
+
+#ifdef DCVS
+	if (i || rnd(200)) return 1;
+	snprintf(c, 64, "/sys/devices/system/cpu/cpu%d/online", 1 + rnd(3)); put(c, rnd(2) ? "1" : "0");
+#elif defined(BATT)
+	static const char *w[] = { "online", "tbat", "tconn", "vbus", "ibus", "stubborn", "lose", "err", "delay", "state", "soc", "rm", "fcc", "notify", "notify", "restart", "mute" };
+	int n = rnd(17);
+
+	if (!i && !rnd(300)) {	/* driver out and in again */
+		syscall(__NR_delete_module, "qcom_battmgr", 0); load("/qcom_battmgr.ko", BATT);
+		put("/sys/module/qcom_battmgr/parameters/xm_auth_enable", "1"); put("/sys/module/qcom_battmgr/parameters/xm_fastchg_enable", "1");
+		return 0;
+	}
+	if (n > 14 && rnd(20)) return 1;
+	snprintf(c, 64, "%s %d", w[n], n == 0 || n == 5 || n == 7 ? (int)rnd(2) : n == 6 ? (int)rnd(200) : n == 8 ? (int)rnd(20) : n > 12 && n < 15 ? (int)(0x30 + rnd(0x55)) : n > 14 ? (int)rnd(30) : rnd(4) ? (int)rnd(600) : (int)rnd(0));
+	put("/proc/battfw", c); if (n == 16 || n == 6 || n == 7) { msleep(30); snprintf(c, 64, "%s 0", w[n]); put("/proc/battfw", c); }
+#else
+	snprintf(c, 64, rnd(2) ? "bcl %d" : "flash %d %d %d", rnd(8), rnd(50), rnd(50)); put("/proc/periph", c); (void)i;
+#endif
+	return 0;
+}
+
 static long now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec; }
 
 int main(void)
 {
+#ifdef DCVS
+	static const char *dirs[] = { "/sys/devices/system/cpu/bus_dcvs", "/sys/devices/system/cpu/pmu_lib", "/sys/module/redwood_dcvs" };
+#elif defined(BATT)
+	static const char *dirs[] = { "/sys/class/qcom-battery", "/sys/module/qcom_battmgr/parameters", "/sys/class/power_supply/battery", "/sys/class/power_supply/usb", "/sys/class/power_supply/qcom-battmgr-wls",
+		"/sys/class/thermal/cooling_device0", "/sys/class/thermal/thermal_zone0", "/sys/class/thermal/thermal_zone1", "/sys/class/thermal/thermal_zone2" };
+#else
 	static const char *dirs[] = { "/sys/bus/i2c/devices/0-005a", "/sys/bus/i2c/devices/0-0028", "/sys/class/leds/led:flash_0", "/sys/class/leds/led:torch_0", "/sys/class/leds/led:torch_1",
 		"/sys/class/leds/led:switch_0", "/sys/class/leds/led:switch_1", "/sys/class/leds/led:switch_2", "/sys/class/thermal/thermal_zone0", "/sys/class/thermal/thermal_zone1",
 		"/sys/class/thermal/cooling_device0", "/sys/kernel/debug/bcl_stats", "/sys/kernel/debug/bcl_0x4700_0", "/sys/kernel/debug/leds", "/sys/module/redwood_ion", "/sys/class/nfc/nq-nci" };
+#endif
 	int f, i, st, bad = 0, pid[NPROC];
 	char p[96], b[64];
 	long end, n;
 
 	mkdir("/proc", 0755); mkdir("/sys", 0755); mount("proc", "/proc", "proc", 0, 0); mount("sysfs", "/sys", "sysfs", 0, 0); mount("debugfs", "/sys/kernel/debug", "debugfs", 0, 0);
 	k = open("/dev/kmsg", O_WRONLY); if (k < 0) k = 1;
-	f = open("/periph_fake.ko", O_RDONLY); if (syscall(__NR_finit_module, f, "", 0) < 0) say("ST BAD module\n"); close(f);
-	msleep(9000);
+#ifdef DCVS
+	msleep(2000);
+#elif defined(BATT)
+	load("/batt_fake.ko", ""); load("/qcom_battmgr.ko", BATT); msleep(500);
+#else
+	load("/periph_fake.ko", ""); msleep(9000);
 	for (i = 0; i < 16; i++) { snprintf(p, 96, "/sys/class/input/event%d/device/name", i); if (get(p, b, 64) > 0 && !strncmp(b, "awinic", 6)) { snprintf(p, 96, "/sys/class/input/event%d/dev", i); node(p, "/dev/haptic"); } }
 	node("/sys/class/nfc/nq-nci/dev", "/dev/nq-nci"); node("/sys/class/misc/ion/dev", "/dev/ion");
-	for (i = 0; i < (int)(sizeof(dirs) / sizeof(*dirs)); i++) { f = npath; walk(dirs[i], 1); say("ST %s: %d files\n", dirs[i], npath - f); }
+#endif
+	for (i = 0; i < (int)(sizeof(dirs) / sizeof(*dirs)); i++) { f = npath; walk(dirs[i], 2); say("ST %s: %d files\n", dirs[i], npath - f); }
+#if PERIPH
 	for (i = 0; i < 3; i++) { static const char *d[] = { "/dev/ion", "/dev/nq-nci", "/dev/haptic" }; f = open(d[i], O_RDWR | O_NONBLOCK); if (f < 0) { say("ST BAD %s errno %d\n", d[i], errno); bad++; } else close(f); }
+#endif
 	end = now() + SECS;
 	for (i = 0; i < NPROC; i++) {
 		pid[i] = fork();
 		if (pid[i]) continue;
 		seed = 77777 * (i + 1) + SEED;
-		for (n = 0; now() < end; n++) if (i & 1) nodes(i / 2); else if (rnd(3)) files(); else { static char c[40]; snprintf(c, 40, rnd(2) ? "bcl %d" : "flash %d %d %d", rnd(8), rnd(50), rnd(50)); f = open("/proc/periph", O_WRONLY); write(f, c, strlen(c)); close(f); }
+		for (n = 0; now() < end; n++) if (PERIPH && (i & 1)) nodes(i / 2); else if (rnd(3) || other(i)) files();
 		say("ST process %d: %ld calls\n", i, n);
 		_exit(0);
 	}
