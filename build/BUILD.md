@@ -25,7 +25,13 @@ Boot image: `tools/pack-boot.py <boot image with the right ramdisk and DTB> <Ima
 Given the #118 kernel it reproduces the released #118 image exactly. `../kernel`'s own redwood `.dtb` is only the bring-up
 one; the full device tree is in the boot image.
 
-`tools/f2fs-test/` runs the F2FS crash test used for #130 (QEMU, f2fs-tools).
+`tools/f2fs-test/` runs the F2FS crash test and `tools/mm-test/` the memory stress test (both QEMU; the first needs
+f2fs-tools).
+
+Mainline fixes: #131 has 147, each listed with its mainline hash in the commit that adds it. Take a fix only if the
+commit in its `Fixes:` line is in this tree, look for later fixes or a revert of it in mainline, and run
+`check-modules.py` afterwards. Drivers that the phone loads as modules (display, GPU, sound, i2c/spi, touch, Bluetooth) do
+not change with the Image.
 
 # Older builds
 
