@@ -1171,6 +1171,12 @@ int snd_usb_lock_shutdown(struct snd_usb_audio *chip)
 	int err;
 
 	atomic_inc(&chip->usage_count);
+	/*
+	 * Order the usage_count increment before reading shutdown.
+	 * Pairs with atomic_inc_return(&chip->shutdown) in
+	 * __usb_audio_disconnect().
+	 */
+	smp_mb__after_atomic();
 	if (atomic_read(&chip->shutdown)) {
 		err = -EIO;
 		goto error;

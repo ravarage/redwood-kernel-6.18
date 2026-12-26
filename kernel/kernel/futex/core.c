@@ -1488,6 +1488,14 @@ static void futex_cleanup_end(struct task_struct *tsk)
 
 void futex_exit_release(struct task_struct *tsk)
 {
+	/*
+	 * Nothing can be attached to a task without a MM (kernel thread, user
+	 * mode helper before exec()), and nothing is left to clean up when an
+	 * exec() that already did it fails later on.
+	 */
+	if (tsk->futex_state != FUTEX_STATE_OK)
+		return;
+
 	futex_cleanup_begin(tsk);
 	futex_cleanup(tsk);
 	futex_cleanup_end(tsk);

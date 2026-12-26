@@ -192,8 +192,9 @@ static struct bio *blk_crypto_alloc_enc_bio(struct bio *bio_src,
 	else
 		gfp_mask = GFP_NOIO;
 
-	bio = bio_alloc_bioset(bio_src->bi_bdev, nr_segs, bio_src->bi_opf,
-			gfp_mask, &enc_bio_set);
+	bio = bio_alloc_bioset(bio_src->bi_bdev, nr_segs,
+			       bio_src->bi_opf & ~REQ_POLLED, gfp_mask,
+			       &enc_bio_set);
 	if (unlikely(!bio))
 		return NULL; /* GFP_NOWAIT failure.  Fall back to kworker. */
 	if (bio_flagged(bio_src, BIO_REMAPPED))
