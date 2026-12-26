@@ -34,7 +34,8 @@ one; the full device tree is in the boot image.
 inotify and guard page checks, `tools/dcvs-test/` the memory speed votes, `tools/compr-test/` the end of a compressed
 stream with a fake sound device, `tools/batt-test/` battery readings and fast charge (heat, cold, unplugging, limits, lost
 answers) with a fake charger firmware, and `tools/periph-test/` vibration, NFC, flash LED, the power key and the battery limiter with fake chips,
-and `tools/irq-test/` edge interrupts that must not get lost, all in QEMU. `run.sh ... <Image> fuzz <seed>` of
+and `tools/irq-test/` edge interrupts that must not get lost, `tools/dmkey-test/` the encryption below `/data`,
+`tools/ion-test/` the graphics buffers, all in QEMU. `run.sh ... <Image> fuzz <seed>` of
 `periph-test`, `dcvs-test` and `batt-test` throws random values at the same drivers (and the ION device) from six processes;
 use it with the debug kernel below. Given
 another Image as the last argument all but the first also run on an older kernel to compare.
@@ -44,7 +45,7 @@ The same tests on a kernel that checks every memory access and every lock (KASAN
 `make Image modules_prepare` in a second output directory, copy `vmlinux.symvers` there to `Module.symvers`, and give that
 directory to the tests. `f2fs-test` also needs its `virtio_pci` and `virtio_blk` modules.
 
-Mainline fixes: #149 has 201, each listed with its mainline hash in the commit that adds it. Take a fix only if the
+Mainline fixes: #150 has 201, each listed with its mainline hash in the commit that adds it. Take a fix only if the
 commit in its `Fixes:` line is in this tree, look for later fixes or a revert of it in mainline, and run
 `check-modules.py` afterwards. Drivers that the phone loads as modules (display, GPU, sound, i2c/spi, touch, Bluetooth) do
 not change with the Image.

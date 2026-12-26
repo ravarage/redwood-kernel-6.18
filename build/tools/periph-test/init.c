@@ -140,7 +140,7 @@ static void power_key(void)
 	hold(128); want("blocked", keys_seen(0), 0); hold(0); want("blocked", keys_seen(0), 0);
 	hold(64); want("volume works", keys_seen(1), 1); hold(0); want("volume works", keys_seen(1), 2);
 	/* the call ends while the ear still presses the key: no press, and the next one counts */
-	msleep(100); hold(128); want("unblock", put(block, "0"), 0); hold(0); want("rest of a blocked press", keys_seen(0), 0);
+	msleep(100); hold(128); want("blocked", keys_seen(0), 0); want("unblock", put(block, "0"), 0); hold(0); want("rest of a blocked press", keys_seen(0), 0);
 	msleep(100); hold(128); want("power again", keys_seen(0), 1);
 	/* held when the call starts: the release has to be seen */
 	put(block, "1"); hold(0); want("release in a call", keys_seen(0), 2); put(block, "0");

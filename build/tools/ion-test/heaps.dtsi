@@ -1,0 +1,13 @@
+/* the heaps of the phone (sm7325-redwood-qsee-probe.dtsi) */
+/ {
+	dma-heaps { compatible = "qcom,dma-heaps"; };
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		qseecom-region { compatible = "shared-dma-pool"; alignment = <0 0x400000>; size = <0 0x1400000>; xiaomi,qsee-cma-heap = "qseecom"; reusable; };
+		qseecom-ta-region { compatible = "shared-dma-pool"; alignment = <0 0x400000>; size = <0 0x1000000>; xiaomi,qsee-cma-heap = "qseecom-ta"; reusable; };
+	};
+};
