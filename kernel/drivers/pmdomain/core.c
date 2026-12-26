@@ -969,9 +969,6 @@ static void genpd_power_off(struct generic_pm_domain *genpd, bool one_dev_on,
 	 * The domain was on at boot and still need to stay on.
 	 * The domain has a subdomain being powered on.
 	 */
-	/* redwood 2026-11-15 diagnostic (boot171: cluster domain never tried to power off, Rejected 0) */
-	if (genpd->stay_on && genpd_is_cpu_domain(genpd) && genpd_status_on(genpd))
-		pr_info_once("genpd: %s power-off blocked by stay_on (sync_state not reached)\n", genpd->name);
 	if (!genpd_status_on(genpd) || genpd->prepared_count > 0 ||
 	    genpd_is_always_on(genpd) || genpd_is_rpm_always_on(genpd) ||
 	    genpd->stay_on || atomic_read(&genpd->sd_count) > 0)
@@ -3523,7 +3520,6 @@ void of_genpd_sync_state(struct device_node *np)
 	mutex_lock(&gpd_list_lock);
 	list_for_each_entry(genpd, &gpd_list, gpd_list_node) {
 		if (genpd->provider == of_fwnode_handle(np)) {
-			pr_info("genpd: sync_state for %s (stay_on cleared)\n", genpd->name);
 			genpd_lock(genpd);
 			genpd->stay_on = false;
 			genpd_power_off(genpd, false, 0);
@@ -3552,7 +3548,6 @@ static void genpd_provider_sync_state(struct device *dev)
 		break;
 
 	case GENPD_SYNC_STATE_SIMPLE:
-		pr_info("genpd: sync_state for %s (simple, stay_on cleared)\n", genpd->name);
 		genpd_lock(genpd);
 		genpd->stay_on = false;
 		genpd_power_off(genpd, false, 0);

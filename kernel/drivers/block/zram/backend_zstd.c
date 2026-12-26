@@ -64,10 +64,9 @@ static int zstd_setup_params(struct zcomp_params *params)
 
 	params->drv_data = zp;
 	/*
-	 * redwood 2026-11-25: level 1 by default, as the Vajra 5.4 kernel's
-	 * crypto zstd (ZSTD_DEF_LEVEL 1). zstd's default 3 costs noticeably
-	 * more CPU per swapped page for a small ratio gain; algorithm_params
-	 * can still select another level.
+	 * Level 1 by default, as crypto zstd uses (ZSTD_DEF_LEVEL). The zstd
+	 * default of 3 costs noticeably more CPU per swapped page for a small
+	 * gain in ratio. algorithm_params can still select another level.
 	 */
 	if (params->level == ZCOMP_PARAM_NOT_SET)
 		params->level = 1;

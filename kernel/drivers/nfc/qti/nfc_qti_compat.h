@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * redwood m4: bits the 5.4 QTI NFC driver got from out-of-tree headers that
+ * bits the 5.4 QTI NFC driver got from out-of-tree headers that
  * this kernel does not have (linux/nfcinfo.h, linux/ipc_logging.h).  Kept
  * local to the driver so nothing outside needs the QTI tree.
  */

@@ -2,11 +2,8 @@
 /*
  * Copyright (C) 2023-2025 Sultan Alsawaf <sultan@kerneltoast.com>.
  *
- * redwood 2026-11-25: ported from the Vajra 5.4 kernel (which carries an EEVDF
- * backport) to ACK android17-6.18. Vajra-only helpers are recreated below as
- * cass_choose_idle_cpu(), cass_min_freq_cap() and cass_fits_cpu(); 6.18 names
- * the thermal pressure average hw_load_avg() and uses the WF_EXEC/WF_FORK wake
- * flags (same bits as the sched-domain balance flags).
+ * Ported from a 5.4 kernel. cass_choose_idle_cpu(), cass_min_freq_cap() and
+ * cass_fits_cpu() replace helpers that do not exist here.
  */
 
 /**
@@ -45,14 +42,14 @@ struct cass_cpu_cand {
 
 #include <linux/cpufreq.h>
 
-/* Vajra choose_idle_cpu(): idle, or only SCHED_IDLE tasks queued (unless @p is SCHED_IDLE) */
+/* Idle, or only SCHED_IDLE tasks queued (unless @p is SCHED_IDLE) */
 static __always_inline int cass_choose_idle_cpu(int cpu, struct task_struct *p)
 {
 	return available_idle_cpu(cpu) ||
 	       (sched_idle_rq(cpu_rq(cpu)) && !task_has_idle_policy(p));
 }
 
-/* Vajra arch_scale_min_freq_capacity(): capacity at the policy's current minimum frequency */
+/* Capacity at the policy's current minimum frequency */
 static __always_inline unsigned long cass_min_freq_cap(int cpu)
 {
 	struct cpufreq_policy *policy = cpufreq_cpu_get_raw(cpu);
@@ -66,7 +63,7 @@ static __always_inline unsigned long cass_min_freq_cap(int cpu)
 	return arch_scale_cpu_capacity(cpu) * READ_ONCE(policy->min) / max;
 }
 
-/* Vajra fits_capacity(util, cpu): @util fits the CPU's original capacity with the usual margin */
+/* @util fits the CPU's original capacity with the usual margin */
 static __always_inline bool cass_fits_cpu(unsigned long util, int cpu)
 {
 	return fits_capacity(util, arch_scale_cpu_capacity(cpu));

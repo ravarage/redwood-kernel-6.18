@@ -255,9 +255,8 @@ void of_iommu_get_resv_regions(struct device *dev, struct list_head *list)
 
 				maps = of_translate_dma_region(np, maps, &iova, &length);
 				/*
-				 * redwood: translation fails (NULL) when a parent bus has
-				 * #size-cells = <0> (boot37: audio ION node under the APR bus).
-				 * Mainline then loops on a NULL pointer and oopses.
+				 * Translation fails when a parent bus has
+				 * #size-cells = <0>.
 				 */
 				if (!maps) {
 					dev_warn(dev, "Cannot translate iommu-addresses of %pOF\n",

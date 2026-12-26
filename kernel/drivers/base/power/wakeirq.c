@@ -6,8 +6,6 @@
 #include <linux/slab.h>
 #include <linux/pm_runtime.h>
 #include <linux/pm_wakeirq.h>
-#include <linux/pstore.h>
-#include <linux/kernel.h>
 
 #include "power.h"
 
@@ -322,13 +320,7 @@ void dev_pm_disable_wake_irq_check(struct device *dev, bool cond_disable)
 
 	if (wirq->status & WAKE_IRQ_DEDICATED_MANAGED) {
 		wirq->status &= ~WAKE_IRQ_DEDICATED_ENABLED;
-		if (pmring_in_window())
-			pmring_log("DIS_CHK+ irq=%d dev=%s drv=%s", wirq->irq,
-				   dev_name(dev), dev_driver_string(dev));
 		disable_irq_nosync(wirq->irq);
-		if (pmring_in_window())
-			pmring_log("DIS_CHK- irq=%d dev=%s", wirq->irq,
-				   dev_name(dev));
 	}
 }
 
@@ -390,23 +382,10 @@ void dev_pm_disarm_wake_irq(struct wake_irq *wirq)
 		return;
 
 	if (device_may_wakeup(wirq->dev)) {
-		int ret;
-		const char *dname = dev_name(wirq->dev);
-		const char *drv = dev_driver_string(wirq->dev);
-
-		pmring_log("DISARM_WAKE+ irq=%d dev=%s drv=%s st=0x%x",
-			   wirq->irq, dname, drv, wirq->status);
-		ret = disable_irq_wake(wirq->irq);
-		pmring_log("DISARM_WAKE- irq=%d dev=%s drv=%s ret=%d",
-			   wirq->irq, dname, drv, ret);
+		disable_irq_wake(wirq->irq);
 
 		if (wirq->status & WAKE_IRQ_DEDICATED_ALLOCATED &&
-		    !(wirq->status & WAKE_IRQ_DEDICATED_ENABLED)) {
-			pmring_log("DISARM_DIS+ irq=%d dev=%s drv=%s",
-				   wirq->irq, dname, drv);
+		    !(wirq->status & WAKE_IRQ_DEDICATED_ENABLED))
 			disable_irq_nosync(wirq->irq);
-			pmring_log("DISARM_DIS- irq=%d dev=%s drv=%s",
-				   wirq->irq, dname, drv);
-		}
 	}
 }

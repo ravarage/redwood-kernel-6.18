@@ -264,7 +264,7 @@ int nfc_misc_probe(struct nfc_dev *nfc_dev,
 			__func__, ret);
 		return ret;
 	}
-	/* redwood m4: 6.18 class_create() drops the owner argument */
+	/* 6.18 class_create() drops the owner argument */
 	nfc_dev->nfc_class = class_create(classname);
 	if (IS_ERR(nfc_dev->nfc_class)) {
 		ret = PTR_ERR(nfc_dev->nfc_class);

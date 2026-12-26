@@ -56,11 +56,6 @@ MODULE_PARM_DESC(redwood_replug_reinit,
 static int dwc3_suspend_common(struct dwc3 *dwc, pm_message_t msg);
 static int dwc3_resume_common(struct dwc3 *dwc, pm_message_t msg);
 
-static bool redwood_gadget_pm_probe;
-module_param(redwood_gadget_pm_probe, bool, 0600);
-MODULE_PARM_DESC(redwood_gadget_pm_probe,
-	"Diagnostic gadget suspend/resume pair, then abort system PM");
-
 /**
  * dwc3_get_dr_mode - Validates and sets dr_mode
  * @dwc: pointer to our context structure
@@ -200,12 +195,11 @@ static void __dwc3_set_mode(struct work_struct *work)
 		dwc3_pre_set_role(dwc, requested_role);
 
 	/*
-	 * redwood 2026-11-17 (boot249): after an unplug the HS link only completes
-	 * the next bus reset if the controller and PHY were re-initialised in
-	 * between (stock dwc3-msm does that per cable). Runtime PM normally does it
-	 * (autosuspend 1 s, boot230), but a replug within ~2 s (UCSI: 1.85 s) comes
-	 * back before the controller suspended and the link stays in U3 forever.
-	 * Do the same suspend/resume cycle explicitly in that case.
+	 * After an unplug, the HS link only completes the next bus reset if the
+	 * controller and PHY were initialised again in between. Runtime PM
+	 * normally does it, but a replug within about 2 s comes before the
+	 * autosuspend and the link stays in U3. Do the same suspend and resume
+	 * here in that case.
 	 */
 	if (notify_glue && redwood_replug_reinit) {
 		if (requested_role == USB_ROLE_NONE) {
@@ -2521,20 +2515,6 @@ static int dwc3_suspend_common(struct dwc3 *dwc, pm_message_t msg)
 	u32 reg;
 	int i;
 	int ret;
-
-	if (unlikely(redwood_gadget_pm_probe && !PMSG_IS_AUTO(msg))) {
-		if (dwc->current_dr_role != DWC3_GCTL_PRTCAP_DEVICE ||
-		    pm_runtime_suspended(dwc->dev))
-			return -EOPNOTSUPP;
-		dev_notice(dwc->dev, "redwood PM probe: gadget suspend\n");
-		ret = dwc3_gadget_suspend(dwc);
-		if (ret)
-			return ret;
-		dev_notice(dwc->dev, "redwood PM probe: gadget resume\n");
-		ret = dwc3_gadget_resume(dwc);
-		dev_notice(dwc->dev, "redwood PM probe: gadget pair returned %d\n", ret);
-		return ret ?: -ECANCELED;
-	}
 
 	if (!pm_runtime_suspended(dwc->dev) && !PMSG_IS_AUTO(msg)) {
 		dwc->susphy_state = (dwc3_readl(dwc, DWC3_GUSB2PHYCFG(0)) &

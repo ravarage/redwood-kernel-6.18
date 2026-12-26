@@ -12,23 +12,23 @@
 #define uptr64(val) ((void __user *)(uintptr_t)(val))
 
 /*
- * Redwood TEE test guard (2026-11-20). With it on, SCSI BSG passthrough may only read: a small
- * allowlist of non-modifying commands, SECURITY PROTOCOL IN, and SECURITY PROTOCOL OUT for the UFS
- * RPMB protocol (0xEC) whose 512-byte frames all carry a read-type request (0x0002 read write
- * counter, 0x0004 authenticated data read, 0x0005 result read). Authenticated writes (0x0003),
- * key programming (0x0001), secure write protect config (0x0006) and anything else are refused,
- * so stock qseecomd/librpmb can serve TrustZone reads but the RPMB write counter never moves.
- * The checked frames are sent from a kernel copy (no change between check and send).
+ * Guard for the UFS RPMB. With it on, SCSI BSG passthrough may only read: a
+ * small list of commands that change nothing, SECURITY PROTOCOL IN, and
+ * SECURITY PROTOCOL OUT for the RPMB protocol (0xEC) if all its 512-byte frames
+ * are read requests (0x0002 read write counter, 0x0004 authenticated read,
+ * 0x0005 result read).
+ *
+ * Authenticated writes (0x0003), key programming (0x0001), secure write protect
+ * configuration (0x0006) and anything else are refused. The checked frames are
+ * sent from a kernel copy, so they cannot change after the check.
  */
 static bool redwood_rpmb_readonly = true;
 module_param(redwood_rpmb_readonly, bool, 0444);
 MODULE_PARM_DESC(redwood_rpmb_readonly, "Redwood: SCSI BSG passthrough read-only, RPMB reads only");
 
 /*
- * 2026-11-20 (owner OK 22:58, first full-Android boot on the real /data): a TEE app writes RPMB at the end of
- * boot. redwood_rpmb_allow_write=1 (cmdline only, 0444) additionally lets AUTHENTICATED DATA WRITE frames (0x0003)
- * through; key programming (0x0001), write-protect config (0x0006) and everything else stay refused, and the rest
- * of the guard (opcode allowlist, kernel copy) is unchanged. Every allowed write is logged.
+ * Also let authenticated writes (0x0003) through, which the TEE needs in normal
+ * use. Everything else stays refused. Read-only at runtime.
  */
 static bool redwood_rpmb_allow_write;
 module_param(redwood_rpmb_allow_write, bool, 0444);

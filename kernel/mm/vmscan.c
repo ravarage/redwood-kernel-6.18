@@ -8157,15 +8157,13 @@ static const match_table_t tokens = {
 };
 
 /*
- * redwood 2026-11-28: Android 17 app compaction (CachedAppOptimizer with use_memcg_for_compaction, ROM release
- * cp2a) writes "<memory.current> swappiness=200" to the app's memory.reclaim and means anon-only
- * (system/core/libprocessgroup/task_profiles.cpp: Type::ANON). This kernel only treats "swappiness=max" as
- * anon-only; 200 still reclaims file folios, so every frozen cached app also lost its own page cache
- * (base.apk/odex/so) and the next open re-read it from /data. Measured on final6 (logs/swapab-chrome-20261128.txt):
- * Chrome reopen 2178/1556 ms with 200 vs 261/285 ms with max, file cache 150 MB -> 5 MB vs kept.
- * With this switch on (default), memcg reclaim with swappiness=200 is anon-only like "max" (5.4 parity: there
- * the fallback process_madvise path pages out private anon only). Node reclaim is unchanged.
- * /sys/module/vmscan/parameters/redwood_memcg_200_anon_only = 0 restores upstream behaviour.
+ * Android 17 compacts a cached app by writing "<bytes> swappiness=200" to its
+ * memory.reclaim, and means anonymous memory only. Here only "max" means that.
+ * 200 also reclaims the page cache of the app, which then has to be read again
+ * when it is opened: about 1.8 s instead of 0.3 s for Chrome.
+ *
+ * With this on, 200 means anonymous only for memcg reclaim. Node reclaim is not
+ * affected.
  */
 static bool redwood_memcg_200_anon_only __read_mostly = true;
 module_param(redwood_memcg_200_anon_only, bool, 0644);

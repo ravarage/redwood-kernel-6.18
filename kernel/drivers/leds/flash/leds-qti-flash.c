@@ -500,10 +500,8 @@ static int qti_flash_led_disable(struct flash_node_data *fnode)
 		goto out;
 
 	/*
-	 * redwood (2026-11-23): release the channel, as the 5.4 driver did (vajra-5.4 leds-qti-flash.c:500).
-	 * Without this a flash node that was configured once (camera HAL) and then set to 0 kept the channel,
-	 * and is_channel_configured() dropped every later torch brightness write: the torch strength slider
-	 * had no effect on the 6.18 daily while on/off still worked.
+	 * Release the channel, or is_channel_configured() drops every later
+	 * torch brightness write once the camera has configured this node.
 	 */
 	fnode->configured = false;
 	fnode->current_ma = 0;

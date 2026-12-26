@@ -11,7 +11,6 @@
 #include <linux/suspend.h>
 #include <trace/events/power.h>
 #include <linux/wakeup_reason.h>
-#include <linux/pstore.h>
 
 static LIST_HEAD(syscore_ops_list);
 static DEFINE_MUTEX(syscore_ops_lock);
@@ -53,13 +52,10 @@ int syscore_suspend(void)
 
 	trace_suspend_resume(TPS("syscore_suspend"), 0, true);
 	pm_pr_dbg("Checking wakeup interrupts\n");
-	pmring_log("SYSCORE_SUSP+");
 
 	/* Return error code if there are any wakeup interrupts pending. */
-	if (pm_wakeup_pending()) {
-		pmring_log("SYSCORE_SUSP- ret=-EBUSY");
+	if (pm_wakeup_pending())
 		return -EBUSY;
-	}
 
 	WARN_ONCE(!irqs_disabled(),
 		"Interrupts enabled before system core suspend.\n");
@@ -67,9 +63,7 @@ int syscore_suspend(void)
 	list_for_each_entry_reverse(ops, &syscore_ops_list, node)
 		if (ops->suspend) {
 			pm_pr_dbg("Calling %pS\n", ops->suspend);
-			pmring_log("SYSC_S+ fn=%ps", ops->suspend);
 			ret = ops->suspend();
-			pmring_log("SYSC_S- fn=%ps ret=%d", ops->suspend, ret);
 			if (ret)
 				goto err_out;
 			WARN_ONCE(!irqs_disabled(),
@@ -77,21 +71,16 @@ int syscore_suspend(void)
 		}
 
 	trace_suspend_resume(TPS("syscore_suspend"), 0, false);
-	pmring_log("SYSCORE_SUSP- ret=0");
 	return 0;
 
  err_out:
-	pmring_log("SYSCORE_SUSP- ret=%d errfn=%ps", ret, ops->suspend);
 	log_suspend_abort_reason("System core suspend callback %pS failed",
 		ops->suspend);
 	pr_err("PM: System core suspend callback %pF failed.\n", ops->suspend);
 
 	list_for_each_entry_continue(ops, &syscore_ops_list, node)
-		if (ops->resume) {
-			pmring_log("SYSC_ER+ fn=%ps", ops->resume);
+		if (ops->resume)
 			ops->resume();
-			pmring_log("SYSC_ER- fn=%ps", ops->resume);
-		}
 
 	return ret;
 }
@@ -106,7 +95,6 @@ void syscore_resume(void)
 {
 	struct syscore_ops *ops;
 
-	pmring_log("SYSCORE_RES+");
 	trace_suspend_resume(TPS("syscore_resume"), 0, true);
 	WARN_ONCE(!irqs_disabled(),
 		"Interrupts enabled before system core resume.\n");
@@ -114,14 +102,11 @@ void syscore_resume(void)
 	list_for_each_entry(ops, &syscore_ops_list, node)
 		if (ops->resume) {
 			pm_pr_dbg("Calling %pS\n", ops->resume);
-			pmring_log("SYSC_R+ fn=%ps", ops->resume);
 			ops->resume();
-			pmring_log("SYSC_R- fn=%ps", ops->resume);
 			WARN_ONCE(!irqs_disabled(),
 				"Interrupts enabled after %pS\n", ops->resume);
 		}
 	trace_suspend_resume(TPS("syscore_resume"), 0, false);
-	pmring_log("SYSCORE_RES-");
 }
 EXPORT_SYMBOL_GPL(syscore_resume);
 #endif /* CONFIG_PM_SLEEP */

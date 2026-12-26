@@ -121,7 +121,7 @@ int qcom_scm_shm_bridge_enable(struct device *scm_dev);
 #define QCOM_SCM_MP_IOMMU_SECURE_PTBL_INIT	0x04
 #define QCOM_SCM_MP_IOMMU_SET_CP_POOL_SIZE	0x05
 #define QCOM_SCM_MP_VIDEO_VAR			0x08
-#define QCOM_SCM_MP_MEM_PROTECT_REGION_ID	0x10	/* redwood: downstream IPA (Vajra-Neo 6.12) */
+#define QCOM_SCM_MP_MEM_PROTECT_REGION_ID	0x10	/* redwood: downstream IPA */
 #define QCOM_SCM_MP_ASSIGN			0x16
 #define QCOM_SCM_MP_CP_SMMU_APERTURE_ID		0x1b
 #define QCOM_SCM_MP_SHM_BRIDGE_ENABLE		0x1c

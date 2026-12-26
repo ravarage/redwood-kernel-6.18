@@ -30,17 +30,21 @@ char *ath11k_redwood_mac;
 module_param_named(redwood_mac, ath11k_redwood_mac, charp, 0644);
 MODULE_PARM_DESC(redwood_mac, "Wi-Fi MAC when DT and firmware give none (redwood)");
 
-/* Redwood 2026-11-20: WCN6750 low-power mode when all radios are down (port of the idea in
- * "ath11k: Enable low power mode when WLAN is not active", v4 3/3, Feb 2023). On the last
- * mac80211 stop the target is PDEV-suspended and put in QMI MODE OFF so WPSS can drop its
- * RPMh votes; the next start re-initialises it through the crash-recovery reconfigure path.
+/*
+ * Low-power mode of the WCN6750 while all radios are down, after "ath11k:
+ * Enable low power mode when WLAN is not active". The last mac80211 stop
+ * suspends the target and sets QMI MODE OFF, so that the WPSS can drop its RPMh
+ * votes. The next start initialises it again through the crash recovery path.
  */
 bool ath11k_lowpower;
-/* Low-power path steps. The 30 ms settle after each step is required: without it the third Wi-Fi
- * on after MODE OFF hung the SoC (boot 2026-11-20 07:13); with it 6/6 cycles and a plugged s2idle
- * passed (boot 07:33). Trace with ath11k.debug_mask=0x2 (ATH11K_DBG_BOOT).
+/*
+ * Settle time after each step of the low-power path. Without it, turning Wi-Fi
+ * on again after MODE OFF can hang the SoC.
  */
-#define LP_STEP(ab, s) do { ath11k_dbg(ab, ATH11K_DBG_BOOT, "lp step: %s\n", s); ath11k_lpmark(ab, "step: %s", s); msleep(30); } while (0)
+#define LP_STEP(ab, s) do {						\
+	ath11k_dbg(ab, ATH11K_DBG_BOOT, "lp step: %s\n", s);		\
+	msleep(30);							\
+} while (0)
 module_param_named(lowpower, ath11k_lowpower, bool, 0644);
 MODULE_PARM_DESC(lowpower, "WCN6750: firmware MODE OFF while all radios are down");
 unsigned int ath11k_wlan_en_delay_ms;
@@ -49,7 +53,6 @@ MODULE_PARM_DESC(wlan_en_delay_ms, "WCN6750: WLAN_EN delay sent in HOST_CAP (TLV
 unsigned int ath11k_lp_bdf_delay_ms;
 module_param_named(lp_bdf_delay_ms, ath11k_lp_bdf_delay_ms, uint, 0644);
 MODULE_PARM_DESC(lp_bdf_delay_ms, "WCN6750 low power: host sleep before the BDF download of a cold boot (0 = none)");
-unsigned int ath11k_lp_cycle;
 unsigned int ath11k_lowpower_mode = 1;
 module_param_named(lowpower_mode, ath11k_lowpower_mode, uint, 0644);
 MODULE_PARM_DESC(lowpower_mode, "WCN6750 low power: 1 = WPSS off/cold boot, 2 = WPSS stays on (MODE OFF + rails off)");
@@ -2308,13 +2311,11 @@ int ath11k_core_qmi_firmware_ready(struct ath11k_base *ab)
 		goto err_dp_free;
 	}
 
-	ath11k_lpmark(ab, "core_start done");
 	ret = ath11k_core_pdev_create(ab);
 	if (ret) {
 		ath11k_err(ab, "failed to create pdev core: %d\n", ret);
 		goto err_core_stop;
 	}
-	ath11k_lpmark(ab, "pdev_create done, irq enable");
 	ath11k_hif_irq_enable(ab);
 	mutex_unlock(&ab->core_lock);
 
@@ -2390,11 +2391,13 @@ static bool ath11k_core_lowpower_capable(struct ath11k_base *ab)
 	       !ab->is_reset;
 }
 
-/* Called from mac80211 stop once every radio is OFF: tear down DP/CE/WMI (upstream v4 3/3
- * ath11k_core_stop_device() order), MODE OFF, then shut WPSS down completely (rproc_shutdown).
- * An in-place MODE OFF -> mission-mode restart hung the SoC on 1 of 1-4 re-enables (boots
- * 2026-11-20 07:13, 07:59, 08:17; pureason 0x80110), so Wi-Fi on cold-boots WPSS instead and
- * re-initialises through the crash-recovery sequence (FW_INIT_DONE -> firmware_ready).
+/*
+ * Called from the mac80211 stop once every radio is off: tear down DP, CE and
+ * WMI, set MODE OFF, then shut the WPSS down.
+ *
+ * Restarting the firmware in place after MODE OFF can hang the SoC. The next
+ * start therefore boots the WPSS from cold and initialises it through the crash
+ * recovery sequence.
  */
 void ath11k_core_lowpower_enter(struct ath11k_base *ab)
 {
@@ -2402,7 +2405,7 @@ void ath11k_core_lowpower_enter(struct ath11k_base *ab)
 	    ath11k_core_any_pdevs_on(ab))
 		return;
 
-	/* fix D: block every other sender before the teardown starts */
+	/* block every other sender before the teardown starts */
 	WRITE_ONCE(ab->lp_owner, current);
 	WRITE_ONCE(ab->lowpower_off, true);
 	mutex_lock(&ab->core_lock);
@@ -2457,9 +2460,6 @@ int ath11k_core_lowpower_exit(struct ath11k_base *ab)
 
 	WRITE_ONCE(ab->lp_owner, current);
 	ab->lowpower_restarting = true;
-	ath11k_lp_cycle++;
-	ath11k_lpmark(ab, "exit start (server_gone %d, en_delay %u, bdf_delay %u)", ab->lowpower_server_gone,
-		      ath11k_wlan_en_delay_ms, ath11k_lp_bdf_delay_ms);
 	if (!ab->lowpower_server_gone) {
 		/* mode 2, or someone else still holds a WPSS power reference: firmware kept running in MODE OFF */
 		if (ab->lowpower_mode_used == 2) {
@@ -2478,9 +2478,7 @@ int ath11k_core_lowpower_exit(struct ath11k_base *ab)
 		ath11k_err(ab, "low power: WPSS boot failed: %d\n", ret);
 		goto out;
 	}
-	ath11k_lpmark(ab, "wpss boot returned");
 	left = wait_for_completion_timeout(&ab->lowpower_ready, 20 * HZ);
-	ath11k_lpmark(ab, "fw_init_done wait left %lu", left);
 	if (!left) {
 		ath11k_err(ab, "low power: no FW_INIT_DONE after WPSS boot\n");
 		ret = -ETIMEDOUT;
@@ -2492,14 +2490,15 @@ fw_ready:
 	clear_bit(ATH11K_FLAG_CRASH_FLUSH, &ab->dev_flags);
 	LP_STEP(ab, "exit: firmware ready (mission start + core start)");
 	ret = ath11k_core_qmi_firmware_ready(ab);
-	ath11k_lpmark(ab, "firmware_ready rc %d", ret);
 	if (!ret)
 		clear_bit(ATH11K_FLAG_RECOVERY, &ab->dev_flags);
 out:
 	ab->lowpower_restarting = false;
 	if (ret) {
-		/* fix D: the WLAN side is not usable: stay "off" so no other thread touches it; the next
-		 * mac80211 start retries the exit */
+		/*
+		 * The WLAN side is not usable. Stay "off" so that no other
+		 * thread touches it, the next mac80211 start tries again.
+		 */
 		WRITE_ONCE(ab->lp_owner, NULL);
 		ath11k_err(ab, "low power: re-init failed: %d (sends stay blocked, next start retries)\n", ret);
 		return ret;

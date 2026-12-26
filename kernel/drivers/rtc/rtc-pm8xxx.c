@@ -15,7 +15,6 @@
 #include <linux/pm.h>
 #include <linux/pm_wakeirq.h>
 #include <linux/regmap.h>
-#include <linux/pstore.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
 #include <linux/unaligned.h>
@@ -488,30 +487,20 @@ static irqreturn_t pm8xxx_alarm_trigger(int irq, void *dev_id)
 	const struct pm8xxx_rtc_regs *regs = rtc_dd->regs;
 	int rc;
 
-	pmring_log("IRQ+ rtc irq=%d", irq);
 	rtc_update_irq(rtc_dd->rtc, 1, RTC_IRQF | RTC_AF);
 
 	/* Disable alarm */
-	pmring_log("MMIO+ rtc_dis irq=%d reg=0x%x", irq, regs->alarm_ctrl);
 	rc = regmap_update_bits(rtc_dd->regmap, regs->alarm_ctrl,
 				regs->alarm_en, 0);
-	pmring_log("MMIO- rtc_dis irq=%d rc=%d", irq, rc);
-	if (rc) {
-		pmring_log("IRQ- rtc irq=%d ret=%d", irq, IRQ_NONE);
+	if (rc)
 		return IRQ_NONE;
-	}
 
 	/* Clear alarm status */
-	pmring_log("MMIO+ rtc_clr irq=%d reg=0x%x", irq, regs->alarm_ctrl2);
 	rc = regmap_update_bits(rtc_dd->regmap, regs->alarm_ctrl2,
 				PM8xxx_RTC_ALARM_CLEAR, 0);
-	pmring_log("MMIO- rtc_clr irq=%d rc=%d", irq, rc);
-	if (rc) {
-		pmring_log("IRQ- rtc irq=%d ret=%d", irq, IRQ_NONE);
+	if (rc)
 		return IRQ_NONE;
-	}
 
-	pmring_log("IRQ- rtc irq=%d ret=%d", irq, IRQ_HANDLED);
 	return IRQ_HANDLED;
 }
 

@@ -831,8 +831,8 @@ static void dsi_ctrl_enable(struct msm_dsi_host *msm_host,
 		data |= DSI_VID_CFG0_TRAFFIC_MODE(dsi_get_traffic_mode(flags));
 		data |= DSI_VID_CFG0_DST_FORMAT(dsi_get_vid_fmt(mipi_fmt));
 		/*
-		 * redwood m3j: RGB101010 is DST_FORMAT 4 (3-bit field, bits 4-6) in
-		 * downstream video_mode_format_map; the 2-bit field here cannot hold it.
+		 * RGB101010 is format 4 (3-bit field, bits 4-6) and does not
+		 * fit the 2-bit field here.
 		 */
 		if (mipi_fmt == MIPI_DSI_FMT_RGB101010)
 			data = (data & ~(0x7 << 4)) | (0x4 << 4);
@@ -934,8 +934,8 @@ static void dsi_ctrl_enable(struct msm_dsi_host *msm_host,
 }
 
 /*
- * redwood m3j: DSC slices per packet in video mode (downstream
- * qcom,mdss-dsc-slice-per-pkt). 1 = upstream behaviour.
+ * DSC slices per packet in video mode, qcom,mdss-dsc-slice-per-pkt downstream.
+ * 1 is the upstream behaviour.
  */
 static uint dsc_slice_per_pkt = 1;
 module_param(dsc_slice_per_pkt, uint, 0444);
@@ -1641,7 +1641,7 @@ static void dsi_dln0_phy_err(struct msm_dsi_host *msm_host)
 			DSI_DLN0_PHY_ERR_DLN0_ERR_CONTROL |
 			DSI_DLN0_PHY_ERR_DLN0_ERR_CONTENTION_LP0 |
 			DSI_DLN0_PHY_ERR_DLN0_ERR_CONTENTION_LP1)) {
-		/* redwood m3j: which lane-0 error (ESC/SYNC_ESC/CONTROL/CONTENTION_LP0/LP1) */
+		/* which lane 0 error: ESC, SYNC_ESC, CONTROL, CONTENTION_LP0 or LP1 */
 		pr_err_ratelimited("redwood dsi: DLN0_PHY_ERR=0x%08x\n", status);
 		dsi_write(msm_host, REG_DSI_DLN0_PHY_ERR, status);
 		msm_host->err_work_state |= DSI_ERR_STATE_DLN0_PHY;
@@ -1656,7 +1656,7 @@ static void dsi_fifo_status(struct msm_dsi_host *msm_host)
 
 	/* fifo underflow, overflow */
 	if (status) {
-		/* redwood m3j: which FIFO over/underflows (video MDP vs lane HS FIFOs) */
+		/* which FIFO: video MDP or a lane HS FIFO */
 		pr_err_ratelimited("redwood dsi: FIFO_STATUS=0x%08x\n", status);
 		dsi_write(msm_host, REG_DSI_FIFO_STATUS, status);
 		msm_host->err_work_state |= DSI_ERR_STATE_FIFO;
@@ -1910,8 +1910,8 @@ static int dsi_populate_dsc_params(struct msm_dsi_host *msm_host, struct drm_dsc
 	drm_dsc_set_rc_buf_thresh(dsc);
 
 	/*
-	 * redwood m3j: a panel may supply its own RC range table (downstream
-	 * per-panel tables, e.g. Xiaomi nt37703); keep it over the generic one.
+	 * Keep a range table supplied by the panel, e.g. for the Novatek
+	 * NT37703.
 	 */
 	memcpy(panel_rc, dsc->rc_range_params, sizeof(panel_rc));
 
@@ -1926,9 +1926,9 @@ static int dsi_populate_dsc_params(struct msm_dsi_host *msm_host, struct drm_dsc
 		memcpy(dsc->rc_range_params, panel_rc, sizeof(panel_rc));
 
 	/*
-	 * redwood m3j: DSC 1.2 first_line_bpg_offset (spec E.5 / downstream SDE):
-	 * 12 + floor(0.09 * min(34, slice_height - 8)). The 1.1 table gives 12; the
-	 * m20 panel's own config uses 13 for 20-line slices (2-line noise otherwise).
+	 * DSC 1.2 first_line_bpg_offset (spec E.5): 12 + floor(0.09 * min(34,
+	 * slice_height - 8)). The 1.1 table gives 12, but the M20 panel needs
+	 * 13 for its 20-line slices, or two noisy lines show.
 	 */
 	if (dsc->dsc_version_minor == 2 && dsc->slice_height >= 8)
 		dsc->first_line_bpg_offset = 12 +

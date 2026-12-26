@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * redwood m4: /sys/devices/soc0 for the ROM's HALs. The QTI audio HAL blocks
- * on the socinfo sysfs (ro.vendor.qti.soc_name never sets) and logs
- * "Cannot open soc id file" without /sys/devices/soc0/soc_id. The stock SMEM
- * socinfo (vajra-5.4 drivers/soc/qcom/socinfo.c) needs SMEM this kernel does
- * not map, so this is a static stand-in with the values the DT and the stock
- * tables give: qcom,msm-id = <0x1db ...> is soc id 475, which vajra's
- * soc_id[] names "YUPIK". The other names match the stock sysfs attributes;
- * the numeric/string values are the obvious placeholders of the stock
- * getters (vajra prints 0 / 0x0 / "0x0" when SMEM is absent).
+ * /sys/devices/soc0 for the HALs of the ROM. The audio HAL waits for these
+ * attributes and the mainline socinfo driver needs SMEM that this kernel does
+ * not map, so the values are fixed: soc_id 475 (YUPIK) from qcom,msm-id, and
+ * what the 5.4 driver prints without SMEM for the rest.
  */
 #include <linux/init.h>
 #include <linux/module.h>
@@ -23,14 +18,16 @@
 #define REDWOOD_HW_PLAT_SUBTYPE	"0"
 #define REDWOOD_SOC_VENDOR	"Qualcomm"
 #define REDWOOD_SOC_FOUNDRY	"TSMC"
-/* stock vajra socinfo.c hw_platform[HW_PLATFORM_IDP]: libacdbloader picks
+/* hw_platform[HW_PLATFORM_IDP] downstream: libacdbloader picks
  * /vendor/etc/acdbdata/<value>/ (stock fs has IDP/lahaina-yupikidp-snd-card
  * with IDP_Yupik_*.acdb for our lahaina-yupikidp-snd-card; stock DT root
  * compatible is "qcom,yupik-idp","qcom,idp") */
 #define REDWOOD_HW_PLATFORM	"IDP"
-/* boot54: the ADSP sensor registry reads these three over FastRPC (sscrpcd apps_std stat/fopen) and
- * failed on 6.18. Values read from the ROM's /sys/devices/soc0 (5.4, 2026-11-07); note the ROM says
- * hw_platform QRD, we keep IDP above for the audio ACDB path. */
+/*
+ * The ADSP sensor registry reads these three over FastRPC. hw_platform is QRD
+ * on the 5.4 kernel, but stays IDP above because the audio calibration path
+ * depends on it.
+ */
 #define REDWOOD_PLATFORM_VERSION	"65536"
 #define REDWOOD_PLATFORM_SUBTYPE	"QRD"
 #define REDWOOD_PLATFORM_SUBTYPE_ID	"0"

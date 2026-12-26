@@ -18,7 +18,6 @@
 #include <linux/irq.h>
 #include <linux/irqdesc.h>
 #include <linux/wakeup_reason.h>
-#include <linux/pstore.h>
 #include <linux/string.h>
 #include <trace/events/power.h>
 
@@ -422,12 +421,10 @@ void device_wakeup_disarm_wake_irqs(void)
 	struct wakeup_source *ws;
 	int srcuidx;
 
-	pmring_log("DISARM_ALL+");
 	srcuidx = srcu_read_lock(&wakeup_srcu);
 	list_for_each_entry_rcu_locked(ws, &wakeup_sources, entry)
 		dev_pm_disarm_wake_irq(ws->wakeirq);
 	srcu_read_unlock(&wakeup_srcu, srcuidx);
-	pmring_log("DISARM_ALL-");
 }
 
 /**

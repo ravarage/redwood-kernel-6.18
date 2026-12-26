@@ -32,7 +32,6 @@
 #include <linux/moduleparam.h>
 #include <linux/fs.h>
 #include <linux/wakeup_reason.h>
-#include <linux/pstore.h>
 #include <trace/hooks/suspend.h>
 
 #include "power.h"
@@ -644,16 +643,8 @@ static int enter_state(suspend_state_t state)
  Finish:
 	events_check_enabled = false;
 	pm_pr_dbg("Finishing wakeup.\n");
-	if (pmring_in_window())
-		pmring_log("SUSP_FIN+");
 	suspend_finish();
-	if (pmring_in_window()) {
-		pmring_log("SUSP_FIN- err=%d", error);
-		pmring_window_set(false, "enter_state", error);
-	}
  Unlock:
-	if (pmring_in_window())
-		pmring_window_set(false, "enter_abort", error);
 	mutex_unlock(&system_transition_mutex);
 	return error;
 }

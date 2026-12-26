@@ -369,10 +369,11 @@ disable_irqs:
 }
 
 /*
- * Redwood (2026-11-20, Wi-Fi low-power freeze ~1 per 12-15 WPSS cold boots, research reports/{codex,agy}-research-wifi-lp-20261120.md):
- * upstream drops the CX/MX/XO proxy votes at the handover interrupt, while WLAN firmware still runs BDF download and
- * calibration. Stock PIL keeps them for a 10 s proxy timeout. wpss_proxy_hold_ms > 0 defers the release for WPSS by
- * that many ms (0 = upstream behaviour). Stop always releases a still-held vote first.
+ * Upstream drops the CX, MX and XO proxy votes at the handover interrupt, while
+ * the WLAN firmware still loads board data and calibrates. The downstream
+ * loader keeps them for 10 s. wpss_proxy_hold_ms defers the release for the
+ * WPSS by that time, 0 is the upstream behaviour. A stop always releases a vote
+ * that is still held.
  */
 static unsigned int wpss_proxy_hold_ms;
 module_param(wpss_proxy_hold_ms, uint, 0644);
@@ -415,10 +416,9 @@ static void qcom_pas_handover(struct qcom_q6v5 *q6v5)
 }
 
 /*
- * Redwood 2026-11-21: downstream pil_shutdown_trusted() re-acquires the proxy votes (yupik ADSP: LPI CX/MX at
- * turbo + XO) before the PAS shutdown SCM call and drops them afterwards. Upstream calls qcom_scm_pas_shutdown()
- * with the startup votes already released, and an ADSP crash recovery on redwood resets the SoC ~19 ms into the
- * stop (FINDINGS 2026-11-21 "ADSP recovery source comparison"). pas_shutdown_votes=0 restores upstream.
+ * The downstream loader takes the proxy votes again before the PAS shutdown
+ * call and drops them afterwards. Without them, recovery from an ADSP crash
+ * resets the SoC. pas_shutdown_votes=0 is the upstream behaviour.
  */
 static bool pas_shutdown_votes = true;
 module_param(pas_shutdown_votes, bool, 0644);

@@ -10,8 +10,6 @@
 #include <linux/interrupt.h>
 #include <linux/suspend.h>
 #include <linux/syscore_ops.h>
-#include <linux/pstore.h>
-#include <linux/kernel.h>
 #include <linux/irq_work.h>
 
 #include "internals.h"
@@ -169,13 +167,12 @@ static void redwood_defer_replay_note(struct irq_desc *desc)
 		return;		/* replay now, the old way */
 	redwood_deferred[redwood_ndeferred++] = irq_desc_get_irq(desc);
 	desc->istate &= ~IRQS_PENDING;
-	pmring_log("DEFER irq=%u", irq_desc_get_irq(desc));
 }
 
 /*
- * Runs in hard-IRQ context (IRQ_WORK_INIT_HARD): call the handlers directly instead of
- * check_irq_resend(). A GIC/PDC hardware retrigger of a latched edge right after resume
- * stalls the whole SoC on redwood (Wi-Fi ce2/fingerprint/IPA; #69-#73 tests, 2026-12-11).
+ * Runs in hard interrupt context. Call the handlers directly instead of
+ * check_irq_resend(): retriggering a latched edge in the GIC or PDC right after
+ * resume stalls the whole SoC on redwood.
  */
 static void redwood_replay_fn(struct irq_work *work)
 {
@@ -200,7 +197,6 @@ static void redwood_replay_fn(struct irq_work *work)
 			desc->istate |= IRQS_PENDING;
 			continue;
 		}
-		pmring_log("REPLAY irq=%u", irqs[i]);
 		kstat_incr_irqs_this_cpu(desc);
 		handle_irq_event(desc);
 	}
@@ -248,16 +244,7 @@ static void resume_irq(struct irq_desc *desc)
 resume:
 	desc->istate &= ~IRQS_SUSPENDED;
 	redwood_defer_replay_note(desc);
-	{
-		unsigned int irqn = irq_desc_get_irq(desc);
-		const char *act = (desc->action && desc->action->name) ?
-				  desc->action->name : "-";
-		pmring_log("RIRQ+ irq=%u istate=0x%x act=%s",
-			   irqn, desc->istate, act);
-		__enable_irq(desc);
-		pmring_log("RIRQ- irq=%u istate=0x%x act=%s",
-			   irqn, desc->istate, act);
-	}
+	__enable_irq(desc);
 }
 
 static void resume_irqs(bool want_early)
@@ -327,7 +314,5 @@ device_initcall(irq_pm_init_ops);
  */
 void resume_device_irqs(void)
 {
-	pmring_log("RDIRQ+");
 	resume_irqs(false);
-	pmring_log("RDIRQ-");
 }

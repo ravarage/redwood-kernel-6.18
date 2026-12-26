@@ -25,12 +25,6 @@
 #include <linux/vmalloc.h>
 #include <linux/workqueue.h>
 #include <linux/zlib.h>
-#include <linux/preempt.h>
-#include <linux/irqflags.h>
-#include <linux/math64.h>
-#include <linux/smp.h>
-#include <linux/stdarg.h>
-#include <linux/timekeeping.h>
 
 #include "internal.h"
 
@@ -277,101 +271,19 @@ void pstore_record_init(struct pstore_record *record,
 }
 
 /*
- * Write a record straight to the backend from kernel code (used by the PM
- * resume-window instrumentation). Atomic-safe: the ramoops backend only does a
- * spinlock + memcpy to persistent RAM, no console/serial.
+ * The prebuilt ipam and gsim modules were built with calls to a suspend tracer
+ * that is gone. They need these symbols to load.
  */
-void pstore_write_kernel(enum pstore_type_id type, const char *buf, size_t size)
-{
-	struct pstore_record record;
-
-	if (!psinfo || !psinfo->write)
-		return;
-
-	pstore_record_init(&record, psinfo);
-	record.type = type;
-	record.size = size;
-	record.buf = (char *)buf;
-	psinfo->write(&record);
-}
-EXPORT_SYMBOL_GPL(pstore_write_kernel);
-
-static atomic_t pmring_seq = ATOMIC_INIT(0);
-static atomic_t pmring_cycle = ATOMIC_INIT(0);
-static atomic_t pmring_window = ATOMIC_INIT(0);
-/* PM-path tracing into the pstore console: off by default, set redwood_pmring=1 to hunt a suspend reset */
-static bool redwood_pmring;
-core_param(redwood_pmring, redwood_pmring, bool, 0644);
-
 bool pmring_in_window(void)
 {
-	return atomic_read(&pmring_window) != 0;
+	return false;
 }
 EXPORT_SYMBOL_GPL(pmring_in_window);
 
 void pmring_log(const char *fmt, ...)
 {
-	char b[224];
-	va_list args;
-	u32 seq;
-	u64 ns;
-	u64 sec;
-	u32 rem;
-	char ctx;
-	int n;
-
-	if (!READ_ONCE(redwood_pmring) || !psinfo || !psinfo->write)
-		return;
-
-	seq = atomic_inc_return(&pmring_seq);
-	ns = ktime_get_mono_fast_ns();
-	sec = div_u64_rem(ns, 1000000000ULL, &rem);
-	if (in_nmi())
-		ctx = 'N';
-	else if (in_hardirq())
-		ctx = 'H';
-	else if (in_serving_softirq())
-		ctx = 'S';
-	else
-		ctx = 'T';
-
-	n = scnprintf(b, sizeof(b) - 1, "[PMRING] #%u c%d %c%c %llu.%06u ",
-		      seq, raw_smp_processor_id(), ctx,
-		      irqs_disabled() ? 'd' : 'e',
-		      (unsigned long long)sec, rem / 1000);
-
-	if (n < (int)sizeof(b) - 2) {
-		va_start(args, fmt);
-		n += vscnprintf(b + n, sizeof(b) - 1 - n, fmt, args);
-		va_end(args);
-	}
-	if (n >= (int)sizeof(b) - 1)
-		n = sizeof(b) - 2;
-	if (n > 0 && b[n - 1] != '\n')
-		b[n++] = '\n';
-
-	pstore_write_kernel(PSTORE_TYPE_CONSOLE, b, n);
 }
 EXPORT_SYMBOL_GPL(pmring_log);
-
-void pmring_window_set(bool active, const char *tag, int val)
-{
-	int cyc;
-
-	if (!READ_ONCE(redwood_pmring) && !atomic_read(&pmring_window))
-		return;
-
-	if (active) {
-		cyc = atomic_inc_return(&pmring_cycle);
-		atomic_set(&pmring_window, 1);
-		pmring_log("WIN+ %s cyc=%d val=%d", tag ? tag : "-", cyc, val);
-	} else {
-		cyc = atomic_read(&pmring_cycle);
-		pmring_log("WIN- %s cyc=%d val=%d", tag ? tag : "-", cyc, val);
-		atomic_set(&pmring_window, 0);
-	}
-}
-EXPORT_SYMBOL_GPL(pmring_window_set);
 
 /*
  * callback from kmsg_dump. Save as much as we can (up to kmsg_bytes) from the

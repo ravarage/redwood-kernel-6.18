@@ -46,9 +46,7 @@ enum pstore_type_id {
 const char *pstore_type_to_name(enum pstore_type_id type);
 enum pstore_type_id pstore_name_to_type(const char *name);
 
-void pstore_write_kernel(enum pstore_type_id type, const char *buf, size_t size);
 __printf(1, 2) void pmring_log(const char *fmt, ...);
-void pmring_window_set(bool active, const char *tag, int val);
 bool pmring_in_window(void);
 
 struct pstore_info;

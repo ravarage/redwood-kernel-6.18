@@ -2849,11 +2849,11 @@ static int f2fs_enable_checkpoint(struct f2fs_sb_info *sbi)
 }
 
 /*
- * Redwood (2026-11-20): the daily kernel of this phone is 5.4 and shares /data with this 6.18 kernel. A writable
- * 6.18 mount must leave nothing that 5.4 cannot read. Fail closed: if the raw superblock has a feature bit 5.4 does
- * not know (DEVICE_ALIAS, PACKED_SSA, ...) or COMPRESSION (the daily 5.4 config has no F2FS compression), or a
- * geometry 5.4 rejects, the mount is forced read-only and a remount to rw is refused. Turn off with
- * f2fs.redwood_54compat=0 on the command line only (0444).
+ * This kernel shares /data with a 5.4 kernel, so a writable mount must leave
+ * nothing that 5.4 cannot read. If the superblock has a feature that 5.4 does
+ * not know, compression (off in its config) or a geometry it rejects, mount
+ * read-only and refuse a remount to rw. f2fs.redwood_54compat=0 on the command
+ * line turns this off.
  */
 static bool redwood_54compat = true;
 module_param(redwood_54compat, bool, 0444);

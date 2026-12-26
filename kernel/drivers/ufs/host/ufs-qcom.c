@@ -1534,12 +1534,11 @@ static int ufs_qcom_icc_init(struct ufs_qcom_host *host)
 }
 
 /*
- * redwood 2026-11-25: complete UFS requests in the primary (hard) IRQ handler, as the 5.4 driver did. For SDB
- * (non-MCQ) hosts 6.18 sends every interrupt to an RT IRQ thread: each completion then pays a thread wakeup and
- * the block completion softirq runs in that thread. On redwood the thread ran at ~92 % of a CPU during the
- * post-boot read storm and app launches stayed slow. ACK provides android_vh_ufs_use_threaded_intr for exactly
- * this opt-out; ufshcd_intr() then calls the same ufshcd_threaded_intr() directly. Switchable at runtime for A/B:
- * /sys/module/ufs_qcom/parameters/redwood_hardirq_compl.
+ * Complete requests in the hard interrupt handler. Without MCQ, every
+ * completion otherwise wakes an RT interrupt thread and the block softirq runs
+ * in it. That thread took most of a CPU while many files were read after boot.
+ * android_vh_ufs_use_threaded_intr is the hook for this. Can be changed at
+ * runtime.
  */
 static bool redwood_hardirq_compl = true;
 module_param(redwood_hardirq_compl, bool, 0644);

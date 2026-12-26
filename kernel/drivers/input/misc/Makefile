@@ -95,5 +95,5 @@ obj-$(CONFIG_INPUT_WM831X_ON)		+= wm831x-on.o
 obj-$(CONFIG_INPUT_XEN_KBDDEV_FRONTEND)	+= xen-kbdfront.o
 obj-$(CONFIG_INPUT_YEALINK)		+= yealink.o
 obj-$(CONFIG_INPUT_IDEAPAD_SLIDEBAR)	+= ideapad_slidebar.o
-# redwood m4: awinic haptics (stock techpack/vibrator/hv_haptics)
+# awinic haptics (stock techpack/vibrator/hv_haptics)
 obj-$(CONFIG_AWINIC_VIBRATOR)		+= awinic-hv/

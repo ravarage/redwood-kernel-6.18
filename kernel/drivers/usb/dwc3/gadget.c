@@ -4718,10 +4718,10 @@ static irqreturn_t dwc3_check_event_buf(struct dwc3_event_buffer *evt)
 	u32 count;
 
 	/*
-	 * redwood 2026-12-07: pm_runtime_suspended() is false while runtime PM is disabled for system sleep, but the
-	 * core clocks are still off then: resume_device_irqs() re-enables this line right after the USB GDSC comes
-	 * back (genpd noirq) and a stray event made the GEVNTCOUNT read below hang the bus (silent SoC reset at the
-	 * dwc3-qcom genpd_resume_noirq line). Defer whenever the core is off; handled after the clocks are back.
+	 * pm_runtime_suspended() is false while runtime PM is disabled for
+	 * system sleep, but the core clocks are off then. resume_device_irqs()
+	 * enables this interrupt before they are back, and reading GEVNTCOUNT
+	 * would hang the bus. Defer the event whenever the core is off.
 	 */
 	if (pm_runtime_status_suspended(dwc->dev) || READ_ONCE(dwc->redwood_hw_off)) {
 		if (pm_runtime_suspended(dwc->dev) == false)

@@ -16,7 +16,6 @@
 #include <linux/of_address.h>
 #include <linux/of_irq.h>
 #include <linux/soc/qcom/irq.h>
-#include <linux/pstore.h>
 #include <linux/spinlock.h>
 #include <linux/slab.h>
 #include <linux/types.h>
@@ -111,28 +110,14 @@ static void __pdc_enable_intr(int pin_out, bool on)
 		enable = pdc_reg_read(IRQ_ENABLE_BANK, index);
 		__assign_bit(mask, &enable, on);
 
-		if (pdc_x1e_quirk) {
-			if (pmring_in_window())
-				pmring_log("MMIO+ pdc_x1e pin=%d on=%d", pin_out, on);
+		if (pdc_x1e_quirk)
 			pdc_x1e_irq_enable_write(index, enable);
-			if (pmring_in_window())
-				pmring_log("MMIO- pdc_x1e pin=%d on=%d", pin_out, on);
-		} else {
-			if (pmring_in_window())
-				pmring_log("MMIO+ pdc_bnk pin=%d idx=%u on=%d",
-					   pin_out, index, on);
+		else
 			pdc_reg_write(IRQ_ENABLE_BANK, index, enable);
-			if (pmring_in_window())
-				pmring_log("MMIO- pdc_bnk pin=%d", pin_out);
-		}
 	} else {
 		enable = pdc_reg_read(IRQ_i_CFG, pin_out);
 		__assign_bit(IRQ_i_CFG_IRQ_ENABLE, &enable, on);
-		if (pmring_in_window())
-			pmring_log("MMIO+ pdc_cfg pin=%d on=%d", pin_out, on);
 		pdc_reg_write(IRQ_i_CFG, pin_out, enable);
-		if (pmring_in_window())
-			pmring_log("MMIO- pdc_cfg pin=%d", pin_out);
 	}
 }
 

@@ -999,7 +999,7 @@ config AWINIC_VIBRATOR
 	select AW869X_DRIVER_ENABLE
 	select AW8692X_DRIVER_ENABLE
 	help
-	  redwood m4: stock techpack/vibrator/hv_haptics driver for the awinic
+	  stock techpack/vibrator/hv_haptics driver for the awinic
 	  LRA on i2c (rom-live.dts haptic_hv@5A). Builds haptic_hv.o plus the
 	  aw869x and aw8692x chip variants like the stock gki_lahaina config.
 

@@ -17,7 +17,6 @@
 #include <linux/fs.h>
 #include <linux/dcache.h>
 #include <linux/init.h>
-#include <linux/moduleparam.h>
 #include <linux/skbuff.h>
 #include <linux/percpu.h>
 #include <linux/list.h>
@@ -1021,64 +1020,6 @@ static noinline void avc_compute_av(u32 ssid, u32 tsid, u16 tclass,
 	rcu_read_unlock();
 }
 
-#ifdef CONFIG_SECURITY_SELINUX_DEVELOP
-/*
- * redwood test kernel (2026-11-16): the RAM test boots stay globally permissive, but an app may
- * behave differently there than on the enforcing ROM (Xiaomi camera: a vendor library load that
- * enforcing blocks succeeds and the app takes a broken path). Domains whose type starts with one
- * of the comma-separated prefixes in /sys/module/selinux/parameters/rw_enforce_types get their
- * denials enforced; everything else stays permissive. Empty (default) = no change.
- */
-static char rw_enforce_types[128];
-
-static int rw_enforce_types_set(const char *val, const struct kernel_param *kp)
-{
-	int rc = param_set_copystring(val, kp);
-
-	/* drop permissive grants cached for these domains before the change */
-	if (!rc)
-		avc_flush();
-	return rc;
-}
-
-static const struct kernel_param_ops rw_enforce_types_ops = {
-	.set = rw_enforce_types_set,
-	.get = param_get_string,
-};
-static struct kparam_string rw_enforce_types_kps = {
-	.maxlen = sizeof(rw_enforce_types),
-	.string = rw_enforce_types,
-};
-module_param_cb(rw_enforce_types, &rw_enforce_types_ops, &rw_enforce_types_kps, 0644);
-
-static bool rw_type_enforced(u32 ssid)
-{
-	char list[sizeof(rw_enforce_types)], *ctx, *type, *end, *tok, *cur;
-	u32 len;
-	bool hit = false;
-
-	if (!READ_ONCE(rw_enforce_types[0]))
-		return false;
-	if (security_sid_to_context(ssid, &ctx, &len))
-		return false;
-	/* user:role:type:level */
-	type = strchr(ctx, ':');
-	type = type ? strchr(type + 1, ':') : NULL;
-	if (type) {
-		type++;
-		end = strchr(type, ':');
-		if (end)
-			*end = '\0';
-		strscpy(list, rw_enforce_types, sizeof(list));
-		cur = list;
-		while (!hit && (tok = strsep(&cur, ",\n")))
-			hit = *tok && !strncmp(type, tok, strlen(tok));
-	}
-	kfree(ctx);
-	return hit;
-}
-#endif
-
 static noinline int avc_denied(u32 ssid, u32 tsid, u16 tclass, u32 requested,
 			       u8 driver, u8 base_perm, u8 xperm,
 			       unsigned int flags, struct av_decision *avd)
@@ -1089,11 +1030,6 @@ static noinline int avc_denied(u32 ssid, u32 tsid, u16 tclass, u32 requested,
 	if (enforcing_enabled() &&
 	    !(avd->flags & AVD_FLAGS_PERMISSIVE))
 		return -EACCES;
-
-#ifdef CONFIG_SECURITY_SELINUX_DEVELOP
-	if (!(avd->flags & AVD_FLAGS_PERMISSIVE) && rw_type_enforced(ssid))
-		return -EACCES;
-#endif
 
 	avc_update_node(AVC_CALLBACK_GRANT, requested, driver, base_perm,
 			xperm, ssid, tsid, tclass, avd->seqno, NULL, flags);

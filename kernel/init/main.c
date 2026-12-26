@@ -28,7 +28,6 @@
 #include <linux/init.h>
 #include <linux/initrd.h>
 #include <linux/memblock.h>
-#include <linux/redwood_kstage.h>
 #include <linux/acpi.h>
 #include <linux/bootconfig.h>
 #include <linux/console.h>
@@ -1027,7 +1026,6 @@ void start_kernel(void)
 	setup_arch_task_struct_size();
 #endif
 	setup_arch(&command_line);
-	redwood_kstage(1);	/* after setup_arch (PSCI already up) */
 	/* Static keys and static calls are needed by LSMs */
 	jump_label_init();
 	static_call_init();
@@ -1067,7 +1065,6 @@ void start_kernel(void)
 	sort_main_extable();
 	trap_init();
 	mm_core_init();
-	redwood_kstage(2);	/* after mm_core_init */
 	maple_tree_init();
 	poking_init();
 	ftrace_init();
@@ -1121,7 +1118,6 @@ void start_kernel(void)
 	softirq_init();
 	timekeeping_init();
 	time_init();
-	redwood_kstage(3);	/* after time_init */
 
 	/* This must be after timekeeping is initialized */
 	random_init();
@@ -1208,7 +1204,6 @@ void start_kernel(void)
 	kcsan_init();
 
 	/* Do the rest non-__init'ed, we're now alive */
-	redwood_kstage(4);	/* before rest_init */
 	rest_init();
 
 	/*
@@ -1435,9 +1430,6 @@ static void __init do_initcall_level(int level, char *command_line)
 {
 	initcall_entry_t *fn;
 
-	/* 11=core(1) .. 17=late(7); level 0 (pure) shares 10 with early */
-	redwood_kstage(10 + level);
-
 	parse_args(initcall_level_names[level],
 		   command_line, __start___param,
 		   __stop___param - __start___param,
@@ -1488,7 +1480,6 @@ static void __init do_pre_smp_initcalls(void)
 {
 	initcall_entry_t *fn;
 
-	redwood_kstage(10);	/* early (before pure/core/... initcalls) */
 	do_trace_initcall_level("early");
 	for (fn = __initcall_start; fn < __initcall0_start; fn++)
 		do_one_initcall(initcall_from_entry(fn));
@@ -1611,7 +1602,6 @@ static int __ref kernel_init(void *unused)
 	do_sysctl_args();
 
 	if (ramdisk_execute_command) {
-		redwood_kstage(20);	/* before running init */
 		ret = run_init_process(ramdisk_execute_command);
 		if (!ret)
 			return 0;

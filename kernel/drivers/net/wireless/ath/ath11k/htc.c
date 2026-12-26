@@ -85,10 +85,9 @@ int ath11k_htc_send(struct ath11k_htc *htc,
 				    ep->tx_credit_flow_enabled);
 
 	/*
-	 * Redwood fix D (2026-11-20): boot 21:27 died with an SError in this function, called from a Wi-Fi HAL binder
-	 * thread while the WLAN side was in low power (MODE OFF / WPSS off) after a failed re-init. A CE register access
-	 * to an unpowered/uninitialised WLAN block is a bus error (SError or a full SoC hang). While low power is active
-	 * only the task doing the enter/exit sequence may send.
+	 * Access to a CE register while the WLAN block has no power is a bus
+	 * error or hangs the SoC. In low power, only the task that enters or
+	 * leaves it may send.
 	 */
 	if (READ_ONCE(ab->lowpower_off) && READ_ONCE(ab->lp_owner) != current) {
 		ath11k_warn(ab, "redwood: htc send refused while low power (eid %d)\n", eid);

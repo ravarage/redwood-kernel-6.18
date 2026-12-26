@@ -296,7 +296,7 @@ static const struct of_device_id dt_match[] = {
 	{ .compatible = "qcom,adreno-3xx" },
 	/* for compatibility with imx5 gpu: */
 	{ .compatible = "amd,imageon" },
-	/* redwood: "qcom,kgsl-3d0" belongs to Qualcomm's KGSL module (m3n), not drm/msm */
+	/* redwood: "qcom,kgsl-3d0" belongs to Qualcomm's KGSL module, not drm/msm */
 	{}
 };
 

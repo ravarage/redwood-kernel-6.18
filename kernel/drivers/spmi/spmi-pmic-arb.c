@@ -17,7 +17,6 @@
 #include <linux/of_irq.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
-#include <linux/pstore.h>
 #include <linux/spmi.h>
 
 /* PMIC Arbiter configuration registers */
@@ -426,18 +425,11 @@ static int pmic_arb_read_cmd_unlocked(struct spmi_controller *ctrl, u32 cmd,
 	struct spmi_pmic_arb_bus *bus = spmi_controller_get_drvdata(ctrl);
 	struct spmi_pmic_arb *pmic_arb = bus->pmic_arb;
 	u8 bc = len - 1;
-	bool log_m = pmring_in_window();
 	int rc;
 
-	if (log_m)
-		pmring_log("MMIO+ spmi_rd sid=%u addr=0x%x cmd=0x%x",
-			   sid, addr, cmd);
 	pmic_arb_set_rd_cmd(pmic_arb, offset + PMIC_ARB_CMD, cmd);
 	rc = pmic_arb_wait_for_done(ctrl, pmic_arb->rd_base, sid, addr,
 				    PMIC_ARB_CHANNEL_OBS);
-	if (log_m)
-		pmring_log("MMIO- spmi_rd sid=%u addr=0x%x rc=%d",
-			   sid, addr, rc);
 	if (rc)
 		return rc;
 
@@ -514,8 +506,6 @@ static int pmic_arb_write_cmd_unlocked(struct spmi_controller *ctrl, u32 cmd,
 	struct spmi_pmic_arb_bus *bus = spmi_controller_get_drvdata(ctrl);
 	struct spmi_pmic_arb *pmic_arb = bus->pmic_arb;
 	u8 bc = len - 1;
-	bool log_m = pmring_in_window();
-	int rc;
 
 	/* Write data to FIFOs */
 	pmic_arb_write_data(pmic_arb, buf, offset + PMIC_ARB_WDATA0,
@@ -525,16 +515,9 @@ static int pmic_arb_write_cmd_unlocked(struct spmi_controller *ctrl, u32 cmd,
 					bc - 4);
 
 	/* Start the transaction */
-	if (log_m)
-		pmring_log("MMIO+ spmi_wr sid=%u addr=0x%x cmd=0x%x",
-			   sid, addr, cmd);
 	pmic_arb_base_write(pmic_arb, offset + PMIC_ARB_CMD, cmd);
-	rc = pmic_arb_wait_for_done(ctrl, pmic_arb->wr_base, sid, addr,
-				    PMIC_ARB_CHANNEL_RW);
-	if (log_m)
-		pmring_log("MMIO- spmi_wr sid=%u addr=0x%x rc=%d",
-			   sid, addr, rc);
-	return rc;
+	return pmic_arb_wait_for_done(ctrl, pmic_arb->wr_base, sid, addr,
+				      PMIC_ARB_CHANNEL_RW);
 }
 
 static int pmic_arb_write_cmd(struct spmi_controller *ctrl, u8 opc, u8 sid,
@@ -712,11 +695,7 @@ static void pmic_arb_chained_irq(struct irq_desc *desc)
 	/* status based dispatch */
 	bool acc_valid = false;
 	u32 irq_status = 0;
-	bool log_s = pmring_in_window();
-	unsigned int irqn = irq_desc_get_irq(desc);
 
-	if (log_s)
-		pmring_log("IRQ+ spmi irq=%u", irqn);
 	chained_irq_enter(chip, desc);
 
 	for (i = first >> 5; i <= last >> 5; ++i) {
@@ -735,15 +714,9 @@ static void pmic_arb_chained_irq(struct irq_desc *desc)
 			}
 			enable = readl_relaxed(
 					ver_ops->acc_enable(bus, apid));
-			if (enable & SPMI_PIC_ACC_ENABLE_BIT) {
-				if (log_s)
-					pmring_log("IRQ_DISPATCH+ spmi apid=%d en=0x%x",
-						   apid, enable);
+			if (enable & SPMI_PIC_ACC_ENABLE_BIT)
 				if (periph_interrupt(bus, apid) != 0)
 					handled++;
-				if (log_s)
-					pmring_log("IRQ_DISPATCH- spmi apid=%d", apid);
-			}
 		}
 	}
 
@@ -763,13 +736,8 @@ static void pmic_arb_chained_irq(struct irq_desc *desc)
 					dev_dbg(&bus->spmic->dev,
 						"Dispatching IRQ for apid=%d status=%x\n",
 						i, irq_status);
-					if (log_s)
-						pmring_log("IRQ_DISPATCH2+ spmi apid=%d st=0x%x",
-							   i, irq_status);
 					if (periph_interrupt(bus, i) != 0)
 						handled++;
-					if (log_s)
-						pmring_log("IRQ_DISPATCH2- spmi apid=%d", i);
 				}
 			}
 		}
@@ -779,9 +747,6 @@ static void pmic_arb_chained_irq(struct irq_desc *desc)
 		handle_bad_irq(desc);
 
 	chained_irq_exit(chip, desc);
-	if (log_s)
-		pmring_log("IRQ- spmi irq=%u handled=%u acc=%d",
-			   irqn, handled, acc_valid);
 }
 
 static void qpnpint_irq_ack(struct irq_data *d)
@@ -791,13 +756,8 @@ static void qpnpint_irq_ack(struct irq_data *d)
 	u8 irq = hwirq_to_irq(d->hwirq);
 	u16 apid = hwirq_to_apid(d->hwirq);
 	u8 data;
-	bool log_m = pmring_in_window();
 
-	if (log_m)
-		pmring_log("MMIO+ spmi_ack apid=%u irq_bit=%u", apid, irq);
 	writel_relaxed(BIT(irq), pmic_arb->ver_ops->irq_clear(bus, apid));
-	if (log_m)
-		pmring_log("MMIO- spmi_ack apid=%u", apid);
 
 	data = BIT(irq);
 	qpnpint_spmi_write(d, QPNPINT_REG_LATCHED_CLR, &data, 1);
@@ -879,17 +839,8 @@ static int qpnpint_irq_set_type(struct irq_data *d, unsigned int flow_type)
 static int qpnpint_irq_set_wake(struct irq_data *d, unsigned int on)
 {
 	struct spmi_pmic_arb_bus *bus = irq_data_get_irq_chip_data(d);
-	bool log_w = pmring_in_window();
-	int ret;
 
-	if (log_w)
-		pmring_log("SPMI_WAKE+ irq=%u hw=0x%lx apid=%u bus_irq=%d on=%u",
-			   d->irq, d->hwirq, (u16)hwirq_to_apid(d->hwirq), bus->irq, on);
-	ret = irq_set_irq_wake(bus->irq, on);
-	if (log_w)
-		pmring_log("SPMI_WAKE- irq=%u bus_irq=%d on=%u ret=%d",
-			   d->irq, bus->irq, on, ret);
-	return ret;
+	return irq_set_irq_wake(bus->irq, on);
 }
 
 static int qpnpint_get_irqchip_state(struct irq_data *d,

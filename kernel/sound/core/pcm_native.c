@@ -3531,9 +3531,9 @@ static int snd_pcm_common_ioctl(struct file *file,
 		return snd_pcm_forward_ioctl(substream, arg);
 	default:
 		/*
-		 * redwood 6.18 (2026-11-21): QTI vendor PCM ioctls ('U': LSM / sound trigger, msm-lsm-client) go to the
-		 * driver, as CONFIG_AUDIO_QGKI's snd_user_ioctl() did on 5.4. Without it the sound trigger HAL's
-		 * SNDRV_LSM_SET_SESSION_DATA_V2 got -ENOTTY -> sys.audio.restart.hal -> endless audioserver restarts.
+		 * QTI vendor ioctls (type 'U', for LSM and sound trigger) go to
+		 * the driver. The audio server restarts forever if the sound
+		 * trigger HAL gets -ENOTTY.
 		 */
 		if (_IOC_TYPE(cmd) == 'U') {
 			if (PCM_RUNTIME_CHECK(substream))

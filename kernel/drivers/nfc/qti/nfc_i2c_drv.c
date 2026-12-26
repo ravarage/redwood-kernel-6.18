@@ -4,7 +4,7 @@
  */
 
 #ifdef CONFIG_MACH_XIAOMI_REDWOOD
-/* redwood m4: dropped <linux/hwid.h>; its only use is the CONFIG_MACH_XIAOMI_REDWOOD
+/* dropped <linux/hwid.h>; its only use is the CONFIG_MACH_XIAOMI_REDWOOD
  * India guard below, which this kernel does not define (no hwid infrastructure here) */
 #endif
 #include "nfc_common.h"
@@ -264,7 +264,7 @@ out:
 
 static const struct file_operations nfc_i2c_dev_fops = {
 	.owner = THIS_MODULE,
-	/* redwood m4: 6.18 dropped no_llseek; a NULL .llseek is not seekable */
+	/* 6.18 dropped no_llseek; a NULL .llseek is not seekable */
 	.read = nfc_i2c_dev_read,
 	.write = nfc_i2c_dev_write,
 	.open = nfc_dev_open,
@@ -272,7 +272,7 @@ static const struct file_operations nfc_i2c_dev_fops = {
 	.unlocked_ioctl = nfc_dev_ioctl,
 };
 
-/* redwood m4: 6.18 i2c probe drops the i2c_device_id argument */
+/* 6.18 i2c probe drops the i2c_device_id argument */
 int nfc_i2c_dev_probe(struct i2c_client *client)
 {
 	int ret = 0;
@@ -417,7 +417,7 @@ err:
 	return ret;
 }
 
-/* redwood m4: 6.18 i2c remove is void */
+/* 6.18 i2c remove is void */
 void nfc_i2c_dev_remove(struct i2c_client *client)
 {
 	struct nfc_dev *nfc_dev = NULL;

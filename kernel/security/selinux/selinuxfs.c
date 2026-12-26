@@ -13,7 +13,6 @@
  */
 
 #include <linux/kernel.h>
-#include <linux/moduleparam.h>
 #include <linux/pagemap.h>
 #include <linux/page_size_compat.h>
 #include <linux/slab.h>
@@ -133,10 +132,6 @@ static ssize_t sel_read_enforce(struct file *filp, char __user *buf,
 }
 
 #ifdef CONFIG_SECURITY_SELINUX_DEVELOP
-static bool redwood_force_permissive = true;
-module_param(redwood_force_permissive, bool, 0444);
-MODULE_PARM_DESC(redwood_force_permissive, "Redwood test kernels: refuse enforcing (default Y; daily kernel: 0)");
-
 static ssize_t sel_write_enforce(struct file *file, const char __user *buf,
 				 size_t count, loff_t *ppos)
 
@@ -162,14 +157,6 @@ static ssize_t sel_write_enforce(struct file *file, const char __user *buf,
 		goto out;
 
 	new_value = !!scan_value;
-	/*
-	 * redwood m4 test kernel: stay permissive. The ROM is a user build, its init ignores
-	 * androidboot.selinux and always asks for enforcing.
-	 * 2026-11-20: switchable for the daily kernel: selinux.redwood_force_permissive=0 on the command line (and no
-	 * enforcing=0) lets init switch to enforcing as on the stock kernel. Default stays Y for every test image.
-	 */
-	if (redwood_force_permissive)
-		new_value = false;
 
 	old_value = enforcing_enabled();
 	if (new_value != old_value) {

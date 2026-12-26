@@ -22,17 +22,11 @@
 #include "core.h"
 #include "glue.h"
 
-static unsigned int redwood_pm_probe;
-module_param(redwood_pm_probe, uint, 0600);
-MODULE_PARM_DESC(redwood_pm_probe,
-	"Diagnostic system PM: 0 normal, 1 abort at entry, 2 core pair, 3 +clocks pair, 4 +interconnect pair, 5 +glue pair; all then abort");
-
 /*
- * redwood 2026-11-17 (boot227-229): after a cable unplug/replug the HS link never
- * finishes a bus reset (Reset -> Suspend, no Connection Done) unless the controller
- * and PHY were powered down and re-initialised in between. Stock dwc3-msm does that
- * on every disconnect (LPM, PHY clocks/LDOs off, full init on connect); mainline does
- * it only via runtime PM, which dwc3 core forbids by default. Allow it here.
+ * After a replug the HS link never finishes a bus reset unless the controller
+ * and PHY were powered down and initialised again in between. dwc3-msm does
+ * that on every disconnect. Here only runtime PM does it, which the dwc3 core
+ * forbids by default.
  */
 static bool redwood_rpm = true;
 module_param(redwood_rpm, bool, 0444);
@@ -106,10 +100,9 @@ struct dwc3_qcom {
 
 	enum usb_role		current_role;
 	/*
-	 * redwood 2026-11-24: held while the role is DEVICE (VBUS from a host), as dwc3-msm does with
-	 * pm_stay_awake() on 5.4. Without it the phone entered system suspend while cabled to a PC; the
-	 * controller suspended with the link still active ("HS-PHY not in L2") and the host saw the device
-	 * disconnect (adb lost, sometimes the port gave up until replug).
+	 * Held while a USB host is connected. In system suspend the controller
+	 * goes down with the link still active, and the host sees the device
+	 * disconnect.
 	 */
 	struct wakeup_source	*vbus_ws;
 	spinlock_t		vbus_lock;
@@ -605,15 +598,16 @@ static int dwc3_qcom_setup_irq(struct dwc3_qcom *qcom, struct platform_device *p
 }
 
 /*
- * redwood 2026-11-24: USB stays up while cabled to a PC.
- *  - role DEVICE (VBUS present): hold a runtime-PM reference, so the controller never runtime-suspends
- *    with the cable attached. During Android's boot-time function switch (adb -> mtp,adb) the gadget is
- *    briefly disconnected; the 1 s autosuspend then suspended the controller with the host link still up
- *    ("HS-PHY not in L2") and the link never came back until a replug. dwc3-msm (5.4) likewise only
- *    enters low power in peripheral mode on a real bus suspend.
- *  - host actually connected (dwc->connected): hold the wakeup source, so the phone does not enter system
- *    suspend under a PC (the host saw a disconnect at every suspend). On a wall charger no host connects,
- *    so system suspend is still allowed while charging (as dwc3-msm after charger detection).
+ * Keep USB up while a cable is in.
+ *
+ * In role DEVICE (VBUS present), hold a runtime PM reference. The gadget
+ * disconnects for a moment when Android switches functions, and an autosuspend
+ * at that point takes the controller down with the link still up, which then
+ * stays dead until a replug.
+ *
+ * While a host is connected (dwc->connected), hold the wakeup source as well to
+ * prevent system suspend. No host connects on a wall charger, so the phone
+ * still sleeps while charging.
  */
 static void dwc3_qcom_vbus_rpm(struct dwc3_qcom *qcom)
 {
@@ -702,9 +696,8 @@ static void dwc3_qcom_set_role_notifier(struct dwc3 *dwc, enum usb_role next_rol
 	}
 
 	/*
-	 * redwood 2026-11-17: VBUS is valid exactly while the role is DEVICE,
-	 * as in dwc3-msm (stock 5.4, 6.12). The old toggle also forced it on
-	 * for NONE -> HOST and never turned it off for HOST -> NONE.
+	 * VBUS is valid exactly while the role is DEVICE, as in dwc3-msm. HOST
+	 * and NONE must not set it.
 	 */
 	dev_info(qcom->dev, "role %d -> %d, vbus override %s\n",
 		 qcom->current_role, next_role,
@@ -733,13 +726,9 @@ static void dwc3_qcom_run_stop_notifier(struct dwc3 *dwc, bool is_on)
 		return;
 
 	/*
-	 * redwood 2026-11-17 (boot227): adbd closes FunctionFS on unplug and
-	 * userspace rebinds the UDC with no cable in. Forcing VBUS valid here
-	 * then left the controller in a session with no host, and after the
-	 * replug (role NONE -> DEVICE, override already on) the link never
-	 * completed a reset: Reset -> Suspend 6 ms later, no Connection Done.
-	 * dwc3-msm defers the pullup until VBUS instead; only force VBUS while
-	 * the cable is there, i.e. in the DEVICE role.
+	 * Userspace may bind the UDC with no cable in. Forcing VBUS valid then
+	 * leaves the controller in a session with no host, and the link does
+	 * not complete a reset after the next plug. Do it only in role DEVICE.
 	 */
 	if (READ_ONCE(qcom->current_role) != USB_ROLE_DEVICE)
 		return;
@@ -914,49 +903,9 @@ static int dwc3_qcom_pm_suspend(struct device *dev)
 	bool wakeup = device_may_wakeup(dev);
 	int ret;
 
-	if (unlikely(redwood_pm_probe)) {
-		if (redwood_pm_probe > 5 ||
-		    dwc->current_dr_role != DWC3_GCTL_PRTCAP_DEVICE)
-			return -EOPNOTSUPP;
-		dev_notice(dev, "redwood PM probe: Qcom suspend entry mode=%u\n",
-			   redwood_pm_probe);
-		if (redwood_pm_probe == 1)
-			return -ECANCELED;
-	}
-
 	ret = dwc3_pm_suspend(&qcom->dwc);
 	if (ret)
 		return ret;
-	if (unlikely(redwood_pm_probe >= 2)) {
-		int i, glue = 0;
-
-		switch (redwood_pm_probe) {
-		case 3:
-			for (i = 0; i < qcom->num_clocks; i++)
-				dev_notice(dev, "redwood PM probe: clock %d %s\n", i,
-					   qcom->clks[i].id ?: "?");
-			clk_bulk_disable_unprepare(qcom->num_clocks, qcom->clks);
-			glue = clk_bulk_prepare_enable(qcom->num_clocks, qcom->clks);
-			break;
-		case 4:
-			glue = dwc3_qcom_interconnect_disable(qcom);
-			dev_notice(dev, "redwood PM probe: interconnect off %d\n", glue);
-			glue = dwc3_qcom_interconnect_enable(qcom);
-			break;
-		case 5:
-			glue = dwc3_qcom_suspend(qcom, wakeup);
-			dev_notice(dev, "redwood PM probe: glue suspend %d\n", glue);
-			if (!glue)
-				glue = dwc3_qcom_resume(qcom, wakeup);
-			break;
-		}
-		dev_notice(dev, "redwood PM probe: mode %u glue pair %d, resuming core\n",
-			   redwood_pm_probe, glue);
-		ret = dwc3_pm_resume(&qcom->dwc);
-		dev_notice(dev, "redwood PM probe: core pair returned %d\n", ret);
-		return ret ?: (glue ?: -ECANCELED);
-	}
-
 	ret = dwc3_qcom_suspend(qcom, wakeup);
 	if (ret)
 		return ret;
@@ -967,10 +916,9 @@ static int dwc3_qcom_pm_suspend(struct device *dev)
 }
 
 /*
- * redwood 2026-11-20 (item 5, boot 22:00): after a PLUGGED s2idle the UDC stayed "not attached" although the Type-C
- * partner was still there; only a replug (role DEVICE -> NONE -> DEVICE: "vbus override on" + re-init) brought
- * adb back. The QSCRATCH VBUS-valid override does not survive the power collapse: set it again on resume while the
- * cable is in (role DEVICE).
+ * The VBUS override in QSCRATCH does not survive the power collapse in system
+ * suspend. Set it again on resume while the cable is in, or the gadget stays
+ * "not attached" until a replug.
  */
 static bool redwood_resume_vbus = true;
 module_param(redwood_resume_vbus, bool, 0644);

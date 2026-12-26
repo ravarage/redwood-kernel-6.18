@@ -1,4 +1,0 @@
-# m3l: battery readout over pmic_glink (ADSP battmgr). No UCSI: it could switch the USB role and drop adb.
-CONFIG_QCOM_PMIC_GLINK=m
-CONFIG_BATTERY_QCOM_BATTMGR=m
-# CONFIG_UCSI_PMIC_GLINK is not set

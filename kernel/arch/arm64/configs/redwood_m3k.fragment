@@ -1,4 +1,0 @@
-# m3k: touch (Goodix Berlin-D = GT9916 on QUP SPI13), modules loaded after adb
-CONFIG_QCOM_GPI_DMA=m
-CONFIG_SPI_QCOM_GENI=m
-CONFIG_TOUCHSCREEN_GOODIX_BERLIN_SPI=m

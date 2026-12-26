@@ -953,44 +953,6 @@ static struct iommu_domain *arm_smmu_domain_alloc_paging(struct device *dev)
 	return &smmu_domain->domain;
 }
 
-/* redwood m3n: dump the hardware stream mapping and context bank of a domain (KGSL debug) */
-void arm_smmu_redwood_dump(struct iommu_domain *domain)
-{
-	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
-	struct arm_smmu_device *smmu = smmu_domain->smmu;
-	int i, cb = smmu_domain->cfg.cbndx;
-
-	if (!smmu || arm_smmu_rpm_get(smmu) < 0)
-		return;
-	pr_emerg("rwsmmu %pa: domain type %u stage %d cbndx %d asid %u\n", &smmu->ioaddr,
-		 domain->type, smmu_domain->stage, cb, smmu_domain->cfg.asid);
-	pr_emerg("rwsmmu  scr0 %08x sgfsr %08x sgfsynr0 %08x sgfsynr1 %08x sgfar %016llx\n",
-		 arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sCR0), arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sGFSR),
-		 arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sGFSYNR0), arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sGFSYNR0 + 4),
-		 (u64)arm_smmu_gr0_read(smmu, 0x40) | ((u64)arm_smmu_gr0_read(smmu, 0x44) << 32));
-	for (i = 0; i < smmu->num_mapping_groups; i++) {
-		u32 smr = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_SMR(i));
-		u32 s2cr = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_S2CR(i));
-
-		if (smr || s2cr != 0x20000)
-			pr_emerg("rwsmmu  smr[%d]=%08x s2cr=%08x (type %lu cb %lu)\n", i, smr, s2cr,
-				 FIELD_GET(ARM_SMMU_S2CR_TYPE, s2cr), FIELD_GET(ARM_SMMU_S2CR_CBNDX, s2cr));
-	}
-	for (i = 0; i < smmu->num_context_banks && i < 2; i++)
-		pr_emerg("rwsmmu  cb%d sctlr %08x tcr %08x tcr2 %08x ttbr0 %016llx ttbr1 %016llx fsr %08x\n", i,
-			 arm_smmu_cb_read(smmu, i, ARM_SMMU_CB_SCTLR),
-			 arm_smmu_cb_read(smmu, i, ARM_SMMU_CB_TCR),
-			 arm_smmu_cb_read(smmu, i, ARM_SMMU_CB_TCR2),
-			 arm_smmu_cb_readq(smmu, i, ARM_SMMU_CB_TTBR0),
-			 arm_smmu_cb_readq(smmu, i, ARM_SMMU_CB_TTBR1),
-			 arm_smmu_cb_read(smmu, i, ARM_SMMU_CB_FSR));
-	for (i = 0; i < 2; i++)
-		pr_emerg("rwsmmu  cb%d far %016llx fsynr0 %08x\n", i,
-			 arm_smmu_cb_readq(smmu, i, ARM_SMMU_CB_FAR), arm_smmu_cb_read(smmu, i, ARM_SMMU_CB_FSYNR0));
-	arm_smmu_rpm_put(smmu);
-}
-EXPORT_SYMBOL_GPL(arm_smmu_redwood_dump);
-
 static void arm_smmu_domain_free(struct iommu_domain *domain)
 {
 	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
@@ -1224,11 +1186,12 @@ static void arm_smmu_master_install_s2crs(struct arm_smmu_master_cfg *cfg,
 }
 
 /*
- * redwood (boot153): the core installs firmware-requested direct mappings (DT iommu-addresses) only after the
- * attach when the domain had no page tables yet ("IOMMU driver was not able to establish FW requested direct
- * mapping"). For a live master (the display scanning out the bootloader splash) that window faults and the
- * panel stays black until the display driver re-initialises (~25 s). Map them here, after the context bank
- * exists but before the stream is switched to it. The core's later pass skips pages already mapped.
+ * Map the direct mappings requested by firmware (iommu-addresses) once the
+ * context bank exists, but before the stream is switched to it. The core only
+ * does so after the attach when the domain had no page tables yet. For a live
+ * master, such as the display scanning out the bootloader splash, that window
+ * faults and the panel stays black until the display driver starts. The later
+ * pass of the core skips pages that are already mapped.
  */
 static void arm_smmu_premap_direct(struct arm_smmu_domain *smmu_domain, struct device *dev)
 {
@@ -1248,8 +1211,11 @@ static void arm_smmu_premap_direct(struct arm_smmu_domain *smmu_domain, struct d
 			continue;
 		addr = ALIGN_DOWN(entry->start, SZ_4K);
 		end = ALIGN(entry->start + entry->length, SZ_4K);
-		/* boot155: use 2 MiB blocks where aligned, as the core does; SDE later unmaps the splash
-		 * in 2 MiB units and a 4 KiB-page table under a block-sized unmap WARNs and leaves it half mapped */
+		/*
+		 * Use 2 MiB blocks where aligned, as the core does. The display
+		 * driver later unmaps the splash in 2 MiB units, which must not
+		 * meet a table of 4 KiB pages.
+		 */
 		while (addr < end) {
 			size_t pgsize = SZ_4K, mapped = 0;
 

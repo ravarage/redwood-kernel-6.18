@@ -29,7 +29,7 @@ struct xiaomi_m20 {
 	struct regulator_bulk_data *supplies;
 };
 
-/* m3j bring-up: 1 = continuous HS clock lane instead of non-continuous */
+/* 1 = continuous HS clock lane instead of non-continuous */
 static bool clk_cont;
 module_param(clk_cont, bool, 0444);
 

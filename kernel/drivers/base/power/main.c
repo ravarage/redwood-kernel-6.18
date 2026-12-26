@@ -31,8 +31,6 @@
 #include <linux/sysctl.h>
 #include <linux/async.h>
 #include <linux/suspend.h>
-#include <linux/pstore.h>
-#include <linux/string.h>
 #include <trace/events/power.h>
 #include <linux/cpufreq.h>
 #include <linux/devfreq.h>
@@ -72,16 +70,6 @@ static pm_message_t pm_transition;
 
 static DEFINE_MUTEX(async_wip_mtx);
 static int async_error;
-
-/* RAM-boot diagnostic: abort and unwind before the next device after a
- * serialized suspend prefix. -1 leaves normal PM behavior unchanged. This
- * includes dependency/runtime-PM waits, which precede the callback watchdog.
- */
-static int redwood_suspend_prefix = -1;
-module_param(redwood_suspend_prefix, int, 0600);
-MODULE_PARM_DESC(redwood_suspend_prefix,
-	"Diagnostic suspend device prefix (-1 disabled, requires pm_async=0)");
-static unsigned int redwood_suspend_seen;
 
 /**
  * pm_hibernate_is_recovering - if recovering from hibernate due to error.
@@ -259,22 +247,6 @@ static void initcall_debug_report(struct device *dev, ktime_t calltime,
 		 (unsigned long long)ktime_us_delta(rettime, calltime));
 }
 
-static inline bool pmring_dev_relevant(const struct device *dev)
-{
-	const struct dev_pm_ops *dpm = dev->driver ? dev->driver->pm : NULL;
-	bool is_plat = dev->bus && dev->bus->name &&
-		       !strcmp(dev->bus->name, "platform");
-
-	if (!dev->driver)
-		return false;
-	if (dpm && (dpm->suspend || dpm->resume ||
-		    dpm->suspend_late || dpm->resume_early ||
-		    dpm->suspend_noirq || dpm->resume_noirq ||
-		    dpm->prepare || dpm->complete))
-		return true;
-	return !is_plat;
-}
-
 /**
  * dpm_wait - Wait for a PM operation to complete.
  * @dev: Device to wait for.
@@ -290,17 +262,8 @@ static void dpm_wait(struct device *dev, bool async)
 		return;
 
 	if (async || (pm_async_enabled && dev->power.async_suspend)) {
-		bool log_w = pmring_in_window() &&
-			     !completion_done(&dev->power.completion);
-
 		trace_android_vh_dpm_wait_start(dev);
-		if (log_w)
-			pmring_log("WAIT+ async=%d dev=%s drv=%s",
-				   async, dev_name(dev), dev_driver_string(dev));
 		wait_for_completion(&dev->power.completion);
-		if (log_w)
-			pmring_log("WAIT- async=%d dev=%s drv=%s",
-				   async, dev_name(dev), dev_driver_string(dev));
 		trace_android_vh_dpm_wait_finish(dev);
 	}
 }
@@ -535,41 +498,11 @@ static void dpm_show_time(ktime_t starttime, pm_message_t state, int error,
 		  usecs / USEC_PER_MSEC, usecs % USEC_PER_MSEC);
 }
 
-static bool pmring_cb_relevant(struct device *dev, pm_message_t state,
-			       const char *info)
-{
-	const struct dev_pm_ops *dpm = dev->driver ? dev->driver->pm : NULL;
-	bool is_plat = dev->bus && dev->bus->name &&
-		       !strcmp(dev->bus->name, "platform");
-
-	if (!pmring_in_window())
-		return false;
-
-	if (dpm && info) {
-		if (!strncmp(info, "noirq ", 6)) {
-			if (pm_noirq_op(dpm, state))
-				return true;
-		} else if (!strncmp(info, "late ", 5) ||
-			   !strncmp(info, "early ", 6)) {
-			if (pm_late_early_op(dpm, state))
-				return true;
-		} else if (pm_op(dpm, state)) {
-			return true;
-		}
-	}
-	if (dev->driver && dev->pm_domain && info && !strncmp(info, "noirq ", 6))
-		return true;
-	if (!is_plat && dev->driver)
-		return true;
-	return false;
-}
-
 static int dpm_run_callback(pm_callback_t cb, struct device *dev,
 			    pm_message_t state, const char *info)
 {
 	ktime_t calltime;
 	int error;
-	bool log_cb;
 
 	if (!cb)
 		return 0;
@@ -578,16 +511,7 @@ static int dpm_run_callback(pm_callback_t cb, struct device *dev,
 
 	pm_dev_dbg(dev, state, info);
 	trace_device_pm_callback_start(dev, info, state.event);
-	log_cb = pmring_cb_relevant(dev, state, info);
-	if (log_cb)
-		pmring_log("CB+ ev=0x%x %sdev=%s drv=%s fn=%ps",
-			   state.event, info ? info : "",
-			   dev_name(dev), dev_driver_string(dev), cb);
 	error = cb(dev);
-	if (log_cb)
-		pmring_log("CB- ev=0x%x %sdev=%s drv=%s ret=%d",
-			   state.event, info ? info : "",
-			   dev_name(dev), dev_driver_string(dev), error);
 	trace_device_pm_callback_end(dev, error);
 	suspend_report_result(dev, cb, error);
 
@@ -776,9 +700,6 @@ static bool is_async(struct device *dev)
 
 static bool __dpm_async(struct device *dev, async_func_t func)
 {
-	bool log_a;
-	bool ok;
-
 	if (dev->power.work_in_progress)
 		return true;
 
@@ -789,15 +710,7 @@ static bool __dpm_async(struct device *dev, async_func_t func)
 
 	get_device(dev);
 
-	log_a = pmring_in_window() && pmring_dev_relevant(dev);
-	if (log_a)
-		pmring_log("ASYNC_SCHED+ fn=%ps dev=%s drv=%s",
-			   func, dev_name(dev), dev_driver_string(dev));
-	ok = async_schedule_dev_nocall(func, dev);
-	if (log_a)
-		pmring_log("ASYNC_SCHED- fn=%ps dev=%s ok=%d",
-			   func, dev_name(dev), ok);
-	if (ok)
+	if (async_schedule_dev_nocall(func, dev))
 		return true;
 
 	put_device(dev);
@@ -1024,10 +937,7 @@ static void dpm_noirq_resume_devices(pm_message_t state)
 		}
 	}
 	mutex_unlock(&dpm_list_mtx);
-	pm_pr_dbg("waiting for deferred noirq resume callbacks\n");
-	pmring_log("ASYNC_SYNC+ phase=noirq_res");
 	async_synchronize_full();
-	pmring_log("ASYNC_SYNC- phase=noirq_res err=%d", READ_ONCE(async_error));
 	dpm_show_time(starttime, state, 0, "noirq");
 	if (READ_ONCE(async_error))
 		dpm_save_failed_step(SUSPEND_RESUME_NOIRQ);
@@ -1044,14 +954,10 @@ static void dpm_noirq_resume_devices(pm_message_t state)
  */
 void dpm_resume_noirq(pm_message_t state)
 {
-	pmring_log("DPM_R_NOIRQ+ ev=0x%x", state.event);
 	dpm_noirq_resume_devices(state);
 
-	pm_pr_dbg("restoring device IRQs\n");
 	resume_device_irqs();
 	device_wakeup_disarm_wake_irqs();
-	pm_pr_dbg("device IRQs restored and wake IRQs disarmed\n");
-	pmring_log("DPM_R_NOIRQ- ev=0x%x", state.event);
 }
 
 static void async_resume_early(void *data, async_cookie_t cookie);
@@ -1152,7 +1058,6 @@ void dpm_resume_early(pm_message_t state)
 	struct device *dev;
 	ktime_t starttime = ktime_get();
 
-	pmring_log("DPM_R_EARLY+ ev=0x%x", state.event);
 	trace_suspend_resume(TPS("dpm_resume_early"), state.event, true);
 
 	async_error = 0;
@@ -1187,16 +1092,12 @@ void dpm_resume_early(pm_message_t state)
 		}
 	}
 	mutex_unlock(&dpm_list_mtx);
-	pmring_log("ASYNC_SYNC+ phase=early_res");
 	async_synchronize_full();
-	pmring_log("ASYNC_SYNC- phase=early_res err=%d", READ_ONCE(async_error));
 	dpm_show_time(starttime, state, 0, "early");
 	if (READ_ONCE(async_error))
 		dpm_save_failed_step(SUSPEND_RESUME_EARLY);
 
 	trace_suspend_resume(TPS("dpm_resume_early"), state.event, false);
-	pmring_log("DPM_R_EARLY- ev=0x%x err=%d", state.event,
-		   READ_ONCE(async_error));
 }
 
 /**
@@ -1336,7 +1237,6 @@ void dpm_resume(pm_message_t state)
 	struct device *dev;
 	ktime_t starttime = ktime_get();
 
-	pmring_log("DPM_R+ ev=0x%x", state.event);
 	trace_suspend_resume(TPS("dpm_resume"), state.event, true);
 
 	pm_transition = state;
@@ -1371,9 +1271,7 @@ void dpm_resume(pm_message_t state)
 		}
 	}
 	mutex_unlock(&dpm_list_mtx);
-	pmring_log("ASYNC_SYNC+ phase=res");
 	async_synchronize_full();
-	pmring_log("ASYNC_SYNC- phase=res err=%d", READ_ONCE(async_error));
 	dpm_show_time(starttime, state, 0, NULL);
 	if (READ_ONCE(async_error))
 		dpm_save_failed_step(SUSPEND_RESUME);
@@ -1381,8 +1279,6 @@ void dpm_resume(pm_message_t state)
 	cpufreq_resume();
 	devfreq_resume();
 	trace_suspend_resume(TPS("dpm_resume"), state.event, false);
-	pmring_log("DPM_R- ev=0x%x err=%d", state.event,
-		   READ_ONCE(async_error));
 }
 
 /**
@@ -1484,11 +1380,9 @@ void dpm_complete(pm_message_t state)
  */
 void dpm_resume_end(pm_message_t state)
 {
-	pmring_log("DPM_R_END+ ev=0x%x", state.event);
 	dpm_resume(state);
 	pm_restore_gfp_mask();
 	dpm_complete(state);
-	pmring_log("DPM_R_END- ev=0x%x", state.event);
 }
 EXPORT_SYMBOL_GPL(dpm_resume_end);
 
@@ -1764,9 +1658,7 @@ static int dpm_noirq_suspend_devices(pm_message_t state)
 
 	mutex_unlock(&dpm_list_mtx);
 
-	pmring_log("ASYNC_SYNC+ phase=noirq_susp");
 	async_synchronize_full();
-	pmring_log("ASYNC_SYNC- phase=noirq_susp err=%d", READ_ONCE(async_error));
 
 	error = READ_ONCE(async_error);
 	if (error)
@@ -1978,9 +1870,7 @@ int dpm_suspend_late(pm_message_t state)
 
 	mutex_unlock(&dpm_list_mtx);
 
-	pmring_log("ASYNC_SYNC+ phase=late_susp");
 	async_synchronize_full();
-	pmring_log("ASYNC_SYNC- phase=late_susp err=%d", READ_ONCE(async_error));
 
 	error = READ_ONCE(async_error);
 	if (error) {
@@ -2001,7 +1891,6 @@ int dpm_suspend_end(pm_message_t state)
 	ktime_t starttime = ktime_get();
 	int error;
 
-	pmring_log("DPM_S_END+ ev=0x%x", state.event);
 	error = dpm_suspend_late(state);
 	if (error)
 		goto out;
@@ -2012,7 +1901,6 @@ int dpm_suspend_end(pm_message_t state)
 
 out:
 	dpm_show_time(starttime, state, error, "end");
-	pmring_log("DPM_S_END- ev=0x%x ret=%d", state.event, error);
 	return error;
 }
 EXPORT_SYMBOL_GPL(dpm_suspend_end);
@@ -2031,21 +1919,10 @@ static int legacy_suspend(struct device *dev, pm_message_t state,
 	int error;
 	ktime_t calltime;
 
-	bool log_cb;
-
 	calltime = initcall_debug_start(dev, cb);
 
 	trace_device_pm_callback_start(dev, info, state.event);
-	log_cb = pmring_cb_relevant(dev, state, info);
-	if (log_cb)
-		pmring_log("CB+ ev=0x%x legacy %sdev=%s drv=%s fn=%ps",
-			   state.event, info ? info : "",
-			   dev_name(dev), dev_driver_string(dev), cb);
 	error = cb(dev, state);
-	if (log_cb)
-		pmring_log("CB- ev=0x%x legacy %sdev=%s drv=%s ret=%d",
-			   state.event, info ? info : "",
-			   dev_name(dev), dev_driver_string(dev), error);
 	trace_device_pm_callback_end(dev, error);
 	suspend_report_result(dev, cb, error);
 
@@ -2093,21 +1970,6 @@ static void device_suspend(struct device *dev, pm_message_t state, bool async)
 
 	TRACE_DEVICE(dev);
 	TRACE_SUSPEND(0);
-
-	if (unlikely(state.event == PM_EVENT_SUSPEND &&
-		     redwood_suspend_prefix >= 0)) {
-		if (redwood_suspend_seen >= redwood_suspend_prefix) {
-			pr_notice("redwood PM prefix stopped before %s (%s), completed %u devices\n",
-				  dev_name(dev), dev_driver_string(dev),
-				  redwood_suspend_seen);
-			dev->power.direct_complete = false;
-			error = -ECANCELED;
-			goto Complete;
-		}
-		pr_notice("redwood PM prefix %u: %s (%s)\n",
-			  ++redwood_suspend_seen, dev_name(dev),
-			  dev_driver_string(dev));
-	}
 
 	dpm_wait_for_subordinate(dev, async);
 
@@ -2302,9 +2164,7 @@ int dpm_suspend(pm_message_t state)
 
 	mutex_unlock(&dpm_list_mtx);
 
-	pmring_log("ASYNC_SYNC+ phase=susp");
 	async_synchronize_full();
-	pmring_log("ASYNC_SYNC- phase=susp err=%d", READ_ONCE(async_error));
 
 	error = READ_ONCE(async_error);
 	if (error)
@@ -2455,15 +2315,6 @@ int dpm_prepare(pm_message_t state)
 {
 	int error = 0;
 
-	if (unlikely(state.event == PM_EVENT_SUSPEND &&
-		     redwood_suspend_prefix >= 0)) {
-		if (pm_async_enabled) {
-			pr_err("redwood PM prefix requires pm_async=0\n");
-			return -EINVAL;
-		}
-		redwood_suspend_seen = 0;
-	}
-
 	trace_suspend_resume(TPS("dpm_prepare"), state.event, true);
 
 	/*
@@ -2533,8 +2384,6 @@ int dpm_suspend_start(pm_message_t state)
 	ktime_t starttime = ktime_get();
 	int error;
 
-	pmring_window_set(true, "dpm_suspend_start", state.event);
-	pmring_log("DPM_S_START+ ev=0x%x", state.event);
 	error = dpm_prepare(state);
 	if (error)
 		dpm_save_failed_step(SUSPEND_PREPARE);
@@ -2544,7 +2393,6 @@ int dpm_suspend_start(pm_message_t state)
 	}
 
 	dpm_show_time(starttime, state, error, "start");
-	pmring_log("DPM_S_START- ev=0x%x ret=%d", state.event, error);
 	return error;
 }
 EXPORT_SYMBOL_GPL(dpm_suspend_start);

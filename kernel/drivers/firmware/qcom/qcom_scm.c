@@ -1061,7 +1061,7 @@ int qcom_scm_mem_protect_video_var(u32 cp_start, u32 cp_size,
 }
 EXPORT_SYMBOL_GPL(qcom_scm_mem_protect_video_var);
 
-/* redwood m4-data: QTI SCM calls used by the downstream IPA driver (Vajra-Neo 6.12 qcom_scm.c) */
+/* SCM calls used by the downstream IPA driver */
 int qcom_scm_mem_protect_region_id(phys_addr_t paddr, size_t size)
 {
 	struct qcom_scm_desc desc = {
@@ -1205,10 +1205,9 @@ int qcom_scm_assign_mem(phys_addr_t mem_addr, size_t mem_sz,
 EXPORT_SYMBOL_GPL(qcom_scm_assign_mem);
 
 /*
- * redwood: several regions in one MP_ASSIGN call, as the 6.12 secure_buffer.c batches
- * (qcom_scm_assign_mem_regions). One call per scatterlist entry made every secure video
- * buffer cost ~100 SCM round trips. Exported 2026-12-05 for msm-vidc's content-protection
- * assign (vidc-cp, ~557 calls per secure session start).
+ * Assign several regions in one MP_ASSIGN call. A call per scatterlist entry
+ * costs about 100 SCM round trips for every secure video buffer. Used by
+ * msm-vidc for content protection.
  */
 int redwood_scm_assign_mem_regions(const phys_addr_t *addr, const size_t *size,
 				   unsigned int nregions, u64 *srcvm,

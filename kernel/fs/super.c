@@ -1622,15 +1622,6 @@ const struct blk_holder_ops fs_holder_ops = {
 };
 EXPORT_SYMBOL_GPL(fs_holder_ops);
 
-/*
- * Redwood 2026-11-20 (standalone 6.18 boot): rwlockinit makes every partition except userdata + metadata read-only.
- * Android's fstab mounts persist (sensor registry the ADSP needs) read-write and got -EACCES, the ADSP sensor PD
- * crashed, the SSR then killed the kernel (swr readl abort). redwood_ro_fallback=1 restores the old behaviour for a
- * read-only block device: mount it READ-ONLY instead of failing. Nothing can be written either way.
- */
-static bool redwood_ro_fallback;
-core_param(redwood_ro_fallback, redwood_ro_fallback, bool, 0444);
-
 int setup_bdev_super(struct super_block *sb, int sb_flags,
 		struct fs_context *fc)
 {
@@ -1653,17 +1644,7 @@ int setup_bdev_super(struct super_block *sb, int sb_flags,
 	 */
 	if ((mode & BLK_OPEN_WRITE) && bdev_read_only(bdev)) {
 		bdev_fput(bdev_file);
-		if (!redwood_ro_fallback)
-			return -EACCES;
-		mode &= ~BLK_OPEN_WRITE;
-		sb->s_flags |= SB_RDONLY;
-		if (fc)
-			fc->sb_flags |= SB_RDONLY;
-		bdev_file = bdev_file_open_by_dev(sb->s_dev, mode, sb, &fs_holder_ops);
-		if (IS_ERR(bdev_file))
-			return PTR_ERR(bdev_file);
-		bdev = file_bdev(bdev_file);
-		pr_warn("redwood: %pg is read-only, mounted read-only (%s)\n", bdev, fc ? fc->source : "");
+		return -EACCES;
 	}
 
 	/*

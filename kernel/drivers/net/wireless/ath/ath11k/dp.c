@@ -1096,8 +1096,10 @@ int ath11k_dp_alloc(struct ath11k_base *ab)
 
 		dp->tx_ring[i].tx_status_head = 0;
 		dp->tx_ring[i].tx_status_tail = DP_TX_COMP_RING_SIZE - 1;
-		/* Redwood 2026-11-20: 1 MiB, CPU-only copy ring; kvmalloc so Wi-Fi on does not need an order-8 block
-		 * (boot 21:27 cycle 2: page allocation failure order:8 -> failed to init DP: -12) */
+		/*
+		 * 1 MiB copy ring that only the CPU uses. kvmalloc, as an
+		 * order-8 block may not be available when Wi-Fi is turned on.
+		 */
 		dp->tx_ring[i].tx_status = kvmalloc(size, GFP_KERNEL);
 		if (!dp->tx_ring[i].tx_status) {
 			ret = -ENOMEM;

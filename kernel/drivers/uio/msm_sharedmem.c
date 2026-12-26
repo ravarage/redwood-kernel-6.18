@@ -2,9 +2,7 @@
 /*
  * UIO shared-memory region for the remote processor's NV storage (rmt_storage).
  *
- * 6.18 port of the stock Xiaomi/Qualcomm driver
- * (vajra-5.4/drivers/uio/msm_sharedmem/msm_sharedmem.c) so the ROM's
- * /vendor/bin/rmt_storage keeps working: it reads
+ * Port of the downstream driver for /vendor/bin/rmt_storage, which reads
  * /sys/class/uio/uio<N>/{version,maps/map0/addr,maps/map0/size} and mmaps
  * /dev/uio<N>.
  *
@@ -29,7 +27,7 @@
 #define CLIENT_ID_PROP "qcom,client-id"
 #define MPSS_RMTS_CLIENT_ID 1
 
-/* vajra-5.4/include/soc/qcom/secure_buffer.h: VMID_NAV = 0x2B */
+/* VMID_NAV of the downstream secure_buffer.h */
 #define QCOM_SCM_VMID_NAV 0x2B
 
 static int uio_get_mem_index(struct uio_info *info, struct vm_area_struct *vma)

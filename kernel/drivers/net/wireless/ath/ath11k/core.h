@@ -1020,10 +1020,12 @@ struct ath11k_base {
 	bool lowpower_off;
 	bool lowpower_restarting;
 	bool lowpower_server_gone;
-	/* Redwood 2026-11-20 21:25: lowpower_mode 2 keeps WPSS running (MODE OFF + WLAN rails off only, like stock idle
-	 * shutdown and the Qualcomm 2023 series); set by ath11k_ahb, NULL elsewhere */
+	/*
+	 * With lowpower_mode 2 the WPSS keeps running and only MODE OFF is set
+	 * and the WLAN rails are dropped. Set by ath11k_ahb, NULL elsewhere.
+	 */
 	unsigned int lowpower_mode_used;
-	/* fix D (21:38): while the WLAN side is down or coming up, only this task may send to the firmware */
+	/* While the WLAN side is down or coming up, only this task may send to the firmware */
 	struct task_struct *lp_owner;
 	void (*lp_rails)(struct ath11k_base *ab, bool on);
 	struct completion lowpower_ready;
@@ -1270,16 +1272,9 @@ extern const struct ce_pipe_config ath11k_target_ce_config_wlan_qcn9074[];
 extern const struct service_to_pipe ath11k_target_service_to_ce_map_wlan_qcn9074[];
 int ath11k_core_qmi_firmware_ready(struct ath11k_base *ab);
 extern bool ath11k_lowpower;
-/* Redwood 2026-11-20 Wi-Fi LP freeze hunt: stock WLAN_EN delay (HOST_CAP TLV 0x2b), host delay before BDF, and
- * boundary markers at warn level (reach the console = the 5.4 "pmsg" pstore file after a reset). */
 extern unsigned int ath11k_wlan_en_delay_ms;
 extern unsigned int ath11k_lp_bdf_delay_ms;
-extern unsigned int ath11k_lp_cycle;
 extern unsigned int ath11k_lowpower_mode;
-#define ath11k_lpmark(ab, fmt, ...) do {						\
-	if ((ab)->lowpower_restarting)							\
-		ath11k_warn(ab, "LPMARK c%u " fmt "\n", ath11k_lp_cycle, ##__VA_ARGS__);	\
-} while (0)
 bool ath11k_core_any_pdevs_on(struct ath11k_base *ab);
 void ath11k_core_lowpower_enter(struct ath11k_base *ab);
 int ath11k_core_lowpower_exit(struct ath11k_base *ab);

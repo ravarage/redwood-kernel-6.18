@@ -72,7 +72,7 @@ source "drivers/nfc/s3fwrn5/Kconfig"
 source "drivers/nfc/st95hf/Kconfig"
 endmenu
 
-# redwood m4: outside the NFC menu on purpose — the menu depends on NFC (=m
+# outside the NFC menu on purpose — the menu depends on NFC (=m
 # here), which would clamp this to a module. Stock places it the same way.
 config NFC_QTI_I2C
 	tristate "QTI NCI based NFC I2C Slave Driver for SNxxx"

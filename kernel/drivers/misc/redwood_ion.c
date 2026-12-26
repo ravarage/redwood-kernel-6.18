@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * redwood m4: /dev/ion for the ROM's Qualcomm gralloc, whose libion only speaks the 5.4 ION ABI.
- * Allocations come from the dma-buf system heaps, the fd userspace gets is an ordinary dma-buf.
- * Only the calls that ABI uses: ALLOC, HEAP_QUERY, ABI_VERSION. FREE answers -ENOTTY, which makes
- * libion take its fd-based path. Secure allocations go to the qcom secure heap of their CP class.
+ * /dev/ion for the Qualcomm gralloc of the ROM, whose libion only speaks the
+ * ION ABI of Linux 5.4. Allocations come from the dma-buf system heaps and the
+ * fd returned is an ordinary dma-buf. Secure allocations go to the secure heap
+ * of their content-protection class.
+ *
+ * Only the calls that ABI uses are here: ALLOC, HEAP_QUERY and ABI_VERSION.
+ * FREE returns -ENOTTY, which makes libion take its fd-based path.
  */
 #include <linux/dma-buf.h>
 #include <linux/dma-heap.h>

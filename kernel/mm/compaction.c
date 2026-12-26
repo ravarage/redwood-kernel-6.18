@@ -1948,13 +1948,10 @@ static int sysctl_compact_unevictable_allowed __read_mostly = CONFIG_COMPACT_UNE
  * Tunable for proactive compaction. It determines how
  * aggressively the kernel should compact memory in the
  * background. It takes values in the range [0, 100].
- */
-/*
- * redwood 2026-11-25: proactive compaction off by default (5.4 had none). With the default 20, kcompactd kept
- * migrating pages after boot and while apps ran (3.7 M pages scanned, 1.1 M isolated in ~5 min); a launching
- * app's page faults then slept in migration_entry_wait_on_locked (Settings main thread: 280 ms of D state in
- * one launch, woken by kcompactd0). Demand compaction for high-order allocations is unchanged; the sysctl
- * vm.compaction_proactiveness can still enable it.
+ *
+ * Off by default. With 20, kcompactd keeps migrating pages while apps run, and
+ * page faults of a starting app then sleep in migration_entry_wait_on_locked()
+ * (280 ms in one launch). Compaction on demand is not affected.
  */
 static unsigned int __read_mostly sysctl_compaction_proactiveness;
 static int sysctl_extfrag_threshold = 500;

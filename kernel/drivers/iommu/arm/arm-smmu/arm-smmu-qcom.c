@@ -391,7 +391,7 @@ static int qcom_adreno_smmu_init_context(struct arm_smmu_domain *smmu_domain,
 static const struct of_device_id qcom_smmu_client_of_match[] __maybe_unused = {
 	{ .compatible = "qcom,adreno" },
 	{ .compatible = "qcom,adreno-gmu" },
-	/* redwood: Qualcomm KGSL GPU context banks and GMU (m3n) */
+	/* redwood: Qualcomm KGSL GPU context banks and GMU */
 	{ .compatible = "qcom,smmu-kgsl-cb" },
 	{ .compatible = "qcom,gpu-gmu" },
 	{ .compatible = "qcom,mdp4" },

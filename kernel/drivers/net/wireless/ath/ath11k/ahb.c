@@ -404,11 +404,13 @@ static void ath11k_ahb_stop(struct ath11k_base *ab)
 }
 
 /*
- * Redwood (2026-11-20, Wi-Fi low-power freeze): the stock icnss2 host votes three WCN6750 rails before it maps and
- * touches the WLAN register space (ref/stock-dtb/dtb0.dts:1324-1329, src/vajra-5.4/drivers/soc/qcom/icnss2/power.c):
- * vdd-cx-mx = pm7325 S7 0.824-1.12 V, vdd-1.8-xo = S1 1.872-2.04 V, vdd-1.3-rfa = S8 1.256-1.5 V. Upstream ath11k
- * votes none; boot 17:53 froze inside firmware_ready (first CE/MMIO access) after a WPSS cold boot.
- * ath11k.wlan_rails=1 votes them before every WPSS boot and drops them after every WPSS shutdown (0 = upstream).
+ * The downstream driver votes for three WCN6750 rails before it touches the
+ * WLAN registers: vdd-cx-mx (0.824-1.12 V), vdd-1.8-xo (1.872-2.04 V) and
+ * vdd-1.3-rfa (1.256-1.5 V). ath11k votes for none, and the first register
+ * access after a cold boot of the WPSS can then freeze the SoC.
+ *
+ * ath11k.wlan_rails=1 votes for them before every WPSS boot and drops the votes
+ * after every shutdown.
  */
 static bool ath11k_wlan_rails;
 module_param_named(wlan_rails, ath11k_wlan_rails, bool, 0644);

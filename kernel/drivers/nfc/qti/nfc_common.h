@@ -23,7 +23,7 @@
 #include <linux/uaccess.h>
 #include <linux/slab.h>
 #include <linux/regulator/consumer.h>
-/* redwood m4: nfcinfo.h / ipc_logging.h are QTI out-of-tree headers */
+/* nfcinfo.h / ipc_logging.h are QTI out-of-tree headers */
 #include "nfc_qti_compat.h"
 #include "nfc_i2c_drv.h"
 #include "nfc_i3c_drv.h"

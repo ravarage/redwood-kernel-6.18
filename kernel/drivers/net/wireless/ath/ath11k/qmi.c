@@ -26,9 +26,9 @@
 #define FW_BUILD_ID_MASK "QC_IMAGE_VERSION_STRING="
 
 /*
- * redwood (2026-12-05): default off. On WCN6750 under Gunyah the ath11k core start that follows the end of cold-boot
- * calibration (~7 s after firmware start) silently resets the SoC (PS_HOLD warm reset) in about 3 of 4 boots; with
- * calibration off, core start runs right after FW_INIT_DONE and no reset was seen (FINDINGS 12-05 17:45/18:00).
+ * Off by default. On the WCN6750 of redwood the core start that follows cold
+ * boot calibration resets the SoC in most boots. Without calibration it runs
+ * right after FW_INIT_DONE, which is stable.
  */
 bool ath11k_cold_boot_cal;
 EXPORT_SYMBOL(ath11k_cold_boot_cal);
@@ -1749,7 +1749,6 @@ int ath11k_qmi_host_cap_send(struct ath11k_base *ab)
 		req.wlan_enable_delay_valid = 1;
 		req.wlan_enable_delay = ath11k_wlan_en_delay_ms;
 	}
-	ath11k_lpmark(ab, "host_cap (wlan_enable_delay %u)", req.wlan_enable_delay_valid ? req.wlan_enable_delay : 0);
 	req.bdf_support_valid = 1;
 	req.bdf_support = 1;
 
@@ -2993,7 +2992,6 @@ static int ath11k_qmi_event_load_bdf(struct ath11k_qmi *qmi)
 	int ret;
 
 	ret = ath11k_qmi_request_target_cap(ab);
-	ath11k_lpmark(ab, "target_cap rc %d", ret);
 	if (ret < 0) {
 		ath11k_warn(ab, "failed to request qmi target capabilities: %d\n",
 			    ret);
@@ -3001,7 +2999,6 @@ static int ath11k_qmi_event_load_bdf(struct ath11k_qmi *qmi)
 	}
 
 	ret = ath11k_qmi_request_device_info(ab);
-	ath11k_lpmark(ab, "device_info rc %d bar %pK", ret, ab->mem);
 	if (ret < 0) {
 		ath11k_warn(ab, "failed to request qmi device info: %d\n", ret);
 		return ret;
@@ -3011,10 +3008,8 @@ static int ath11k_qmi_event_load_bdf(struct ath11k_qmi *qmi)
 		msleep(ath11k_lp_bdf_delay_ms);
 	if (ab->hw_params.supports_regdb)
 		ath11k_qmi_load_bdf_qmi(ab, true);
-	ath11k_lpmark(ab, "regdb done");
 
 	ret = ath11k_qmi_load_bdf_qmi(ab, false);
-	ath11k_lpmark(ab, "bdf done rc %d", ret);
 	if (ret < 0) {
 		ath11k_warn(ab, "failed to load board data file: %d\n", ret);
 		return ret;
@@ -3299,7 +3294,6 @@ static void ath11k_qmi_driver_event_work(struct work_struct *work)
 			}
 
 			ret = ath11k_qmi_wlanfw_m3_info_send(ab);
-			ath11k_lpmark(ab, "m3 info rc %d", ret);
 			if (ret < 0) {
 				ath11k_warn(ab,
 					    "failed to send qmi m3 info req: %d\n", ret);
@@ -3308,7 +3302,6 @@ static void ath11k_qmi_driver_event_work(struct work_struct *work)
 
 			break;
 		case ATH11K_QMI_EVENT_FW_INIT_DONE:
-			ath11k_lpmark(ab, "FW_INIT_DONE event");
 			clear_bit(ATH11K_FLAG_QMI_FAIL, &ab->dev_flags);
 			if (ab->lowpower_restarting) {
 				complete(&ab->lowpower_ready);

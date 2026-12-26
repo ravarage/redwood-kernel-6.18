@@ -549,10 +549,10 @@ enum {
 };
 
 /*
- * redwood 6.18 (2026-11-21): 32-bit QTI HALs (android.hardware.audio.service is ARM32 on redwood) send vendor 'U'
- * ioctls (LSM / sound trigger) through compat. 5.4 passed them to substream->ops->compat_ioctl (CONFIG_AUDIO_QGKI);
- * 6.18 has no such op, so the vendor driver registers a handler here. It returns -ENOIOCTLCMD for substreams that
- * are not its own.
+ * 32-bit QTI HALs send vendor ioctls (type 'U', for LSM and sound trigger).
+ * There is no compat_ioctl op for substreams any more, so the vendor driver
+ * registers a handler here. It returns -ENOIOCTLCMD for substreams that are not
+ * its own.
  */
 static int (*snd_pcm_vendor_compat_ioctl)(struct snd_pcm_substream *substream, unsigned int cmd,
 					  void __user *arg);

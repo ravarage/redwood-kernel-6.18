@@ -14,9 +14,10 @@
 #include "ufshcd-priv.h"
 #include <linux/moduleparam.h>
 
-/* Redwood guard (2026-11-20): /dev/ufs-bsg0 may only read descriptors, attributes and flags (librpmb
- * reads UFS descriptors there), and select boot LUN A or B (the boot HAL switches slots with it after
- * an OTA). Other writes, task management, UIC and ARPMB are refused.
+/*
+ * /dev/ufs-bsg0 may only read descriptors, attributes and flags (librpmb does)
+ * and select boot LUN A or B, which the boot HAL uses to switch slots after an
+ * OTA. Other writes, task management, UIC and ARPMB are refused.
  */
 static bool redwood_ufs_bsg_readonly = true;
 module_param(redwood_ufs_bsg_readonly, bool, 0444);

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * redwood m4: /dev/wlan for the ROM's Wi-Fi HAL (WIFI_DRIVER_STATE_CTRL_PARAM). qcacld turns the
- * chip on and off when "ON"/"OFF" is written here; ath11k has no such switch, the interface is up
- * as soon as the WPSS runs, so the write only has to succeed.
+ * /dev/wlan for the Wi-Fi HAL of the ROM (WIFI_DRIVER_STATE_CTRL_PARAM). qcacld
+ * turns the chip on and off when "ON" or "OFF" is written here. ath11k has no
+ * such switch, its interface is up as soon as the WPSS runs, so the write only
+ * has to succeed.
  */
 #include <linux/fs.h>
 #include <linux/miscdevice.h>
