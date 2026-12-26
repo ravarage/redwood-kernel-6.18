@@ -163,6 +163,16 @@ in `build/tools/`, RAM boot, its own test, part 1 again.
 - `e510b597d8af`, `b3da73f09499` (UFS MCQ): this chip has no MCQ.
 - `515197fb5cf9` (conntrack helper bit): needs `b8b09dc2bf35`, which 6.18 does not have.
 
+### 2.8 Vendor modules whose source has fixes that the image does not carry yet
+
+The copies in `kernel/kernel/module/redwood/` are older than the source for the modules below. The cloud session has no
+Qualcomm 6.12 headers (`src/qcom-6.12`), only stand-ins, so it did not replace them. Build each one on the PC with its
+script in `build/tools/`, one module per image, and compare its imports with `check-modules.py` before the RAM boot.
+
+| Module | Fixed in source | Test |
+|---|---|---|
+| `msm-vidc.ko` | An output buffer that the codec returns as read only kept a reference for ever; a buffer above 4 GiB of codec address space was reported as allocated after it was freed. Both only happen after another error | check 10 of part 1, Netflix HD |
+
 ## Reporting back
 
 For each task write into `docs/PHONE-RESULTS.md`: date, image sha256, the commit, the test with its numbers, kept or

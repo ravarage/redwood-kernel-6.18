@@ -403,12 +403,6 @@ static struct dma_buf *vidc_dma_heap_alloc(size_t size, u32 ion_flags)
 	return dma_heap_buffer_alloc(heaps[cached], size, O_RDWR, 0);
 }
 
-/*
- * Move the pages of a mapped buffer between HLOS and a content-protection VMID. While the VMID owns them
- * the kernel must not touch them (stage 2 fault), so this runs after the IOMMU mapping exists and before it
- * is torn down, and such buffers are never mapped into the kernel. On a partial failure the chunks already
- * moved are moved back; if that fails too the caller keeps the buffer alive forever.
- */
 #define VIDC_CP_BATCH_REGIONS	32
 #define VIDC_CP_BATCH_BYTES	SZ_2M
 
@@ -604,7 +598,8 @@ static int alloc_dma_mem(size_t size, u32 align, u32 flags,
 	if ((dma_addr_t)mem->device_addr != iova) {
 		s_vpr_e(sid, "iova(%pa) truncated to %#x",
 			&iova, mem->device_addr);
-		goto fail_device_address;
+		rc = -EINVAL;
+		goto fail_cp_assign;
 	}
 
 	if (flags & SMEM_SECURE) {
