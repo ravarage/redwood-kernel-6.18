@@ -82,7 +82,6 @@ bool qcom_tzmem_shm_bridge_is_enabled(void)
 }
 EXPORT_SYMBOL_GPL(qcom_tzmem_shm_bridge_is_enabled);
 
-
 /* List of machines that are known to not support SHM bridge correctly. */
 static const char *const qcom_tzmem_blacklist[] = {
 	"qcom,sc7180", /* hang in rmtfs memory assignment */

@@ -6,13 +6,11 @@
 #include <linux/blk-crypto.h>
 #include <linux/device-mapper.h>
 #include <linux/f2fs_fs.h>
-
-#ifndef F2FS_MIN_BLKSIZE
-#define F2FS_MIN_BLKSIZE 4096UL
-#endif
 #include <linux/highmem.h>
 #include <linux/magic.h>
 #include <linux/module.h>
+
+#define F2FS_MIN_BLKSIZE 4096UL
 
 #define DM_MSG_PREFIX		"default-key"
 
