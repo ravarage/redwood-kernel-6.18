@@ -16,7 +16,6 @@
 #include <linux/spmi.h>
 #include <linux/slab.h>
 #include <linux/nvmem-consumer.h>
-#include "qti_bcl_ipc_logging.h"
 #include "qti_bcl_common.h"
 
 #define BCL_DRIVER_NAME       "bcl_pmic5"
@@ -82,7 +81,6 @@
 
 #define BCL_TRIGGER_THRESHOLD 1
 #define MAX_PERPH_COUNT       3
-#define IPC_LOGPAGES          10
 
 #define BPM_EN_OFFSET 0xA0
 #define BPM_MAX_IBAT_OFFSET 0xA2
@@ -101,14 +99,6 @@
 #define BCL_INTR_CFG_EN_OFFSET 0x90
 #define BCL_VBAT_LVL0_EN 0x7
 #define BCL_VBAT_LVL0_DIS 0x6
-
-#define BCL_IPC(dev, msg, args...)      do { \
-			if ((dev) && (dev)->ipc_log) { \
-				ipc_log_string((dev)->ipc_log, \
-					"[%s]: %s: " msg, \
-					current->comm, __func__, args); \
-			} \
-		} while (0)
 
 enum bcl_monitor_type {
 	BCL_MON_DEFAULT,
@@ -522,8 +512,6 @@ static int bcl_read_ibat(struct thermal_zone_device *tz, int *adc_value)
 		bat_data->last_val = *adc_value;
 	}
 	pr_debug("ibat:%d mA ADC:0x%02x\n", bat_data->last_val, val);
-	BCL_IPC(bat_data->dev, "ibat:%d mA ADC:0x%02x\n",
-		 bat_data->last_val, val);
 
 	if (!bcl_perph->enable_bpm)
 		return ret;
@@ -574,8 +562,6 @@ static int bcl_read_vbat_tz(struct thermal_zone_device *tzd, int *adc_value)
 		bat_data->last_val = *adc_value;
 	}
 	pr_debug("vbat:%d mv\n", bat_data->last_val);
-	BCL_IPC(bat_data->dev, "vbat:%d mv ADC:0x%02x\n",
-			bat_data->last_val, val);
 
 	return ret;
 }
@@ -611,7 +597,6 @@ static int bcl_set_adc_value(struct bcl_device *bcl_perph,
 	}
 
 	ret = bcl_write_register(bcl_perph, addr, *val);
-	BCL_IPC(bcl_perph, "threshold:%d mV ADC:0x%x\n", temp, *val);
 	return ret;
 }
 
@@ -633,7 +618,7 @@ static int bcl_config_vph_cb(struct notifier_block *nb,
 	return ret;
 }
 
-/* redwood 6.18: trip index without the thermal core's private structures */
+/* Find the trip index without the thermal core's private structures */
 struct bcl_trip_find {
 	const struct thermal_trip *want;
 	int idx;
@@ -737,11 +722,6 @@ static int bcl_set_lbat(struct thermal_zone_device *tz, int low, int high)
 				bat_data->type,
 				bat_data->irq_num,
 				low, high);
-		BCL_IPC(bcl_perph,
-		"Irq %d cleared for bcl type %s.Rearm irq.low: %d, high: %d, irq_count: %d\n",
-				bat_data->irq_num,
-				bcl_int_names[bat_data->type],
-				low, high, bcl_perph->stats[bcl_lvl].counter);
 	}
 
 	mutex_unlock(&bat_data->state_trans_lock);
@@ -786,8 +766,6 @@ static int bcl_read_lbat(struct thermal_zone_device *tz, int *adc_value)
 		bcl_read_ibat(bcl_perph->param[BCL_2S_IBAT_LVL0].tz_dev, &ibat);
 	if (bcl_perph->param[BCL_VBAT_LVL0].tz_dev)
 		bcl_read_vbat_tz(bcl_perph->param[BCL_VBAT_LVL0].tz_dev, &vbat);
-	BCL_IPC(bcl_perph, "LVLbat:%d irq_status:%d val:%d\n", bat_data->type,
-			val, bat_data->last_val);
 
 	if (!bcl_perph->enable_bpm)
 		return ret;
@@ -854,7 +832,7 @@ static irqreturn_t bcl_handle_irq(int irq, void *data)
 	struct bcl_peripheral_data *perph_data =
 		(struct bcl_peripheral_data *)data;
 	unsigned int irq_status = 0;
-	int ibat = 0, vbat = 0, ret = 0;
+	int ibat = 0, vbat = 0;
 	uint32_t bcl_lvl = 0;
 	struct bcl_device *bcl_perph;
 	unsigned long long start_ts = 0, end_ts = 0;
@@ -885,19 +863,6 @@ static irqreturn_t bcl_handle_irq(int irq, void *data)
 		"Irq:%d triggered for bcl type:%s. status:%u ibat=%d vbat=%d\n",
 			irq, bcl_int_names[perph_data->type],
 			irq_status, ibat, vbat);
-		BCL_IPC(bcl_perph,
-		"Irq:%d triggered for bcl type:%s. status:%u ibat=%d vbat=%d\n",
-			irq, bcl_int_names[perph_data->type],
-			irq_status, ibat, vbat);
-		if (bcl_perph->enable_bpm) {
-			BCL_IPC(bcl_perph,
-			"BPM:lvl0:%d lvl1:%d lvl2:%d max_ibat:%d sync_vbat:%d min_vbat:%d sync_ibat:%d,ret:%d\n",
-				bcl_perph->bpm_stats.lvl0_cnt, bcl_perph->bpm_stats.lvl1_cnt,
-				bcl_perph->bpm_stats.lvl2_cnt,
-				bcl_perph->bpm_stats.max_ibat, bcl_perph->bpm_stats.sync_vbat,
-				bcl_perph->bpm_stats.min_vbat, bcl_perph->bpm_stats.sync_ibat, ret);
-		}
-
 		bcl_update_trigger_stats(&bcl_perph->stats[bcl_lvl], ibat, vbat, start_ts);
 		if (bcl_perph->stats[bcl_lvl].max_mitig_latency < (end_ts - start_ts)) {
 			bcl_perph->stats[bcl_lvl].max_mitig_latency = end_ts - start_ts;
@@ -909,7 +874,7 @@ static irqreturn_t bcl_handle_irq(int irq, void *data)
 	} else {
 		++bcl_perph->stats[bcl_lvl].self_cleared_counter;
 		if (bcl_perph->enable_bpm)
-			ret = get_bpm_stats(bcl_perph, &bcl_perph->bpm_stats);
+			get_bpm_stats(bcl_perph, &bcl_perph->bpm_stats);
 	}
 
 	return IRQ_HANDLED;
@@ -1152,6 +1117,7 @@ static int bcl_get_ibat_config(struct platform_device *pdev,
 
 	return 0;
 }
+
 static void bcl_probe_ibat(struct platform_device *pdev,
 					struct bcl_device *bcl_perph)
 {
@@ -1278,14 +1244,7 @@ static void bcl_configure_bcl_peripheral(struct bcl_device *bcl_perph)
 
 static void bcl_remove(struct platform_device *pdev)
 {
-	int i = 0;
-	struct bcl_device *bcl_perph =
-		(struct bcl_device *)dev_get_drvdata(&pdev->dev);
-
-	for (; i < BCL_TYPE_MAX; i++) {
-		if (!bcl_perph->param[i].tz_dev)
-			continue;
-	}
+	struct bcl_device *bcl_perph = dev_get_drvdata(&pdev->dev);
 
 	if (!bcl_perph->desc->vbat_zone_enabled)
 		bcl_pmic5_notifier_unregister(&bcl_perph->nb);
@@ -1364,8 +1323,6 @@ static int bcl_probe(struct platform_device *pdev)
 					bcl_perph->fg_bcl_addr,
 					bcl_device_ct - 1);
 
-	bcl_perph->ipc_log = ipc_log_context_create(IPC_LOGPAGES,
-							bcl_name, 0);
 	bcl_stats_init(bcl_name, bcl_perph, MAX_BCL_LVL_COUNT);
 
 	return 0;
@@ -1379,9 +1336,11 @@ static int bcl_freeze(struct device *dev)
 
 	for (i = 0; i < ARRAY_SIZE(bcl_int_names); i++) {
 		bcl_data = &bcl_perph->param[i];
+		if (bcl_data->irq_num <= 0)
+			continue;
 
 		mutex_lock(&bcl_data->state_trans_lock);
-		if (bcl_data->irq_num > 0 && bcl_data->irq_enabled) {
+		if (bcl_data->irq_enabled) {
 			disable_irq(bcl_data->irq_num);
 			bcl_data->irq_enabled = false;
 		}
@@ -1400,8 +1359,11 @@ static int bcl_restore(struct device *dev)
 
 	for (i = 0; i < ARRAY_SIZE(bcl_int_names); i++) {
 		bcl_data = &bcl_perph->param[i];
+		if (bcl_data->irq_num <= 0)
+			continue;
+
 		mutex_lock(&bcl_data->state_trans_lock);
-		if (bcl_data->irq_num > 0 && !bcl_data->irq_enabled) {
+		if (!bcl_data->irq_enabled) {
 			ret = devm_request_threaded_irq(dev,
 					bcl_data->irq_num, NULL, bcl_handle_irq,
 					IRQF_TRIGGER_RISING | IRQF_ONESHOT,

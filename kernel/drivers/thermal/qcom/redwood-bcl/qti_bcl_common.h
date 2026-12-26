@@ -88,7 +88,6 @@ struct bcl_device {
 	uint8_t				bcl_param_1;
 	uint8_t				bcl_type;
 	uint8_t				enable_bpm;
-	void				*ipc_log;
 	int				bcl_monitor_type;
 	bool				ibat_ccm_enabled;
 	bool				disable_vbat_lvl0_in_suspend;
