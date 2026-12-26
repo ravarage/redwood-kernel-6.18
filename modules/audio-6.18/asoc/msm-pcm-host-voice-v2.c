@@ -679,6 +679,9 @@ static void hpcm_copy_playback_data_from_queue(struct dai_data *dai_data,
 		if (*len > HPCM_MAX_VOC_PKT_SIZE) {
 			pr_err("%s:Playback data len %d overflow\n",
 				__func__, *len);
+			*len = 0;
+			list_add_tail(&buf_node->list, &dai_data->free_queue);
+			spin_unlock_irqrestore(&dai_data->dsp_lock, dsp_flags);
 			return;
 		}
 
@@ -1132,6 +1135,13 @@ static int msm_pcm_playback_copy(struct snd_pcm_substream *substream, int a,
 	if (ret > 0) {
 		if (fbytes <= HPCM_MAX_VOC_PKT_SIZE) {
 			spin_lock_irqsave(&dai_data->dsp_lock, dsp_flags);
+			/* woken by a stop, without a free buffer */
+			if (list_empty(&dai_data->free_queue)) {
+				spin_unlock_irqrestore(&dai_data->dsp_lock,
+						       dsp_flags);
+				ret = -EPIPE;
+				goto done;
+			}
 			buf_node =
 				list_first_entry(&dai_data->free_queue,
 						struct hpcm_buf_node, list);
@@ -1187,6 +1197,13 @@ static int msm_pcm_capture_copy(struct snd_pcm_substream *substream,
 	if (ret > 0) {
 		if (fbytes <= HPCM_MAX_VOC_PKT_SIZE) {
 			spin_lock_irqsave(&dai_data->dsp_lock, dsp_flags);
+			/* woken by a stop, without captured data */
+			if (list_empty(&dai_data->filled_queue)) {
+				spin_unlock_irqrestore(&dai_data->dsp_lock,
+						       dsp_flags);
+				ret = -EPIPE;
+				goto done;
+			}
 			buf_node = list_first_entry(&dai_data->filled_queue,
 					struct hpcm_buf_node, list);
 			list_del(&buf_node->list);
@@ -1359,6 +1376,13 @@ static int msm_pcm_hw_params(struct snd_soc_component *component,
 
 	pr_debug("%s: %s\n", __func__, substream->pcm->id);
 	mutex_lock(&prtd->lock);
+
+	/* Closing the other stream of the session resets the mixer config */
+	if (prtd->mixer_conf.sess_indx < 0) {
+		pr_err("%s: no session configured\n", __func__);
+		ret = -EINVAL;
+		goto done;
+	}
 
 	/* Allocate and map voice host PCM ion buffer */
 	if (prtd->session[prtd->mixer_conf.sess_indx].sess_paddr == 0) {

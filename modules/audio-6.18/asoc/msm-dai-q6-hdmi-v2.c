@@ -119,16 +119,13 @@ static int msm_dai_q6_ext_disp_device_idx_put(struct snd_kcontrol *kcontrol,
 		return -EINVAL;
 	}
 
-	if ((ucontrol->value.integer.value[0] > (DP_CONTROLLER_MAX - 1)) ||
-		(ucontrol->value.integer.value[1] > (DP_STREAM_MAX - 1)) ||
-		(ucontrol->value.integer.value[0] < 0) ||
-		(ucontrol->value.integer.value[1] < 0)) {
+	if (ucontrol->value.integer.value[0] < 0 ||
+	    ucontrol->value.integer.value[0] >= DP_CONTROLLER_MAX) {
 		pr_err("%s: DP control index invalid\n", __func__);
 		return -EINVAL;
 	}
 
 	dai_data->ctl_idx = ucontrol->value.integer.value[0];
-	dai_data->stream_idx = ucontrol->value.integer.value[1];
 	/*
 	 * Clamp stream_idx to a valid range rather than hard-failing.
 	 * The HAL passes an int[2] array but tinyalsa copies it using
@@ -137,12 +134,12 @@ static int msm_dai_q6_ext_disp_device_idx_put(struct snd_kcontrol *kcontrol,
 	 * uses stream 0, so defaulting out-of-range values to 0 is safe.
 	 */
 	if (ucontrol->value.integer.value[1] < 0 ||
-	    ucontrol->value.integer.value[1] > (DP_STREAM_MAX - 1)) {
-		pr_info("%s out-of-range ! Fall-back to single-stream DP \n",__func__);
+	    ucontrol->value.integer.value[1] >= DP_STREAM_MAX) {
+		pr_debug("%s: stream index out of range, using 0\n", __func__);
 		dai_data->stream_idx = 0;
-	}
-	else
+	} else {
 		dai_data->stream_idx = ucontrol->value.integer.value[1];
+	}
 
 	pr_debug("%s: DP ctl id %d stream id %d\n", __func__,
 		 dai_data->ctl_idx, dai_data->stream_idx);

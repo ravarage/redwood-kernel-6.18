@@ -299,11 +299,11 @@ static int msm_pcm_soft_volume_ctl_put(struct snd_kcontrol *kcontrol,
 		rc = msm_pcm_set_soft_volume_params(prtd, &soft_params);
 	} else {
 		pr_err("%s: prtd not found\n", __func__);
-		return -ENODEV;
+		rc = -ENODEV;
 	}
 	} else {
 		pr_err("%s: substream ref count is invalid\n", __func__);
-		return -ENODEV;
+		rc = -ENODEV;
 	}
 exit:
 	mutex_unlock(&pdata->lock);
@@ -1333,9 +1333,10 @@ static int msm_pcm_capture_copy(struct snd_pcm_substream *substream,
 		}
 
 		if ((size == 0 || size < prtd->pcm_count) && ((offset + size) < prtd->pcm_count)) {
-			memset(bufptr + offset + size, 0, prtd->pcm_count - size);
-			if (fbytes > prtd->pcm_count)
-				size = xfer = prtd->pcm_count;
+			memset(bufptr + offset + size, 0,
+			       prtd->pcm_count - offset - size);
+			if (fbytes > prtd->pcm_count - offset)
+				size = xfer = prtd->pcm_count - offset;
 			else
 				size = xfer = fbytes;
 		}
@@ -1468,9 +1469,14 @@ static int msm_pcm_mmap(struct snd_soc_component *component,
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct msm_audio *prtd = runtime->private_data;
 	struct audio_client *ac = prtd->audio_client;
-	struct audio_port_data *apd = ac->port;
+	struct audio_port_data *apd;
 	struct audio_buffer *ab;
 	int dir = -1;
+
+	/* prepare() frees the client if the DSP refuses the stream */
+	if (!ac)
+		return -EINVAL;
+	apd = ac->port;
 
 	prtd->mmap_flag = 1;
 
@@ -2574,21 +2580,19 @@ static int msm_pcm_channel_mixer_cfg_ctl_put(struct snd_kcontrol *kcontrol,
 		return -EINVAL;
 	}
 
+	if (!msm_pcm_chmixer_channels_valid(ucontrol->value.integer.value[2],
+					    ucontrol->value.integer.value[3])) {
+		pr_err("%s: Invalid channels, in %ld, out %ld\n", __func__,
+		       ucontrol->value.integer.value[2],
+		       ucontrol->value.integer.value[3]);
+		return -EINVAL;
+	}
+
 	chmixer_pspd->enable = ucontrol->value.integer.value[0];
 	chmixer_pspd->rule = ucontrol->value.integer.value[1];
 	chmixer_pspd->input_channel = ucontrol->value.integer.value[2];
 	chmixer_pspd->output_channel = ucontrol->value.integer.value[3];
 	chmixer_pspd->port_idx = ucontrol->value.integer.value[4];
-
-	if (chmixer_pspd->input_channel < 0 ||
-		chmixer_pspd->input_channel > PCM_FORMAT_MAX_NUM_CHANNEL_V8 ||
-		chmixer_pspd->output_channel < 0 ||
-		chmixer_pspd->output_channel > PCM_FORMAT_MAX_NUM_CHANNEL_V8) {
-		pr_err("%s: Invalid channels, in %d, out %d\n",
-				__func__, chmixer_pspd->input_channel,
-				chmixer_pspd->output_channel);
-		return -EINVAL;
-	}
 
 	mutex_lock(&pdata->lock);
 	if (substream->runtime && substream->ref_count <= 0) {
@@ -3184,18 +3188,16 @@ static int msm_pcm_chmixer_ec_ref_cfg_ctl_put(
 		return -EINVAL;
 	}
 
-	chmixer_ec_ref->input_channel = ucontrol->value.integer.value[0];
-	chmixer_ec_ref->output_channel = ucontrol->value.integer.value[1];
-
-	if (chmixer_ec_ref->input_channel < 0 ||
-		chmixer_ec_ref->input_channel > PCM_FORMAT_MAX_NUM_CHANNEL_V8 ||
-		chmixer_ec_ref->output_channel < 0 ||
-		chmixer_ec_ref->output_channel > PCM_FORMAT_MAX_NUM_CHANNEL_V8) {
-		pr_err("%s: Invalid channels, in %d, out %d\n",
-				__func__, chmixer_ec_ref->input_channel,
-				chmixer_ec_ref->output_channel);
+	if (!msm_pcm_chmixer_channels_valid(ucontrol->value.integer.value[0],
+					    ucontrol->value.integer.value[1])) {
+		pr_err("%s: Invalid channels, in %ld, out %ld\n", __func__,
+		       ucontrol->value.integer.value[0],
+		       ucontrol->value.integer.value[1]);
 		return -EINVAL;
 	}
+
+	chmixer_ec_ref->input_channel = ucontrol->value.integer.value[0];
+	chmixer_ec_ref->output_channel = ucontrol->value.integer.value[1];
 
 	/* cache value and take effect during adm open stage */
 	msm_pcm_routing_set_stream_ec_ref_chmix_cfg(fe_id, chmixer_ec_ref);

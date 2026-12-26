@@ -994,6 +994,7 @@ static int msm_lsm_dereg_model(struct snd_pcm_substream *substream,
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	struct lsm_sound_model *sm = NULL;
 	struct lsm_client *client = prtd->lsm_client;
+	bool found = false;
 	int rc = 0;
 
 	if (p_info->model_id != 0 &&
@@ -1011,11 +1012,13 @@ static int msm_lsm_dereg_model(struct snd_pcm_substream *substream,
 			dev_dbg(rtd->dev,
 				"%s: current snd_model: %d, looking for snd_model %d\n",
 				 __func__, sm->model_id, p_info->model_id);
-			if (sm->model_id == p_info->model_id)
+			if (sm->model_id == p_info->model_id) {
+				found = true;
 				break;
+			}
 		}
 
-		if (sm->model_id == p_info->model_id) {
+		if (found) {
 			if (p_info->param_size != sizeof(p_info->model_id)) {
 				rc = -EINVAL;
 				pr_err("%s: %s failed, p_info->param_size is invalid: %d\n",
@@ -1581,10 +1584,6 @@ static int msm_lsm_ioctl_shared(struct snd_pcm_substream *substream,
 			break;
 		}
 
-		dev_dbg(rtd->dev, "SND Model Magic no byte[0] %x,\n"
-			 "byte[1] %x, byte[2] %x byte[3] %x\n",
-			 snd_model_v2.data[0], snd_model_v2.data[1],
-			 snd_model_v2.data[2], snd_model_v2.data[3]);
 		prtd->lsm_client->num_confidence_levels =
 			snd_model_v2.num_confidence_levels;
 
@@ -1689,8 +1688,6 @@ static int msm_lsm_ioctl_shared(struct snd_pcm_substream *substream,
 				ts_lsw = prtd->event_status->timestamp_lsw;
 				ts_msw = prtd->event_status->timestamp_msw;
 				status = prtd->event_status->status;
-				spin_unlock_irqrestore(&prtd->event_lock,
-						       flags);
 			} else {
 				spin_unlock_irqrestore(&prtd->event_lock,
 						       flags);
@@ -1736,6 +1733,8 @@ static int msm_lsm_ioctl_shared(struct snd_pcm_substream *substream,
 						payload_size);
 				}
 			}
+			/* A new event may reallocate event_status */
+			spin_unlock_irqrestore(&prtd->event_lock, flags);
 
 			if (!rc)
 				rc = msm_lsm_start_lab_buffer(prtd, status);
@@ -1781,8 +1780,6 @@ static int msm_lsm_ioctl_shared(struct snd_pcm_substream *substream,
 			if (prtd->det_event) {
 				payload_size = prtd->det_event->payload_size;
 				status = prtd->det_event->status;
-				spin_unlock_irqrestore(&prtd->event_lock,
-						       flags);
 			} else {
 				spin_unlock_irqrestore(&prtd->event_lock,
 						       flags);
@@ -1795,6 +1792,7 @@ static int msm_lsm_ioctl_shared(struct snd_pcm_substream *substream,
 			}
 
 			if (user->payload_size < payload_size) {
+				spin_unlock_irqrestore(&prtd->event_lock, flags);
 				dev_err(rtd->dev,
 					"%s: provided %d bytes isn't enough, needs %d bytes\n",
 					__func__, user->payload_size,
@@ -1807,6 +1805,7 @@ static int msm_lsm_ioctl_shared(struct snd_pcm_substream *substream,
 			memcpy((uint8_t *)user + sizeof(*user),
 			       (uint8_t *)prtd->det_event + sizeof(*prtd->det_event),
 			       payload_size);
+			spin_unlock_irqrestore(&prtd->event_lock, flags);
 
 			rc = msm_lsm_start_lab_buffer(prtd, status);
 		} else if (xchg) {
@@ -2344,6 +2343,7 @@ static int msm_lsm_ioctl_compat(struct snd_pcm_substream *substream,
 				"%s: %s: not supported if using topology\n",
 				__func__, "SET_PARAMS_32");
 			err = -EINVAL;
+			goto done;
 		}
 
 		if (copy_from_user(&det_params32, arg,
@@ -2420,7 +2420,7 @@ static int msm_lsm_ioctl_compat(struct snd_pcm_substream *substream,
 
 		if (p_data.data_size != expected_size) {
 			dev_err(rtd->dev,
-				"%s: %s: Invalid size %d, expected_size %d\n",
+				"%s: %s: Invalid size %d, expected_size %zu\n",
 				__func__, "SET_MODULE_PARAMS(_V2)_32",
 				p_data.data_size, expected_size);
 			err = -EINVAL;
@@ -2788,9 +2788,9 @@ static int msm_lsm_ioctl(struct snd_soc_component *component, struct snd_pcm_sub
 				ptr_info_v2 = &info_v2;
 				temp_ptr_info++;
 			} else {
-				if (LSM_REG_MULTI_SND_MODEL != temp_ptr_info_v2->param_type ||
+				if (LSM_REG_MULTI_SND_MODEL != temp_ptr_info_v2->param_type &&
 				    LSM_DEREG_MULTI_SND_MODEL !=
-								temp_ptr_info_v2->param_type ||
+								temp_ptr_info_v2->param_type &&
 				    LSM_MULTI_SND_MODEL_CONFIDENCE_LEVELS !=
 								temp_ptr_info_v2->param_type) {
 					/* set sound model id to 0 for backward compatibility */
@@ -3053,9 +3053,6 @@ free:
 	}
 done:
 	mutex_unlock(&prtd->lsm_api_lock);
-	/* redwood 6.18 debug (2026-11-21): STHAL SET_SESSION_DATA_V2 fails with no kernel print */
-	if (err)
-		pr_err_ratelimited("redwood-lsm: ioctl 0x%x (nr %u) failed %d\n", cmd, _IOC_NR(cmd), err);
 	return err;
 }
 
@@ -4100,16 +4097,13 @@ static int msm_lsm_module_params_put(struct snd_kcontrol *kcontrol,
 		return -EFAULT;
 	}
 
-	//mutex_lock(&lsm_dev->lock);
 	if (!runtime) {
 		pr_err("%s: Invalid runtime\n", __func__);
-		//mutex_unlock(&lsm_dev->lock);
 		return -EINVAL;
 	}
 	prtd = runtime->private_data;
 	if (!prtd || !prtd->lsm_client) {
 		pr_err("%s: No LSM session active\n", __func__);
-		//mutex_unlock(&lsm_dev->lock);
 		return -EINVAL;
 	}
 	mutex_lock(&prtd->lsm_api_lock);
@@ -4195,12 +4189,10 @@ static int msm_lsm_module_params_put(struct snd_kcontrol *kcontrol,
 	}
 	kfree(params_temp);
 	mutex_unlock(&prtd->lsm_api_lock);
-	//mutex_unlock(&lsm_dev->lock);
 	return 0;
 
 err_free_pdata:
 	mutex_unlock(&prtd->lsm_api_lock);
-	//mutex_unlock(&lsm_dev->lock);
 	return err;
 }
 
@@ -5147,7 +5139,6 @@ static long msm_lsm_cdev_ioctl(struct file *file,
 				(cmpxchg(&prtd->event_avail, 1, 0) ||
 				 (xchg = atomic_cmpxchg(&prtd->event_wait_stop,
 							1, 0))));
-		//mutex_lock(&prtd->lsm_api_lock);
 		/* Re-validate session under lsm_dev->lock after sleeping.
 		* msm_lsm_close() clears the LUT before freeing prtd, so if
 		* the session was closed while we waited, GET_INFO fails here. */
@@ -5193,14 +5184,13 @@ static long msm_lsm_cdev_ioctl(struct file *file,
 			dev_dbg(rtd->dev, "%s: %s: Wait aborted\n",
 					__func__, "SNDRV_LSM_GENERIC_DET_EVENT");
 		}
-		__pm_relax(prtd->ws); /* moved inside the lock scope */
+		__pm_relax(prtd->ws);
 		mutex_unlock(&prtd->lsm_api_lock);
 
 		if (copy_to_user((void *)arg, &lsm_info, sizeof(lsm_info)))
 		{
 			pr_err("%s: copy to user failed", __func__);
 		}
-		//__pm_relax(prtd->ws);
 		break;
 	case LSM_CDEV_GET_MODULE_PARAMS: {
 		struct lsm_cdev_param param;
@@ -5299,7 +5289,7 @@ destroy_device:
 destroy_class:
 	class_destroy(lsm_dev->cls);
 unregister_chrdev:
-	unregister_chrdev_region(0, 1);
+	unregister_chrdev_region(lsm_dev->dev_num, MINOR_NUMBER_COUNT);
 	return ret;
 }
 
@@ -5308,7 +5298,7 @@ static int msm_lsm_destroy_char_dev(struct lsm_char_dev *lsm_dev)
 	cdev_del(&lsm_dev->cdev);
 	device_destroy(lsm_dev->cls, lsm_dev->dev_num);
 	class_destroy(lsm_dev->cls);
-	unregister_chrdev_region(0, 1);
+	unregister_chrdev_region(lsm_dev->dev_num, MINOR_NUMBER_COUNT);
 
 	return 0;
 }
@@ -5365,7 +5355,6 @@ static int msm_lsm_vendor_compat_ioctl(struct snd_pcm_substream *substream, unsi
 				       void __user *arg)
 {
 	struct snd_soc_pcm_runtime *rtd;
-	int err;
 
 	if (!substream || !substream->private_data || !substream->runtime ||
 	    !substream->runtime->private_data)
@@ -5373,10 +5362,7 @@ static int msm_lsm_vendor_compat_ioctl(struct snd_pcm_substream *substream, unsi
 	rtd = substream->private_data;
 	if (!snd_soc_rtdcom_lookup(rtd, DRV_NAME))
 		return -ENOIOCTLCMD;
-	err = msm_lsm_ioctl_compat(substream, cmd, arg);
-	if (err)
-		pr_err_ratelimited("redwood-lsm: compat ioctl 0x%x (nr %u) failed %d\n", cmd, _IOC_NR(cmd), err);
-	return err;
+	return msm_lsm_ioctl_compat(substream, cmd, arg);
 }
 #endif
 

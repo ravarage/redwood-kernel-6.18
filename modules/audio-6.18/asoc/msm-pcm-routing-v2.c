@@ -2510,7 +2510,7 @@ bool msm_pcm_routing_get_portid_copp_idx(int fe_id,
 	if (!is_mm_lsm_fe_id(fe_id)) {
 		/* bad ID assigned in machine driver */
 		pr_err("%s: bad MM ID %d\n", __func__, fe_id);
-		return -EINVAL;
+		return false;
 	}
 
 	for (be_index = 0; be_index < MSM_BACKEND_DAI_MAX; be_index++) {
@@ -39868,7 +39868,6 @@ static const struct snd_soc_dapm_route intercon_tdm[] = {
 	{"PRI_TDM_RX_3_Voice Mixer", "VoiceMMode2", "VOICEMMODE2_DL"},
 	{"PRI_TDM_RX_3", NULL, "PRI_TDM_RX_3_Voice Mixer"},
 
-	//{"SEC_TDM_RX_0_Voice Mixer", "CSVoice", "CS-VOICE_DL1"},
 	{"SEC_MI2S_RX_Voice Mixer", "CSVoice", "CS-VOICE_DL1"},
 	{"QUAT_TDM_RX_2_Voice Mixer", "VoiceMMode1", "VOICEMMODE1_DL"},
 	{"QUAT_TDM_RX_2", NULL, "QUAT_TDM_RX_2_Voice Mixer"},
@@ -43944,9 +43943,9 @@ static int msm_dai_q6_asrc_config_put(
 
 	/* validate parameters */
 	if (enable >= ENABLE_ASRC_MAX
-		|| fe_id >= MSM_FRONTEND_DAI_MAX
-		|| dir >= MAX_SESSION_TYPES
-		|| be_id >= MSM_BACKEND_DAI_MAX
+		|| fe_id < 0 || fe_id >= MSM_FRONTEND_DAI_MAX
+		|| dir < 0 || dir >= MAX_SESSION_TYPES
+		|| be_id < 0 || be_id >= MSM_BACKEND_DAI_MAX
 		|| m_io >= MODULE_PORT_MAX) {
 		pr_err("%s:Invalid input param: enable=%d, fe_id=%d, dir=%d, \
 			be_id=%d, m_io=%d, param=0x%x\n", __func__, enable,

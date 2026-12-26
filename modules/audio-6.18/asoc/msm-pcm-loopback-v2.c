@@ -1012,6 +1012,14 @@ static int msm_pcm_channel_mixer_cfg_ctl_put(struct snd_kcontrol *kcontrol,
 		return -EINVAL;
 	}
 
+	if (!msm_pcm_chmixer_channels_valid(ucontrol->value.integer.value[2],
+					    ucontrol->value.integer.value[3])) {
+		pr_err("%s: Invalid channels, in %ld, out %ld\n", __func__,
+		       ucontrol->value.integer.value[2],
+		       ucontrol->value.integer.value[3]);
+		return -EINVAL;
+	}
+
 	chmixer_pspd->enable = ucontrol->value.integer.value[0];
 	chmixer_pspd->rule = ucontrol->value.integer.value[1];
 	chmixer_pspd->input_channel = ucontrol->value.integer.value[2];
@@ -1021,11 +1029,6 @@ static int msm_pcm_channel_mixer_cfg_ctl_put(struct snd_kcontrol *kcontrol,
 	if (chmixer_pspd->enable) {
 		if (session_type == SESSION_TYPE_RX &&
 			!chmixer_pspd->override_in_ch_map) {
-			if (chmixer_pspd->input_channel > PCM_FORMAT_MAX_NUM_CHANNEL_V8) {
-				pr_err("%s: Invalid channel count %d\n",
-					__func__, chmixer_pspd->input_channel);
-				return -EINVAL;
-			}
 			q6asm_map_channels(asm_ch_map,
 				chmixer_pspd->input_channel, false);
 			for (i = 0; i < PCM_FORMAT_MAX_NUM_CHANNEL_V8; i++)
@@ -1034,11 +1037,6 @@ static int msm_pcm_channel_mixer_cfg_ctl_put(struct snd_kcontrol *kcontrol,
 			reset_override_in_ch_map = true;
 		} else if (session_type == SESSION_TYPE_TX &&
 			!chmixer_pspd->override_out_ch_map) {
-			if (chmixer_pspd->output_channel > PCM_FORMAT_MAX_NUM_CHANNEL_V8) {
-				pr_err("%s: Invalid channel count %d\n",
-					__func__, chmixer_pspd->output_channel);
-				return -EINVAL;
-			}
 			q6asm_map_channels(asm_ch_map,
 				chmixer_pspd->output_channel, false);
 			for (i = 0; i < PCM_FORMAT_MAX_NUM_CHANNEL_V8; i++)
@@ -1613,18 +1611,16 @@ static int msm_pcm_chmixer_ec_ref_cfg_ctl_put(
 		return -EINVAL;
 	}
 
-	chmixer_ec_ref->input_channel = ucontrol->value.integer.value[0];
-	chmixer_ec_ref->output_channel = ucontrol->value.integer.value[1];
-
-	if (chmixer_ec_ref->input_channel < 0 ||
-		chmixer_ec_ref->input_channel > PCM_FORMAT_MAX_NUM_CHANNEL_V8 ||
-		chmixer_ec_ref->output_channel < 0 ||
-		chmixer_ec_ref->output_channel > PCM_FORMAT_MAX_NUM_CHANNEL_V8) {
-		pr_err("%s: Invalid channels, in %d, out %d\n",
-				__func__, chmixer_ec_ref->input_channel,
-				chmixer_ec_ref->output_channel);
+	if (!msm_pcm_chmixer_channels_valid(ucontrol->value.integer.value[0],
+					    ucontrol->value.integer.value[1])) {
+		pr_err("%s: Invalid channels, in %ld, out %ld\n", __func__,
+		       ucontrol->value.integer.value[0],
+		       ucontrol->value.integer.value[1]);
 		return -EINVAL;
 	}
+
+	chmixer_ec_ref->input_channel = ucontrol->value.integer.value[0];
+	chmixer_ec_ref->output_channel = ucontrol->value.integer.value[1];
 
 	/* cache value and take effect during adm open stage */
 	msm_pcm_routing_set_stream_ec_ref_chmix_cfg(fe_id, chmixer_ec_ref);

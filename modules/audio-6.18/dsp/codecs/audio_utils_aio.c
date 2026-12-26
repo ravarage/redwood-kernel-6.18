@@ -1144,7 +1144,7 @@ static int audio_aio_async_read(struct q6audio_aio *audio,
 				struct audio_aio_buffer_node *buf_node)
 {
 	struct audio_client *ac;
-	struct audio_aio_read_param param;
+	struct audio_aio_read_param param = {};
 	int rc;
 
 	pr_debug("%s[%pK]: Send read buff %pK phy %pK len %d\n",
@@ -1165,6 +1165,25 @@ static int audio_aio_async_read(struct q6audio_aio *audio,
 	return rc;
 }
 
+/* The DSP reads data_len bytes; in non-tunnel mode the meta data comes first. */
+static bool audio_aio_write_len_valid(struct q6audio_aio *audio,
+				const struct msm_audio_aio_buf *buf)
+{
+	if (buf->data_len > buf->buf_len)
+		return false;
+	return !audio->feedback || buf->data_len >= sizeof(struct dec_meta_in);
+}
+
+/* Free a buffer that was not queued and drop its hold on the ion region. */
+static void audio_aio_buf_reject(struct q6audio_aio *audio,
+				struct audio_aio_buffer_node *buf_node)
+{
+	if (buf_node->paddr)
+		audio_aio_ion_fixup(audio, buf_node->buf.buf_addr,
+				    buf_node->buf.buf_len, 0, NULL);
+	kfree(buf_node);
+}
+
 static int audio_aio_buf_add_shared(struct q6audio_aio *audio, u32 dir,
 				struct audio_aio_buffer_node *buf_node)
 {
@@ -1182,18 +1201,22 @@ static int audio_aio_buf_add_shared(struct q6audio_aio *audio, u32 dir,
 		if (!buf_node->paddr ||
 			(buf_node->paddr & 0x1) ||
 			(!audio->feedback && !buf_node->buf.data_len)) {
-			kfree(buf_node);
+			audio_aio_buf_reject(audio, buf_node);
 			return -EINVAL;
 		}
 		ret = extract_meta_out_info(audio, buf_node, 1);
 		if (ret) {
 			pr_debug("%s: extract meta failed with %d\n",
 				  __func__, ret);
-			kfree(buf_node);
+			audio_aio_buf_reject(audio, buf_node);
 			return ret;
 		}
 		/* Not a EOS buffer */
 		if (!(buf_node->meta_info.meta_in.nflags & AUDIO_DEC_EOS_SET)) {
+			if (!audio_aio_write_len_valid(audio, &buf_node->buf)) {
+				audio_aio_buf_reject(audio, buf_node);
+				return -EINVAL;
+			}
 			spin_lock_irqsave(&audio->dsp_lock, flags);
 			ret = audio_aio_async_write(audio, buf_node);
 			/* EOS buffer handled in driver */
@@ -1230,7 +1253,7 @@ static int audio_aio_buf_add_shared(struct q6audio_aio *audio, u32 dir,
 		if (!buf_node->paddr ||
 			(buf_node->paddr & 0x1) ||
 			(buf_node->buf.buf_len < PCM_BUFSZ_MIN)) {
-			kfree(buf_node);
+			audio_aio_buf_reject(audio, buf_node);
 			return -EINVAL;
 		}
 		/* No EOS reached */

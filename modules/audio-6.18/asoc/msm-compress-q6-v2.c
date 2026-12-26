@@ -3316,6 +3316,7 @@ static int msm_compr_capture_copy(struct snd_compr_stream *cstream,
 	struct snd_compr_runtime *runtime = cstream->runtime;
 	struct msm_compr_audio *prtd = runtime->private_data;
 	void *source;
+	size_t copy;
 	unsigned long flags;
 
 	pr_debug("%s: count = %zd\n", __func__, count);
@@ -3334,8 +3335,12 @@ static int msm_compr_capture_copy(struct snd_compr_stream *cstream,
 	source = prtd->buffer + prtd->app_pointer;
 	/* check if we have requested amount of data to copy to user*/
 	if (count <= prtd->received_total - prtd->bytes_copied)	{
+		copy = min_t(size_t, count,
+			     prtd->buffer_size - prtd->app_pointer);
 		spin_unlock_irqrestore(&prtd->lock, flags);
-		if (copy_to_user(buf, source, count)) {
+		/* the data can wrap around the end of the ring buffer */
+		if (copy_to_user(buf, source, copy) ||
+		    copy_to_user(buf + copy, prtd->buffer, count - copy)) {
 			pr_err("copy_to_user failed");
 			return -EFAULT;
 		}
@@ -4260,13 +4265,15 @@ static int msm_compr_adsp_stream_cmd_put(struct snd_kcontrol *kcontrol,
 	cstream = pdata->cstream[fe_id];
 	if (cstream == NULL) {
 		pr_err("%s cstream is null\n", __func__);
-		return -EINVAL;
+		ret = -EINVAL;
+		goto done;
 	}
 
 	prtd = cstream->runtime->private_data;
 	if (!prtd) {
 		pr_err("%s: prtd is null\n", __func__);
-		return -EINVAL;
+		ret = -EINVAL;
+		goto done;
 	}
 
 	if (prtd->audio_client == NULL) {
@@ -4388,7 +4395,8 @@ static int msm_compr_rtic_event_ack_put(struct snd_kcontrol *kcontrol,
 
 	memcpy(&param_length, ucontrol->value.bytes.data,
 		sizeof(param_length));
-	if ((param_length + sizeof(param_length))
+	if (param_length < 0 ||
+	    (param_length + sizeof(param_length))
 		>= sizeof(ucontrol->value.bytes.data)) {
 		pr_err("%s param length=%d  exceeds limit",
 			__func__, param_length);
@@ -5161,21 +5169,19 @@ static int msm_compr_channel_mixer_cfg_ctl_put(struct snd_kcontrol *kcontrol,
 		return -EINVAL;
 	}
 
+	if (!msm_pcm_chmixer_channels_valid(ucontrol->value.integer.value[2],
+					    ucontrol->value.integer.value[3])) {
+		pr_err("%s: Invalid channels, in %ld, out %ld\n", __func__,
+		       ucontrol->value.integer.value[2],
+		       ucontrol->value.integer.value[3]);
+		return -EINVAL;
+	}
+
 	chmixer_pspd->enable = ucontrol->value.integer.value[0];
 	chmixer_pspd->rule = ucontrol->value.integer.value[1];
 	chmixer_pspd->input_channel = ucontrol->value.integer.value[2];
 	chmixer_pspd->output_channel = ucontrol->value.integer.value[3];
 	chmixer_pspd->port_idx = ucontrol->value.integer.value[4];
-
-	if (chmixer_pspd->input_channel < 0 ||
-		chmixer_pspd->input_channel > PCM_FORMAT_MAX_NUM_CHANNEL_V8 ||
-		chmixer_pspd->output_channel < 0 ||
-		chmixer_pspd->output_channel > PCM_FORMAT_MAX_NUM_CHANNEL_V8) {
-		pr_err("%s: Invalid channels, in %d, out %d\n",
-				__func__, chmixer_pspd->input_channel,
-				chmixer_pspd->output_channel);
-		return -EINVAL;
-	}
 
 	if (chmixer_pspd->enable) {
 		if (session_type == SESSION_TYPE_RX &&

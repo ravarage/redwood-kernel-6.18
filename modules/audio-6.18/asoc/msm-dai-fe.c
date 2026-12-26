@@ -304,7 +304,6 @@ static int fe_dai_probe(struct snd_soc_dai *dai)
 static struct snd_soc_dai_ops msm_fe_Multimedia_dai_ops = {
 	.startup	= multimedia_startup,
 	.probe		= fe_dai_probe,
-	//.compress_new	= msm_compr_new,
 };
 
 static struct snd_soc_dai_ops msm_fe_compress_dai_ops = {
@@ -524,7 +523,6 @@ static struct snd_soc_dai_driver msm_fe_dais[] = {
 			.rate_max = 384000,
 		},
 		.ops = &msm_fe_compress_dai_ops,
-		//.compress_new = msm_compr_new,
 		.name = "MultiMedia7",
 	},
 	{
@@ -2406,7 +2404,6 @@ static struct snd_soc_dai_driver msm_fe_dais[] = {
 			.rate_max = 384000,
 		},
 		.ops = &msm_fe_compress_dai_ops,
-		//.compress_new = msm_compr_new,
 		.name = "MultiMedia11",
 	},
 	{
@@ -2424,7 +2421,6 @@ static struct snd_soc_dai_driver msm_fe_dais[] = {
 			.rate_max = 384000,
 		},
 		.ops = &msm_fe_compress_dai_ops,
-		//.compress_new = msm_compr_new,
 		.name = "MultiMedia12",
 	},
 	{
@@ -2442,7 +2438,6 @@ static struct snd_soc_dai_driver msm_fe_dais[] = {
 			.rate_max = 384000,
 		},
 		.ops = &msm_fe_compress_dai_ops,
-		//.compress_new = msm_compr_new,
 		.name = "MultiMedia13",
 	},
 	{
@@ -2460,7 +2455,6 @@ static struct snd_soc_dai_driver msm_fe_dais[] = {
 			.rate_max = 384000,
 		},
 		.ops = &msm_fe_compress_dai_ops,
-		//.compress_new = msm_compr_new,
 		.name = "MultiMedia14",
 	},
 	{
@@ -2478,7 +2472,6 @@ static struct snd_soc_dai_driver msm_fe_dais[] = {
 			.rate_max = 384000,
 		},
 		.ops = &msm_fe_compress_dai_ops,
-		//.compress_new = msm_compr_new,
 		.name = "MultiMedia15",
 	},
 	{
@@ -2569,7 +2562,6 @@ static struct snd_soc_dai_driver msm_fe_dais[] = {
 			.rate_max =     192000,
 		},
 		.ops = &msm_fe_compress_dai_ops,
-		//.compress_new = msm_compr_new,
 		.name = "MultiMedia17",
 	},
 	{
@@ -2586,7 +2578,6 @@ static struct snd_soc_dai_driver msm_fe_dais[] = {
 			.rate_max =     192000,
 		},
 		.ops = &msm_fe_compress_dai_ops,
-		//.compress_new = msm_compr_new,
 		.name = "MultiMedia18",
 	},
 	{
@@ -2603,7 +2594,6 @@ static struct snd_soc_dai_driver msm_fe_dais[] = {
 			.rate_max =     192000,
 		},
 		.ops = &msm_fe_compress_dai_ops,
-		//.compress_new = msm_compr_new,
 		.name = "MultiMedia19",
 	},
 	{
@@ -2788,7 +2778,6 @@ static struct snd_soc_dai_driver msm_fe_dais[] = {
 			.rate_max = 384000,
 		},
 		.ops = &msm_fe_compress_dai_ops,
-		//.compress_new = msm_compr_new,
 		.name = "MultiMedia26",
 	},
 	{
@@ -2805,7 +2794,6 @@ static struct snd_soc_dai_driver msm_fe_dais[] = {
 			.rate_max = 192000,
 		},
 		.ops = &msm_fe_compress_dai_ops,
-		//.compress_new = msm_compr_new,
 		.name = "MultiMedia27",
 	},
 	{
@@ -2822,7 +2810,6 @@ static struct snd_soc_dai_driver msm_fe_dais[] = {
 		.rate_max =     192000,
 		},
 		.ops = &msm_fe_compress_dai_ops,
-		//.compress_new = msm_compr_new,
 		.name = "MultiMedia28",
 	},
 	{
@@ -2839,7 +2826,6 @@ static struct snd_soc_dai_driver msm_fe_dais[] = {
 			.rate_max =     192000,
 		},
 		.ops = &msm_fe_compress_dai_ops,
-		//.compress_new = msm_compr_new,
 		.name = "MultiMedia29",
 	},
 	{
@@ -2856,7 +2842,6 @@ static struct snd_soc_dai_driver msm_fe_dais[] = {
 			.rate_max =     192000,
 		},
 		.ops = &msm_fe_compress_dai_ops,
-		//.compress_new = msm_compr_new,
 		.name = "MultiMedia30",
 	},
 	{

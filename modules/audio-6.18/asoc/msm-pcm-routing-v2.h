@@ -915,4 +915,11 @@ int snd_pcm_add_usr_ctls(struct snd_pcm *pcm, int stream,
 
 bool msm_pcm_routing_get_portid_copp_idx(int fe_id,
 	int session_type, int *port_id, int *copp_idx);
+
+/* Mixer controls check these before the counts are stored for adm_open() */
+static inline bool msm_pcm_chmixer_channels_valid(long in, long out)
+{
+	return in >= 0 && in <= ADM_MAX_CHANNELS &&
+	       out >= 0 && out <= ADM_MAX_CHANNELS;
+}
 #endif /*_MSM_PCM_H*/

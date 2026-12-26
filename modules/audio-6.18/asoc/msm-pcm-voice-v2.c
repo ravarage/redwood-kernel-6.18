@@ -771,6 +771,7 @@ static int msm_dtmf_detect_rx_vsid_cb_put(struct snd_kcontrol *kcontrol,
 					struct snd_ctl_elem_value *ucontrol)
 {
 	struct msm_voice *dtmf_voice_info = NULL;
+	struct snd_pcm_substream *substream;
 	uint32_t session_id = ucontrol->value.integer.value[0];
 	uint32_t enable = ucontrol->value.integer.value[1];
 
@@ -786,9 +787,14 @@ static int msm_dtmf_detect_rx_vsid_cb_put(struct snd_kcontrol *kcontrol,
 		__func__, enable, session_id);
 
 	dtmf_voice_info = &voice_info[get_idx_for_session(session_id)];
+	substream = dtmf_voice_info->capture_substream;
+	if (!substream) {
+		pr_err("%s: no call on session_id %x\n", __func__, session_id);
+		return -EINVAL;
+	}
 	voc_register_dtmf_rx_detection_cb
 		((dtmf_rx_det_cb_fn) dtmf_rx_detected_evt_hdlr,
-		(void *) dtmf_voice_info->capture_substream->private_data);
+		(void *) substream->private_data);
 
 	return 0;
 }

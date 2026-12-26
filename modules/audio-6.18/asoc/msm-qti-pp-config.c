@@ -171,6 +171,11 @@ static int msm_qti_pp_put_eq_band_count_audio_mixer(
 	if ((eq_idx < 0) || (eq_idx >= MAX_EQ_SESSIONS))
 		return -EINVAL;
 
+	if (value < 0 || value > EQ_BAND_MAX) {
+		pr_err("%s: invalid band count %d\n", __func__, value);
+		return -EINVAL;
+	}
+
 	pr_debug("%s: EQ #%d bands %d\n", __func__,
 		eq_idx, value);
 	eq_data[eq_idx].num_bands = value;
