@@ -45,7 +45,7 @@ late; 5.4 shows the same. The filters are a mitigation for such panels, not a ke
 | `kernel/` | Full kernel source of #135 (6.18.71). The embedded modules are in `kernel/kernel/module/redwood/` |
 | `patches/6.18.71/` | Everything we have on top of Google's `android17-6.18-lts` commit in `BASE`, as one patch. `BASE` + patch + the embedded modules = `kernel/` |
 | `patches/` | History up to #118: our 186 commits on top of ACK `android17-6.18` @ `0aa604df2bd0` (`patches/BASE`, 6.18.39), as `git format-patch` files |
-| `modules/` | Out-of-tree vendor module sources as built (camera, audio, video, display, GPU, data/IPA, FastRPC, secure, thermal, touch FTS, haptics, fingerprint, ...). `modules/SOURCES.txt` = tree, commit, branch, upstream |
+| `modules/` | Out-of-tree vendor module sources as built (camera, audio, video, display, GPU, data/IPA, FastRPC, secure, thermal, touch FTS, fingerprint, ...). CPU/DDR scaling, haptics and battery limits are built into the kernel and live only in `kernel/`. `modules/SOURCES.txt` = tree, commit, branch, upstream |
 | `build/` | Build scripts (`build-image.sh` builds #135 in one step, `build-119.sh` swaps the audio module in the released #118 image, `build-old.sh <no>` shows how #110 to #118 were built), kernel config, the embedded-module patch, boot image packer, install-zip maker, flashing helpers, the battery/fast-charge module source, ROM-side patches |
 | `build/embedded-ko/` | The exact module binaries inside #119 (SHA256SUMS inside; #118 differs only in `redwood_platform_dlkm.ko`, #110-#117 also in `redwood_goodix_berlin_core.ko`) |
 | `test-kit/` | Tester guide (`README-TEST.md`: switching between 6.18 and 5.4 without touching data, emergency steps, checklist) and log collectors. The full kit (ROM, kernels, logs tools) is shared as a folder outside GitHub; its layout is in the guide |
@@ -120,7 +120,7 @@ unless its own files say otherwise; their copyright notices are kept in the sour
 | redwood 6.18 kernel | **suvojeet-sengupta** (`github.com/suvojeet-sengupta`: redwood-6.18-devicetrees, redwood-6.18-modules) | 6.18 device trees and modules: goodix fingerprint driver, rmnet_shs/rmnet_offload, an alternative msm-vidc, device-tree reference |
 | Xiaomi stock kernel and firmware (redwood, Android 14) | Xiaomi | reference only: decompiled stock modules (e.g. `goodix_core.ko`) to compare behaviour; vendor firmware and HALs stay on the phone and are not in this repository |
 | FocalTech FT3680 driver | FocalTech / Xiaomi (via the redwood vendor kernels) | `modules/touch-6.18` |
-| Awinic AW882xx amplifier and haptic drivers | Awinic (via the vendor kernels) | `modules/audio-6.18`, `modules/haptics-6.18` |
+| Awinic AW882xx amplifier and haptic drivers | Awinic (via the vendor kernels) | `modules/audio-6.18`, `kernel/drivers/input/misc/awinic-hv` |
 | KernelSU-Next | KernelSU-Next developers (`github.com/KernelSU-Next/KernelSU-Next`) | root (`kernel/drivers/kernelsu`) |
 | DerpFest ROM | DerpFest team and the redwood maintainers | the Android 17 ROM this kernel runs under |
 | LLVM/Clang, AOSP mkbootimg | LLVM project, AOSP | toolchain, boot image tools |

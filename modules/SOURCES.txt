@@ -2,10 +2,8 @@ audio-6.18 7b94cde230ac redwood/audio-uncached-20261123 local
 bt-6.18 cda1ec15a4d8 redwood/6.18-port local
 camera-6.18 6322f57beb1a redwood/6.18-port local
 data-6.18 8dc6aa333b1f redwood/m4-data local
-dcvs-6.18 c25ef2ed115c master local
 dsp-6.18 c33a0bf07a8a redwood/m4-fastrpc local
 fingerprint-6.18 f8fb4097455f master local
-haptics-6.18 7ce64ecb2744 master local
 mithermal-6.18 3d39dd3d66ed master local
 rqstats-6.18 9516c5404eee master local
 secure-6.18 cae01371195f redwood/6.18-port local

@@ -5,11 +5,3 @@ qti_qmi_cdev-y := qmi_cooling.o thermal_mitigation_device_service_v01.o
 
 obj-m += qti_qmi_sensor.o
 qti_qmi_sensor-y := qmi_sensors.o thermal_sensor_service_v01.o
-
-# Battery current/voltage limit sensors (PMIC BCL) from the Qualcomm 6.12 vendor kernel
-# (src/qcom-6.12/drivers/thermal/qcom). Compile only (THERMAL_BCL=1 on the make line): no DT nodes yet.
-# bcl_soc (state-of-charge zone + CPU boot frequency limit) is not ported: it reads thermal core internals.
-ifeq ($(THERMAL_BCL),1)
-obj-m += bcl_pmic5.o
-bcl_pmic5-y := qti_bcl_pmic5.o qti_bcl_stats.o
-endif

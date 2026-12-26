@@ -181,7 +181,7 @@ reset = PM8350C GPIO4 (active low), enable = PM8350C GPIO3.
 | Chip | Awinic AW8692x high-voltage LRA driver (`awinic,haptic_hv`) |
 | Bus | I2C `i2c@a84000` at 0x5A (GPIO36 SDA, GPIO37 SCL, 400 kHz) |
 | Pins | GPIO18 interrupt (in, pull-up), GPIO35 reset (out, high = run) |
-| Driver | `haptic_hv` (`modules/haptics-6.18`, from Awinic) |
+| Driver | `haptic_hv` (`kernel/drivers/input/misc/awinic-hv`, from Awinic) |
 
 ### NFC
 
@@ -229,7 +229,7 @@ reset = PM8350C GPIO4 (active low), enable = PM8350C GPIO3.
 | Fast charge | 67 W Xiaomi PPS (Mi Turbo Charge): the adapter is authenticated by `batterysecret` (userspace); the redwood `qcom_battmgr` (`build/battmgr/qcom_battmgr.c`, embedded `redwood_battmgr.ko`) implements the Xiaomi ABI and a supervisor with limits (battery 42/45 C, connector 50 C, 12 V, 6.2 A, 69 W, 3600 s) |
 | Battery | 5000 mAh single cell, fuel gauge read through the ADSP |
 | USB | Type-C (CC handled by PM8350B), USB 2.0 HS only: DWC3 (`a600000.usb`, `dwc3-qcom`) + Synopsys 7 nm femto PHY (`88e3000`), PHY rails 0.88/1.8/3.07 V |
-| BCL | battery current limiting (`bcl_pmic5`, `modules/thermal-6.18`) |
+| BCL | battery current limiting (`bcl_pmic5`, `kernel/drivers/thermal/qcom/redwood-bcl`) |
 
 ### Buttons, LEDs, misc
 
