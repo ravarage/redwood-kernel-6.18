@@ -36,7 +36,7 @@ stream with a fake sound device, `tools/batt-test/` battery readings and fast ch
 answers) with a fake charger firmware, and `tools/periph-test/` vibration, NFC, flash LED, the power key and the battery limiter with fake chips,
 and `tools/irq-test/` edge interrupts that must not get lost, `tools/dmkey-test/` the encryption below `/data`,
 `tools/ion-test/` the graphics buffers, all in QEMU. `run.sh ... <Image> fuzz <seed>` of
-`periph-test`, `dcvs-test` and `batt-test` throws random values at the same drivers (and the ION device) from six processes;
+`periph-test`, `dcvs-test`, `batt-test` and `ion-test` throws random values at the same drivers from several processes;
 use it with the debug kernel below. Given
 another Image as the last argument all but the first also run on an older kernel to compare.
 

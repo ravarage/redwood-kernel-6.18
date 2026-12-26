@@ -3,6 +3,7 @@
  * Edge interrupts of the GIC that are raised while the line is switched off and on again. The handler notes the number
  * of the last event. An event that the handler never sees is lost. /proc/irqtest runs the test when it is read.
  * "<ms>" written to it raises one event after that time, while the system suspends; "0" fails if that event was lost.
+ * "-1" makes it a wake interrupt.
  */
 #include <linux/delay.h>
 #include <linux/hrtimer.h>
@@ -11,10 +12,12 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/pm_wakeirq.h>
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 
 static int irq;
+static struct device *dev;
 static atomic_t seq, seen, runs, both;
 static atomic_t inside;
 
@@ -110,6 +113,11 @@ static ssize_t write(struct file *f, const char __user *u, size_t n, loff_t *pos
 
 	if (ret)
 		return ret;
+	if (ms < 0) {
+		device_init_wakeup(dev, true);
+		ret = dev_pm_set_wake_irq(dev, irq);
+		return ret ?: n;
+	}
 	if (ms) {
 		hrtimer_start(&timer, ms_to_ktime(ms), HRTIMER_MODE_REL_HARD);
 		return n;
@@ -133,6 +141,7 @@ static int probe(struct platform_device *pdev)
 	int ret;
 
 	hrtimer_setup(&timer, later, CLOCK_MONOTONIC, HRTIMER_MODE_REL_HARD);
+	dev = &pdev->dev;
 	irq = platform_get_irq(pdev, 0);
 	if (irq < 0)
 		return irq;
