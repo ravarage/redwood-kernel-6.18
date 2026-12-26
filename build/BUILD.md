@@ -31,3 +31,8 @@ reboots, reads the partition back and compares.
 `platform_dlkm.ko` and replaces it inside the released #118 image, so everything else (KernelSU included) stays as
 tested. Symbol CRCs come from the modules that already load on this kernel (`tools/symvers-from-ko.py`). Rebuilding the
 unchanged #118 source this way gives the same `.text` and `__versions` as the #118 module.
+
+`tools/ksu-zip/make.sh <new boot.img> <no> <boot.img it replaces> <no> <out.zip>` packs a boot image as a zip for
+the KernelSU manager (Modules > Install, or its AnyKernel3 option). It checks phone, ROM build and the installed image,
+writes the running slot's boot, reads it back, and restores the old image if that fails. It cannot undo a kernel that
+does not start: that needs fastboot from a second device.

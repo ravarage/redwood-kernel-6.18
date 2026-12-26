@@ -1,0 +1,8 @@
+#!/system/bin/sh
+# for the AnyKernel3 option of kernel managers: update-binary <version> <output fd> <zip>
+OUTFD=$2; ZIPFILE=$3; MODPATH=
+ui_print() { echo "ui_print $1" >> /proc/self/fd/$OUTFD; echo "ui_print" >> /proc/self/fd/$OUTFD; }
+abort() { ui_print "$1"; exit 1; }
+C=$(unzip -p "$ZIPFILE" customize.sh) && [ -n "$C" ] || abort "STOPPED: cannot read the zip. Nothing was written."
+eval "$C"
+exit 0
