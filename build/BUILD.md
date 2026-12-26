@@ -40,3 +40,12 @@ does not start: that needs fastboot from a second device.
 `tools/ksu-zip/make-patch.sh` packs only the audio module: on the phone, `bootpatch` finds the old module inside whatever
 6.18.39 build is installed, swaps it, and recomputes the boot id. It stops if the audio or q6 module is a different one,
 and saves the installed kernel to Download first. Use this for builds newer than #118.
+
+## #128: touch and playback fixes as a KernelSU module
+
+`build/redwood-128-ksu.zip` (`tools/ksu-128/make.sh`) does not write boot. After boot it unloads the running Goodix driver
+and loads one built from #118 plus `patches/proposed-goodix-berlin-stuck-touch-and-deadlock.patch`; on failure it loads
+the embedded driver again and disables itself. It also sets `audio.offload.disable=1`, which avoids the compressed offload
+path with the wrong position. The WMA devices need the audio module in the image (`make-patch.sh` zip above): audio loads
+at `post-fs`, before KernelSU modules. `tools/touch-test/rwtest.c` is the simulated GT9916 (QEMU virt, a device tree node
+with compatible `"goodix,gt9916", "rwtest,chip"`).

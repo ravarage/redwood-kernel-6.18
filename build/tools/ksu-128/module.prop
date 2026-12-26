@@ -1,0 +1,6 @@
+id=redwood_128
+name=Redwood #128: touch and playback fixes
+version=128-1
+versionCode=12801
+author=redwood 6.18
+description=Fixed Goodix touch driver, loaded after boot, and no audio offload. Does not write the boot partition. Remove it to go back.
