@@ -29,6 +29,9 @@ static bool redwood_ufs_bsg_allowed(const struct ufs_bsg_request *req)
 	const struct utp_upiu_query *qr = &req->upiu_req.qr;
 	u32 value;
 
+	/* The UPIU goes to the device as it is, so it must be what msgcode says. */
+	if (hdr->transaction_code != req->msgcode)
+		return false;
 	if (req->msgcode == UPIU_TRANSACTION_NOP_OUT)
 		return true;
 	if (req->msgcode != UPIU_TRANSACTION_QUERY_REQ)
@@ -40,10 +43,9 @@ static bool redwood_ufs_bsg_allowed(const struct ufs_bsg_request *req)
 	case UPIU_QUERY_OPCODE_READ_FLAG:
 		return true;
 	case UPIU_QUERY_OPCODE_WRITE_ATTR:
-		/* bBootLunEn: 1 = LUN A, 2 = LUN B. 0 disables boot and bricks the phone, so never let it through. */
+		/* bBootLunEn: 1 = LUN A, 2 = LUN B. 0 disables boot, so never let it through. */
 		value = be32_to_cpu(qr->value);
-		return hdr->transaction_code == UPIU_TRANSACTION_QUERY_REQ &&
-		       hdr->query_function == UPIU_QUERY_FUNC_STANDARD_WRITE_REQUEST &&
+		return hdr->query_function == UPIU_QUERY_FUNC_STANDARD_WRITE_REQUEST &&
 		       qr->idn == QUERY_ATTR_IDN_BOOT_LU_EN && !qr->index && !qr->selector &&
 		       (value == 1 || value == 2);
 	default:
