@@ -11,14 +11,12 @@
 #include <linux/of.h>
 
 #include <linux/qcom_dma_heap.h>
-#include <linux/qcom_tvm_heap.h>
 #include "qcom_cma_heap.h"
 #include "qcom_dt_parser.h"
 #include "qcom_system_heap.h"
 #include "qcom_carveout_heap.h"
 #include "qcom_secure_system_heap.h"
 #include "qcom_dma_heap_priv.h"
-#include "qcom_system_movable_heap.h"
 
 /*
  * We cache the file ops used by DMA-BUFs so that a user with a struct file
@@ -47,7 +45,6 @@ static int qcom_dma_heap_probe(struct platform_device *pdev)
 		qcom_secure_system_heap_create("qcom,secure-bitstream", NULL,
 				       QCOM_DMA_HEAP_FLAG_CP_BITSTREAM);
 	}
-	qcom_sys_movable_heap_create();
 
 	heaps = parse_heap_dt(pdev);
 	if (IS_ERR_OR_NULL(heaps))
@@ -63,17 +60,12 @@ static int qcom_dma_heap_probe(struct platform_device *pdev)
 		case HEAP_TYPE_CARVEOUT:
 			ret = qcom_carveout_heap_create(heap_data);
 			break;
-		case HEAP_TYPE_SC_TCM_CARVEOUT:
-			ret = qcom_sc_tcm_carveout_heap_create(heap_data);
-			break;
 		case HEAP_TYPE_CMA:
 			ret = qcom_add_cma_heap(heap_data);
 			break;
-		case HEAP_TYPE_TVM_CARVEOUT:
-			ret = qcom_tvm_carveout_heap_create(heap_data);
-			break;
 		default:
 			pr_err("%s: Unknown heap type %u\n", __func__, heap_data->type);
+			ret = -EINVAL;
 			break;
 		}
 

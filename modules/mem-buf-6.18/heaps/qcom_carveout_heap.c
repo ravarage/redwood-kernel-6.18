@@ -65,11 +65,6 @@ struct secure_carveout_heap {
 	atomic_long_t total_allocated;
 };
 
-struct sc_tcm_carveout_heap {
-	u32 token;
-	struct carveout_heap carveout_heap;
-};
-
 static void sc_heap_free(struct qcom_sg_buffer *buffer);
 
 static phys_addr_t carveout_allocate(struct carveout_heap *carveout_heap,
@@ -493,96 +488,3 @@ err:
 
 	return ret;
 }
-
-#ifdef CONFIG_QCOM_DMABUF_HEAPS_SC_TCM
-static int sc_tcm_carveout_heap_init(struct platform_heap *heap_data,
-				struct carveout_heap *carveout_heap)
-{
-	void *base;
-
-	base = sc_tcm_mem_alloc(heap_data->size);
-	if (IS_ERR_OR_NULL(base)) {
-		pr_err("sc_tcm_carveout: unable to allocate memory of size %pa\n",
-				&heap_data->size);
-		return -ENOMEM;
-	}
-	heap_data->base = virt_to_phys(base);
-
-	return __carveout_heap_init(heap_data, carveout_heap, false);
-
-}
-
-static void sc_tcmc_heap_free(struct qcom_sg_buffer *buffer)
-{
-	struct sc_tcm_carveout_heap *sc_tcmc_heap;
-	struct carveout_heap *carveout_heap;
-	struct sg_table *table = &buffer->sg_table;
-	struct page *page = sg_page(table->sgl);
-	phys_addr_t paddr = page_to_phys(page);
-	struct device *dev;
-
-	sc_tcmc_heap = dma_heap_get_drvdata(buffer->heap);
-	carveout_heap = &sc_tcmc_heap->carveout_heap;
-	dev = carveout_heap->dev;
-
-	carveout_pages_zero(page, buffer->len);
-	carveout_free(carveout_heap, paddr, buffer->len);
-	sg_free_table(table);
-	kfree(buffer);
-}
-
-static struct dma_buf *sc_tcmc_heap_allocate(struct dma_heap *heap,
-						unsigned long len,
-						u32 fd_flags,
-						u64 heap_flags)
-{
-	struct sc_tcm_carveout_heap *sc_tcm_heap;
-
-	sc_tcm_heap = dma_heap_get_drvdata(heap);
-	return  __carveout_heap_allocate(&sc_tcm_heap->carveout_heap, len,
-						 fd_flags, heap_flags, sc_tcmc_heap_free);
-}
-
-static struct dma_heap_ops sc_tcmc_heap_ops = {
-	.allocate = sc_tcmc_heap_allocate,
-};
-
-int qcom_sc_tcm_carveout_heap_create(struct platform_heap *heap_data)
-{
-	struct dma_heap_export_info exp_info;
-	struct sc_tcm_carveout_heap *sc_tcm_heap;
-	int ret;
-
-	sc_tcm_heap = kzalloc(sizeof(*sc_tcm_heap), GFP_KERNEL);
-	if (!sc_tcm_heap)
-		return -ENOMEM;
-
-	/* size mentioned in token is in KB */
-	heap_data->size = heap_data->token;
-	ret = sc_tcm_carveout_heap_init(heap_data, &sc_tcm_heap->carveout_heap);
-	if (ret)
-		goto err;
-
-	sc_tcm_heap->carveout_heap.is_secure = false;
-	sc_tcm_heap->carveout_heap.uncached = false;
-
-	exp_info.name = heap_data->name;
-	exp_info.ops = &sc_tcmc_heap_ops;
-	exp_info.priv = sc_tcm_heap;
-
-	sc_tcm_heap->carveout_heap.heap = dma_heap_add(&exp_info);
-	if (IS_ERR(sc_tcm_heap->carveout_heap.heap)) {
-		ret = PTR_ERR(sc_tcm_heap->carveout_heap.heap);
-		goto destroy_heap;
-	}
-
-	return 0;
-
-destroy_heap:
-	sc_tcm_mem_free(phys_to_virt(heap_data->base), heap_data->size);
-	carveout_heap_destroy(&sc_tcm_heap->carveout_heap);
-err:
-	kfree(sc_tcm_heap);
-	return ret;
-}
-#endif

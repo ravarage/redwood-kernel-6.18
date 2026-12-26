@@ -58,7 +58,6 @@
 #include "qcom_dynamic_page_pool.h"
 #include "qcom_sg_ops.h"
 #include "qcom_system_heap.h"
-#include "qcom_system_movable_heap.h"
 #include "mm/internal.h"
 
 #if IS_ENABLED(CONFIG_QCOM_DMABUF_HEAPS_PAGE_POOL_REFILL)
@@ -370,12 +369,7 @@ static void system_heap_deferred_free(struct deferred_freelist_item *item,
 	for_each_sg(table->sgl, sg, table->nents, i) {
 		struct page *page = sg_page(sg);
 
-		/* Do not keep page in the pool if it is a zone movable page */
-		if (is_zone_movable_page(page)) {
-			/* Matches get_page() in qcom_movable_heap_alloc_pages() */
-			put_page(page);
-			__free_pages(page, compound_order(page));
-		} else if (reason == DF_UNDER_PRESSURE) {
+		if (reason == DF_UNDER_PRESSURE) {
 			__free_pages(page, compound_order(page));
 		} else {
 			for (j = 0; j < NUM_ORDERS; j++) {
@@ -398,7 +392,6 @@ void qcom_system_heap_free(struct qcom_sg_buffer *buffer)
 struct page *qcom_sys_heap_alloc_largest_available(struct dynamic_page_pool **pools,
 						   unsigned long size,
 						   unsigned int max_order,
-						   bool movable,
 						   bool alloc_reclaim)
 {
 	struct page *page = NULL;
@@ -419,8 +412,6 @@ struct page *qcom_sys_heap_alloc_largest_available(struct dynamic_page_pool **po
 			page = dynamic_page_pool_remove(pools[i], false);
 		spin_unlock_irqrestore(&pools[i]->lock, flags);
 
-		if (!page && movable)
-			page = qcom_movable_heap_alloc_pages(pools[i]);
 		if (!page)
 			page = alloc_pages(pools[i]->gfp_mask, pools[i]->order);
 		if (!page && alloc_reclaim && i == 1)
@@ -438,8 +429,7 @@ struct page *qcom_sys_heap_alloc_largest_available(struct dynamic_page_pool **po
 
 int system_qcom_sg_buffer_alloc(struct dma_heap *heap,
 				struct qcom_sg_buffer *buffer,
-				unsigned long len,
-				bool movable)
+				unsigned long len)
 {
 	struct qcom_system_heap *sys_heap;
 	unsigned long size_remaining = len;
@@ -471,7 +461,6 @@ int system_qcom_sg_buffer_alloc(struct dma_heap *heap,
 		page = qcom_sys_heap_alloc_largest_available(sys_heap->pool_list,
 							     size_remaining,
 							     max_order,
-							     movable,
 							     false);
 		if (!page)
 			goto free_mem;
@@ -507,12 +496,8 @@ int system_qcom_sg_buffer_alloc(struct dma_heap *heap,
 	return 0;
 
 free_mem:
-	list_for_each_entry_safe(page, tmp_page, &pages, lru) {
-		/* Unpin the memory first if it was borrowed from movable zone */
-		if (is_zone_movable_page(page))
-			put_page(page);
+	list_for_each_entry_safe(page, tmp_page, &pages, lru)
 		__free_pages(page, compound_order(page));
-	}
 
 	return ret;
 }
@@ -531,7 +516,7 @@ static struct dma_buf *system_heap_allocate(struct dma_heap *heap,
 	if (!buffer)
 		return ERR_PTR(-ENOMEM);
 
-	ret = system_qcom_sg_buffer_alloc(heap, buffer, len, false);
+	ret = system_qcom_sg_buffer_alloc(heap, buffer, len);
 	if (ret)
 		goto free_buf_struct;
 
