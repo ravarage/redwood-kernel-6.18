@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0
-# redwood m4: stock techpack/vibrator/hv_haptics, built like its Kbuild
-# (haptic_hv.o + the aw869x and aw8692x chip variants of gki_lahaina.conf).
+# Awinic high voltage haptic driver: the core and the AW869x and AW8692x chips
 obj-$(CONFIG_AWINIC_VIBRATOR)	+= awinic_haptic.o
 
 awinic_haptic-y			:= haptic_hv.o

@@ -999,11 +999,8 @@ config AWINIC_VIBRATOR
 	select AW869X_DRIVER_ENABLE
 	select AW8692X_DRIVER_ENABLE
 	help
-	  stock techpack/vibrator/hv_haptics driver for the awinic
-	  LRA on i2c (rom-live.dts haptic_hv@5A). Builds haptic_hv.o plus the
-	  aw869x and aw8692x chip variants like the stock gki_lahaina config.
-
-	  To compile this driver as a module, choose M here.
+	  Say Y here if you have an Awinic AW8695, AW8697 or AW86925 to
+	  AW86928 high voltage haptic driver, as on the Xiaomi redwood.
 
 config AWINIC_HV_HAPTICS
 	bool

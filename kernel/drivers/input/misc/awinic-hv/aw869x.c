@@ -62,7 +62,6 @@ static uint8_t aw869x_get_glb_state(struct aw_haptic *aw_haptic)
 	return state;
 }
 
-#ifdef AW_CHECK_RAM_DATA
 static int aw869x_check_ram_data(struct aw_haptic *aw_haptic, uint8_t *cont_data,
 				 uint8_t *ram_data, uint32_t len)
 {
@@ -78,7 +77,6 @@ static int aw869x_check_ram_data(struct aw_haptic *aw_haptic, uint8_t *cont_data
 
 	return 0;
 }
-#endif
 
 static int aw869x_container_update(struct aw_haptic *aw_haptic,
 				   struct aw_haptic_container *awinic_cont)
@@ -90,9 +88,7 @@ static int aw869x_container_update(struct aw_haptic *aw_haptic,
 	int i = 0;
 	int len = 0;
 	int ret = 0;
-#ifdef AW_CHECK_RAM_DATA
 	uint8_t ram_data[AW_RAMDATA_RD_BUFFER_SIZE] = {0};
-#endif
 
 	mutex_lock(&aw_haptic->lock);
 	aw_haptic->ram.baseaddr_shift = 2;
@@ -129,7 +125,6 @@ static int aw869x_container_update(struct aw_haptic *aw_haptic,
 		haptic_hv_i2c_writes(aw_haptic, AW869X_REG_RAMDATA, &awinic_cont->data[i], len);
 		i += len;
 	}
-#ifdef AW_CHECK_RAM_DATA
 	/* ram check */
 	shift = aw_haptic->ram.baseaddr_shift;
 	haptic_hv_i2c_writes(aw_haptic, AW869X_REG_RAMADDRH,
@@ -150,7 +145,6 @@ static int aw869x_container_update(struct aw_haptic *aw_haptic,
 		aw_err("ram data check sum error");
 	else
 		aw_info("ram data check sum pass");
-#endif
 
 	/* RAMINIT Disable */
 	aw869x_ram_init(aw_haptic, false);
@@ -828,18 +822,6 @@ static int aw869x_read_f0(struct aw_haptic *aw_haptic)
 	uint8_t reg_val[2] = {0};
 	uint32_t f0_reg = 0;
 
-#ifdef AW_LRA_F0_DEFAULT
-	/* lra_f0 */
-	haptic_hv_i2c_reads(aw_haptic, AW869X_REG_F_LRA_F0_H, reg_val, AW_I2C_BYTE_TWO);
-	f0_reg = (reg_val[0] << 8) | (reg_val[1] << 0);
-	if (!(f0_reg * aw_haptic->info.f0_coeff)) {
-		aw_haptic->f0 = 0;
-		aw_err("lra_f0 is error, f0_reg=0");
-		return -ERANGE;
-	}
-	aw_haptic->f0 = (uint32_t)AW869X_F0_FORMULA(f0_reg, aw_haptic->info.f0_coeff);
-	aw_info("lra_f0=%d", aw_haptic->f0);
-#else
 	/* cont_f0 */
 	haptic_hv_i2c_reads(aw_haptic, AW869X_REG_F_LRA_CONT_H, reg_val, AW_I2C_BYTE_TWO);
 	f0_reg = (reg_val[0] << 8) | (reg_val[1] << 0);
@@ -850,7 +832,6 @@ static int aw869x_read_f0(struct aw_haptic *aw_haptic)
 	}
 	aw_haptic->f0 = (uint32_t)AW869X_F0_FORMULA(f0_reg, aw_haptic->info.f0_coeff);
 	aw_info("cont_f0=%d", aw_haptic->f0);
-#endif
 	return 0;
 }
 
@@ -1103,30 +1084,6 @@ static int aw869x_set_pref0(struct aw_haptic *aw_haptic, uint32_t f0_pre)
 
 	return 0;
 }
-
-#ifdef AW869X_MUL_GET_F0
-static int aw869x_multiple_get_f0(struct aw_haptic *aw_haptic)
-{
-	int f0_max = aw_haptic->info.f0_pre + AW869X_MUL_GET_F0_RANGE;
-	int f0_min = aw_haptic->info.f0_pre - AW869X_MUL_GET_F0_RANGE;
-	int i = 0;
-	int ret = 0;
-
-	aw_haptic->pre_f0 = aw_haptic->info.f0_pre;
-	for (i = 0; i < AW869X_MUL_GET_F0_NUM; i++) {
-		aw869x_set_pref0(aw_haptic, aw_haptic->pre_f0);
-		ret = aw869x_get_f0(aw_haptic);
-		if (ret)
-			return ret;
-		aw_haptic->pre_f0 = aw_haptic->f0;
-		if (aw_haptic->f0 >= f0_max || aw_haptic->f0 <= f0_min)
-			break;
-		usleep_range(4000, 4500);
-	}
-
-	return 0;
-}
-#endif
 
 static void aw869x_misc_para_init(struct aw_haptic *aw_haptic)
 {
@@ -1554,9 +1511,5 @@ struct aw_haptic_func aw869x_func_list = {
 	.rtp_get_fifo_afs = aw869x_rtp_get_fifo_afs,
 	.rtp_get_fifo_aes = aw869x_rtp_get_fifo_aes,
 	.get_wav_seq = aw869x_get_wav_seq,
-#ifdef AW869X_MUL_GET_F0
-	.get_f0 = aw869x_multiple_get_f0,
-#else
 	.get_f0 = aw869x_get_f0,
-#endif
 };

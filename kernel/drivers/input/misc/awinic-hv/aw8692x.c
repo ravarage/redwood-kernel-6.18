@@ -871,18 +871,6 @@ static int aw8692x_read_f0(struct aw_haptic *aw_haptic)
 	uint8_t reg_val[2] = {0};
 	uint32_t f0_reg = 0;
 
-#ifdef AW_LRA_F0_DEFAULT
-	/* lra_f0 */
-	haptic_hv_i2c_reads(aw_haptic, AW8692X_REG_CONTCFG14, reg_val, AW_I2C_BYTE_TWO);
-	f0_reg = (reg_val[0] << 8) | reg_val[1];
-	if (!f0_reg) {
-		aw_haptic->f0 = 0;
-		aw_err("lra_f0 is error, f0_reg=0");
-		return -ERANGE;
-	}
-	aw_haptic->f0 = (uint32_t)AW8692X_F0_FORMULA(f0_reg);
-	aw_dbg("lra_f0=%d", aw_haptic->f0);
-#else
 	/* cont_f0 */
 	haptic_hv_i2c_reads(aw_haptic, AW8692X_REG_CONTCFG16, reg_val, AW_I2C_BYTE_TWO);
 	f0_reg = (reg_val[0] << 8) | reg_val[1];
@@ -893,7 +881,6 @@ static int aw8692x_read_f0(struct aw_haptic *aw_haptic)
 	}
 	aw_haptic->f0 = (uint32_t)AW8692X_F0_FORMULA(f0_reg);
 	aw_dbg("cont_f0=%d", aw_haptic->f0);
-#endif
 
 	return 0;
 }
@@ -1200,7 +1187,6 @@ static void aw8692x_trig_init(struct aw_haptic *aw_haptic)
 	aw8692x_trig3_param_config(aw_haptic);
 }
 
-#ifdef AW_CHECK_RAM_DATA
 static int aw8692x_check_ram_data(struct aw_haptic *aw_haptic, uint8_t *cont_data,
 				  uint8_t *ram_data, uint32_t len)
 {
@@ -1216,7 +1202,6 @@ static int aw8692x_check_ram_data(struct aw_haptic *aw_haptic, uint8_t *cont_dat
 
 	return 0;
 }
-#endif
 
 static int aw8692x_container_update(struct aw_haptic *aw_haptic,
 				    struct aw_haptic_container *awinic_cont)
@@ -1232,9 +1217,7 @@ static int aw8692x_container_update(struct aw_haptic *aw_haptic,
 	int len = 0;
 	int ret = 0;
 
-#ifdef AW_CHECK_RAM_DATA
 	uint8_t ram_data[AW_RAMDATA_RD_BUFFER_SIZE] = {0};
-#endif
 	mutex_lock(&aw_haptic->lock);
 	aw_haptic->ram.baseaddr_shift = 2;
 	aw_haptic->ram.ram_shift = 4;
@@ -1279,7 +1262,6 @@ static int aw8692x_container_update(struct aw_haptic *aw_haptic,
 		i += len;
 	}
 
-#ifdef AW_CHECK_RAM_DATA
 	aw8692x_set_ram_addr(aw_haptic);
 	i = aw_haptic->ram.ram_shift;
 	while (i < awinic_cont->len) {
@@ -1298,7 +1280,6 @@ static int aw8692x_container_update(struct aw_haptic *aw_haptic,
 		aw_dbg("ram data check sum error");
 	else
 		aw_dbg("ram data check sum pass");
-#endif
 	/* RAMINIT Disable */
 	aw8692x_ram_init(aw_haptic, false);
 	mutex_unlock(&aw_haptic->lock);

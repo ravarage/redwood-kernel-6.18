@@ -1,8 +1,0 @@
-# redwood 6.18: Qualcomm DCVS + memlat (port of Vajra-Neo 6.12 drivers/soc/qcom/dcvs)
-ccflags-y += -I$(src) -I$(src)/include -include linux/errno.h -DCONFIG_QCOM_LLCC_PMU_MODULE=1 -DCONFIG_QCOM_DCVS_MODULE=1 -DCONFIG_QCOM_PMU_LIB_MODULE=1 -DCONFIG_QCOM_MEMLAT_MODULE=1
-obj-m += qcom_llcc_pmu.o
-obj-m += qcom-pmu-lib.o
-qcom-pmu-lib-objs := pmu_lib.o
-obj-m += qcom-dcvs.o
-qcom-dcvs-objs := dcvs.o dcvs_epss.o dcvs_icc.o trace-dcvs.o
-obj-m += memlat.o

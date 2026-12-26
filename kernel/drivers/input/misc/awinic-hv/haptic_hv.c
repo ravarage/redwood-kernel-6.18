@@ -17,13 +17,11 @@
 
 #define HAPTIC_HV_DRIVER_VERSION	"v1.7.0"
 
-#ifdef AW_ENABLE_PIN_CONTROL
 static const char *pctl_names[] = {
 	"awinic_reset_reset",
 	"awinic_reset_active",
 	"awinic_interrupt_active",
 };
-#endif
 
 char *aw_ram_name = "aw8697_haptic.bin";
 char aw_rtp_name[][AW_RTP_NAME_MAX] = {
@@ -33,11 +31,6 @@ char aw_rtp_name[][AW_RTP_NAME_MAX] = {
 	{"haptic_rtp_silk.bin"},
 	{"haptic_rtp_auto_sin.bin"},
 };
-
-#ifdef AW_DOUBLE
-struct aw_haptic *left;
-struct aw_haptic *right;
-#endif
 
 static int parse_dt(struct device *dev, struct aw_haptic *aw_haptic, struct device_node *np)
 {
@@ -64,23 +57,6 @@ static int parse_dt(struct device *dev, struct aw_haptic *aw_haptic, struct devi
 	val = of_property_read_u32(np, "f0_pre", &aw_haptic->info.f0_pre);
 	if (val != 0)
 		aw_info("f0_pre not found");
-
-#ifdef AW_DOUBLE
-	if (of_device_is_compatible(np, "awinic,haptic_hv_l")) {
-		aw_info("compatible left vibrator.");
-		memcpy(aw_haptic->name, "left", sizeof("left"));
-		left = NULL;
-		left = aw_haptic;
-	} else if (of_device_is_compatible(np, "awinic,haptic_hv_r")) {
-		aw_info("compatible right vibrator.");
-		memcpy(aw_haptic->name, "right", sizeof("right"));
-		right = NULL;
-		right = aw_haptic;
-	} else {
-		aw_err("compatible failed.");
-		return -ERANGE;
-	}
-#endif
 
 	tmp = of_get_available_child_count(np);
 	if (!tmp)
@@ -109,7 +85,6 @@ static int parse_dt(struct device *dev, struct aw_haptic *aw_haptic, struct devi
 	return 0;
 }
 
-#ifdef AW_ENABLE_PIN_CONTROL
 static int select_pin_state(struct aw_haptic *aw_haptic, const char *name)
 {
 	size_t i;
@@ -158,7 +133,6 @@ static void control_reset_pin(struct aw_haptic *aw_haptic)
 	}
 	usleep_range(8000, 8500);
 }
-#endif
 
 /* Wrapper for custom_gain */
 static void __set_gain(struct aw_haptic *aw_haptic, uint8_t gain)
@@ -170,18 +144,8 @@ static void __set_gain(struct aw_haptic *aw_haptic, uint8_t gain)
 static void hw_reset(struct aw_haptic *aw_haptic)
 {
 	if (aw_haptic != NULL) {
-#ifdef AW_ENABLE_PIN_CONTROL
 		control_reset_pin(aw_haptic);
 		return;
-#else
-		if (gpio_is_valid(aw_haptic->reset_gpio)) {
-			gpio_set_value_cansleep(aw_haptic->reset_gpio, 0);
-			usleep_range(5000, 5500);
-			gpio_set_value_cansleep(aw_haptic->reset_gpio, 1);
-			usleep_range(8000, 8500);
-			return;
-		}
-#endif
 	}
 
 	aw_err("failed");
@@ -262,24 +226,6 @@ static int ctrl_init(struct aw_haptic *aw_haptic)
 			aw_haptic->ram_vbat_comp = AW_RAM_VBAT_COMP_ENABLE;
 			return 0;
 #endif
-#ifdef CONFIG_AW869XX_DRIVER_ENABLE
-		case AW86905_CHIPID:
-		case AW86907_CHIPID:
-		case AW86915_CHIPID:
-		case AW86917_CHIPID:
-			aw_haptic->func = &aw869xx_func_list;
-			aw_haptic->ram_vbat_comp = AW_RAM_VBAT_COMP_ENABLE;
-			return 0;
-#endif
-#ifdef CONFIG_AW8691X_DRIVER_ENABLE
-		case AW86715_CHIPID:
-		case AW86716_CHIPID:
-		case AW86717_CHIPID:
-		case AW86718_CHIPID:
-			aw_haptic->func = &aw8671x_func_list;
-			aw_haptic->ram_vbat_comp = AW_RAM_VBAT_COMP_ENABLE;
-			return 0;
-#endif
 #ifdef CONFIG_AW8692X_DRIVER_ENABLE
 		case AW86925_CHIPID:
 		case AW86926_CHIPID:
@@ -287,14 +233,6 @@ static int ctrl_init(struct aw_haptic *aw_haptic)
 		case AW86928_CHIPID:
 			aw_haptic->func = &aw8692x_func_list;
 			aw_haptic->ram_vbat_comp = AW_RAM_VBAT_COMP_ENABLE;
-			return 0;
-#endif
-#ifdef CONFIG_AW8693X_DRIVER_ENABLE
-		case AW86936_CHIPID:
-		case AW86937_CHIPID:
-		case AW86938_CHIPID:
-			aw_haptic->func = &aw8693x_func_list;
-			aw_haptic->ram_vbat_comp = AW_RAM_VBAT_COMP_DISABLE;
 			return 0;
 #endif
 		default:
@@ -334,62 +272,6 @@ static int parse_chipid(struct aw_haptic *aw_haptic)
 			aw_info("detected aw8697.");
 			return ret;
 #endif
-#ifdef CONFIG_AW869XX_DRIVER_ENABLE
-		case AW86905_CHIPID:
-			aw_haptic->chipid = AW86905_CHIPID;
-			aw_haptic->bst_pc = AW_BST_PC_L1;
-			aw_haptic->i2s_config = false;
-			aw_haptic->trim_lra_boundary = AW_TRIM_LRA_BOUNDARY;
-			aw_info("detected aw86905.");
-			return 0;
-		case AW86907_CHIPID:
-			aw_haptic->chipid = AW86907_CHIPID;
-			aw_haptic->bst_pc = AW_BST_PC_L2;
-			aw_haptic->i2s_config = false;
-			aw_haptic->trim_lra_boundary = AW_TRIM_LRA_BOUNDARY;
-			aw_info("detected aw86907.");
-			return 0;
-		case AW86915_CHIPID:
-			aw_haptic->chipid = AW86915_CHIPID;
-			aw_haptic->bst_pc = AW_BST_PC_L1;
-			aw_haptic->i2s_config = true;
-			aw_haptic->trim_lra_boundary = AW_TRIM_LRA_BOUNDARY;
-			aw_info("detected aw86915.");
-			return 0;
-		case AW86917_CHIPID:
-			aw_haptic->chipid = AW86917_CHIPID;
-			aw_haptic->bst_pc = AW_BST_PC_L2;
-			aw_haptic->i2s_config = true;
-			aw_haptic->trim_lra_boundary = AW_TRIM_LRA_BOUNDARY;
-			aw_info("detected aw86917.");
-			return 0;
-#endif
-#ifdef CONFIG_AW8691X_DRIVER_ENABLE
-		case AW86715_CHIPID:
-			aw_haptic->chipid = AW86715_CHIPID;
-			aw_haptic->i2s_config = false;
-			aw_haptic->trim_lra_boundary = AW_TRIM_LRA_BOUNDARY;
-			aw_info("detected aw86715.");
-			return 0;
-		case AW86716_CHIPID:
-			aw_haptic->chipid = AW86716_CHIPID;
-			aw_haptic->i2s_config = true;
-			aw_haptic->trim_lra_boundary = AW_TRIM_LRA_BOUNDARY;
-			aw_info("detected aw86716.");
-			return 0;
-		case AW86717_CHIPID:
-			aw_haptic->chipid = AW86717_CHIPID;
-			aw_haptic->i2s_config = true;
-			aw_haptic->trim_lra_boundary = AW_TRIM_LRA_BOUNDARY;
-			aw_info("detected aw86717.");
-			return 0;
-		case AW86718_CHIPID:
-			aw_haptic->chipid = AW86718_CHIPID;
-			aw_haptic->i2s_config = true;
-			aw_haptic->trim_lra_boundary = AW_TRIM_LRA_BOUNDARY;
-			aw_info("detected aw86718.");
-			return 0;
-#endif
 #ifdef CONFIG_AW8692X_DRIVER_ENABLE
 		case AW86925_CHIPID:
 			aw_haptic->chipid = AW86925_CHIPID;
@@ -416,26 +298,6 @@ static int parse_chipid(struct aw_haptic *aw_haptic)
 			aw_info("detected aw86928.");
 			return 0;
 #endif
-#ifdef CONFIG_AW8693X_DRIVER_ENABLE
-		case AW86936_CHIPID:
-			aw_haptic->chipid = AW86936_CHIPID;
-			aw_haptic->i2s_config = true;
-			aw_haptic->trim_lra_boundary = AW8693X_TRIM_LRA_BOUNDARY;
-			aw_info("detected aw86936.");
-			return 0;
-		case AW86937_CHIPID:
-			aw_haptic->chipid = AW86937_CHIPID;
-			aw_haptic->i2s_config = true;
-			aw_haptic->trim_lra_boundary = AW8693X_TRIM_LRA_BOUNDARY;
-			aw_info("detected aw86937.");
-			return 0;
-		case AW86938_CHIPID:
-			aw_haptic->chipid = AW86938_CHIPID;
-			aw_haptic->i2s_config = true;
-			aw_haptic->trim_lra_boundary = AW8693X_TRIM_LRA_BOUNDARY;
-			aw_info("detected aw86938.");
-			return 0;
-#endif
 		default:
 			aw_info("unsupport device revision (0x%02X)", reg);
 			break;
@@ -448,22 +310,7 @@ static int parse_chipid(struct aw_haptic *aw_haptic)
 
 static void ram_play(struct aw_haptic *aw_haptic, uint8_t mode)
 {
-#ifdef AW_DOUBLE
-	if (mode == AW_RAM_MODE)
-		aw_haptic->func->set_wav_loop(aw_haptic, 0x00, 0x00);
 	aw_haptic->func->play_mode(aw_haptic, mode);
-	if (aw_haptic->dual_flag) {
-		aw_haptic->dual_flag = false;
-		if (down_trylock(&left->sema) == 0) {
-			down_interruptible(&left->sema);
-		} else {
-			up(&left->sema);
-			up(&left->sema);
-		}
-	}
-#else
-	aw_haptic->func->play_mode(aw_haptic, mode);
-#endif
 	aw_haptic->func->play_go(aw_haptic, true);
 }
 
@@ -530,19 +377,11 @@ static int judge_cali_range(struct aw_haptic *aw_haptic)
 
 	if (aw_haptic->f0 < f0_cali_min) {
 		aw_err("f0 is too small, f0 = %d!", aw_haptic->f0);
-#ifdef AW_USE_MAXIMUM_F0_CALI_DATA
-		aw_haptic->f0_cali_data = aw_haptic->trim_lra_boundary;
-		aw_haptic->func->upload_lra(aw_haptic, AW_F0_CALI_LRA);
-#endif
 		return -ERANGE;
 	}
 
 	if (aw_haptic->f0 > f0_cali_max) {
 		aw_err("f0 is too large, f0 = %d!", aw_haptic->f0);
-#ifdef AW_USE_MAXIMUM_F0_CALI_DATA
-		aw_haptic->f0_cali_data = aw_haptic->trim_lra_boundary - 1;
-		aw_haptic->func->upload_lra(aw_haptic, AW_F0_CALI_LRA);
-#endif
 		return -ERANGE;
 	}
 
@@ -620,7 +459,6 @@ static int ram_f0_cali(struct aw_haptic *aw_haptic)
 
 static void pm_qos_enable(struct aw_haptic *aw_haptic, bool enable)
 {
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
 	if (enable) {
 		if (!cpu_latency_qos_request_active(&aw_haptic->aw_pm_qos_req_vb))
 			cpu_latency_qos_add_request(&aw_haptic->aw_pm_qos_req_vb,
@@ -629,17 +467,6 @@ static void pm_qos_enable(struct aw_haptic *aw_haptic, bool enable)
 		if (cpu_latency_qos_request_active(&aw_haptic->aw_pm_qos_req_vb))
 			cpu_latency_qos_remove_request(&aw_haptic->aw_pm_qos_req_vb);
 	}
-#else
-	if (enable) {
-		if (!pm_qos_request_active(&aw_haptic->aw_pm_qos_req_vb))
-			pm_qos_add_request(&aw_haptic->aw_pm_qos_req_vb,
-					   PM_QOS_CPU_DMA_LATENCY,
-					   AW_PM_QOS_VALUE_VB);
-	} else {
-		if (pm_qos_request_active(&aw_haptic->aw_pm_qos_req_vb))
-			pm_qos_remove_request(&aw_haptic->aw_pm_qos_req_vb);
-	}
-#endif
 }
 
 static int rtp_osc_cali(struct aw_haptic *aw_haptic)
@@ -688,9 +515,6 @@ static int rtp_osc_cali(struct aw_haptic *aw_haptic)
 	pm_qos_enable(aw_haptic, true);
 	while (1) {
 		if (!aw_haptic->func->rtp_get_fifo_afs(aw_haptic)) {
-#ifdef AW_ENABLE_RTP_PRINT_LOG
-			aw_info("not almost_full, aw_haptic->rtp_cnt=%d", aw_haptic->rtp_cnt);
-#endif
 			if ((aw_haptic->aw_rtp->len - aw_haptic->rtp_cnt) <
 			    (aw_haptic->ram.base_addr >> 2))
 				buf_len = aw_haptic->aw_rtp->len - aw_haptic->rtp_cnt;
@@ -731,11 +555,6 @@ static int rtp_osc_cali(struct aw_haptic *aw_haptic)
 
 static void rtp_trim_lra_cali(struct aw_haptic *aw_haptic)
 {
-#ifdef AW_OSC_MULTI_CALI
-	uint8_t last_trim_code = 0;
-	int temp = 0;
-	int count = 5;
-#endif
 	uint32_t lra_trim_code = 0;
 	/* 0.1 percent below no need to calibrate */
 	uint32_t osc_cali_threshold = 10;
@@ -744,9 +563,6 @@ static void rtp_trim_lra_cali(struct aw_haptic *aw_haptic)
 	uint32_t real_time = 0;
 
 	aw_haptic->func->upload_lra(aw_haptic, AW_WRITE_ZERO);
-#ifdef AW_OSC_MULTI_CALI
-	while (count) {
-#endif
 	rtp_osc_cali(aw_haptic);
 	real_time = aw_haptic->microsecond;
 	theory_time = aw_haptic->func->get_theory_time(aw_haptic);
@@ -788,38 +604,10 @@ static void rtp_trim_lra_cali(struct aw_haptic *aw_haptic)
 		lra_trim_code = real_code - aw_haptic->trim_lra_boundary;
 	else
 		lra_trim_code = real_code + aw_haptic->trim_lra_boundary;
-#ifdef AW_OSC_MULTI_CALI
-	last_trim_code = aw_haptic->func->get_trim_lra(aw_haptic);
-	if (last_trim_code) {
-		if (lra_trim_code >= aw_haptic->trim_lra_boundary) {
-			temp = last_trim_code - (aw_haptic->trim_lra_boundary * 2 - lra_trim_code);
-			if (temp < aw_haptic->trim_lra_boundary && temp > 0 && last_trim_code >= aw_haptic->trim_lra_boundary)
-				temp = aw_haptic->trim_lra_boundary;
-			if (temp < 0)
-				temp = lra_trim_code + last_trim_code;
-		} else if (lra_trim_code > 0 && lra_trim_code < aw_haptic->trim_lra_boundary) {
-			temp = (last_trim_code + lra_trim_code) & (aw_haptic->trim_lra_boundary * 2 - 1);
-			if (temp >= aw_haptic->trim_lra_boundary && last_trim_code < aw_haptic->trim_lra_boundary)
-				temp = aw_haptic->trim_lra_boundary - 1;
-			if ((aw_haptic->trim_lra_boundary * 2 - last_trim_code) <= lra_trim_code)
-				temp = last_trim_code + lra_trim_code - aw_haptic->trim_lra_boundary * 2;
-		} else {
-			temp = last_trim_code;
-		}
-		aw_haptic->osc_cali_data = temp;
-	} else {
-		aw_haptic->osc_cali_data = lra_trim_code;
-	}
-#else
 	aw_haptic->osc_cali_data = lra_trim_code;
-#endif
 	aw_haptic->func->upload_lra(aw_haptic, AW_OSC_CALI_LRA);
 	aw_info("real_time: %d, theory_time: %d", real_time, theory_time);
 	aw_info("real_code: %d, trim_lra: 0x%02X", real_code, lra_trim_code);
-#ifdef AW_OSC_MULTI_CALI
-	count--;
-	}
-#endif
 }
 
 static void input_stop_work_routine(struct work_struct *work)
@@ -1118,40 +906,6 @@ static enum hrtimer_restart vibrator_timer_func(struct hrtimer *timer)
 	return HRTIMER_NORESTART;
 }
 
-#ifdef AW_DURATION_DECIDE_WAVEFORM
-static int ram_select_waveform(struct aw_haptic *aw_haptic)
-{
-	uint8_t wavseq = 0;
-	uint8_t wavloop = 0;
-
-	if (aw_haptic->duration <= 0) {
-		aw_err("duration time %d error", aw_haptic->duration);
-		return -ERANGE;
-	}
-	aw_haptic->activate_mode = AW_RAM_MODE;
-	if ((aw_haptic->duration > 0) && (aw_haptic->duration < aw_haptic->info.duration_time[0])) {
-		wavseq = 3;
-	} else if ((aw_haptic->duration >= aw_haptic->info.duration_time[0]) &&
-		   (aw_haptic->duration < aw_haptic->info.duration_time[1])) {
-		wavseq = 2;
-	} else if ((aw_haptic->duration >= aw_haptic->info.duration_time[1]) &&
-		   (aw_haptic->duration < aw_haptic->info.duration_time[2])) {
-		wavseq = 1;
-	} else if (aw_haptic->duration >= aw_haptic->info.duration_time[2]) {
-		wavseq = 4;
-		wavloop = 15;
-		aw_haptic->activate_mode = AW_RAM_LOOP_MODE;
-	}
-	aw_info("duration %d, select index %d", aw_haptic->duration, wavseq);
-	aw_haptic->func->set_wav_seq(aw_haptic, 0, wavseq);
-	aw_haptic->func->set_wav_loop(aw_haptic, 0, wavloop);
-	aw_haptic->func->set_wav_seq(aw_haptic, 1, 0);
-	aw_haptic->func->set_wav_loop(aw_haptic, 1, 0);
-
-	return 0;
-}
-#endif
-
 static void vibrator_work_routine(struct work_struct *work)
 {
 	struct aw_haptic *aw_haptic = container_of(work, struct aw_haptic, vibrator_work);
@@ -1161,9 +915,6 @@ static void vibrator_work_routine(struct work_struct *work)
 	hrtimer_cancel(&aw_haptic->timer);
 	aw_haptic->func->play_stop(aw_haptic);
 	if (aw_haptic->state) {
-#ifdef AW_DURATION_DECIDE_WAVEFORM
-		ram_select_waveform(aw_haptic);
-#endif
 		aw_haptic->func->upload_lra(aw_haptic, AW_F0_CALI_LRA);
 		if (aw_haptic->activate_mode == AW_RAM_MODE) {
 			ram_vbat_comp(aw_haptic, false);
@@ -1195,9 +946,6 @@ static int rtp_play(struct aw_haptic *aw_haptic)
 
 	while ((!aw_haptic->func->rtp_get_fifo_afs(aw_haptic))
 	       && (aw_haptic->play_mode == AW_RTP_MODE)) {
-#ifdef AW_ENABLE_RTP_PRINT_LOG
-		aw_info("rtp cnt = %d", aw_haptic->rtp_cnt);
-#endif
 		if (!aw_rtp) {
 			aw_info("aw_rtp is null, break!");
 			ret = -ERANGE;
@@ -1213,21 +961,6 @@ static int rtp_play(struct aw_haptic *aw_haptic)
 		} else {
 			buf_len = aw_haptic->ram.base_addr >> 2;
 		}
-#ifdef AW_ENABLE_RTP_PRINT_LOG
-		aw_info("buf_len = %d", buf_len);
-#endif
-#ifdef AW_DOUBLE
-	if (aw_haptic->rtp_cnt == 0 && aw_haptic->dual_flag) {
-		aw_haptic->dual_flag = false;
-		if (down_trylock(&left->sema) == 0) {
-			down_interruptible(&left->sema);
-		} else {
-			up(&left->sema);
-			up(&left->sema);
-		}
-		aw_info("dual rtp play start");
-	}
-#endif
 		aw_haptic->func->set_rtp_data(aw_haptic,
 					      &aw_rtp->data[aw_haptic->rtp_cnt], buf_len);
 		aw_haptic->rtp_cnt += buf_len;
@@ -1412,22 +1145,9 @@ static void ram_load(const struct firmware *cont, void *context)
 	struct aw_haptic *aw_haptic = context;
 	struct aw_haptic_container *aw_fw;
 
-#ifdef AW_READ_BIN_FLEXBALLY
-	static uint8_t load_cont;
-	int ram_timer_val = 1000;
-
-	load_cont++;
-#endif
 	if (!cont) {
 		aw_err("failed to read %s", aw_ram_name);
 		release_firmware(cont);
-#ifdef AW_READ_BIN_FLEXBALLY
-		if (load_cont <= 20) {
-			schedule_delayed_work(&aw_haptic->ram_work,
-					      msecs_to_jiffies(ram_timer_val));
-			aw_info("start hrtimer:load_cont%d", load_cont);
-		}
-#endif
 		return;
 	}
 	aw_info("loaded %s - size: %zu", aw_ram_name, cont ? cont->size : 0);
@@ -1466,9 +1186,6 @@ static void ram_load(const struct firmware *cont, void *context)
 	}
 	kfree(aw_fw);
 
-#ifdef AW_BOOT_OSC_CALI
-	rtp_trim_lra_cali(aw_haptic);
-#endif
 }
 
 static int ram_update(struct aw_haptic *aw_haptic)
@@ -1542,15 +1259,8 @@ static void audio_off(struct aw_haptic *aw_haptic)
 {
 	aw_info("enter");
 	mutex_lock(&aw_haptic->lock);
-#ifdef AW_DOUBLE
-	left->func->play_stop(left);
-	right->func->play_stop(right);
-	left->func->set_gain(left, 0x80);
-	right->func->set_gain(right, 0x80);
-#else
 	aw_haptic->func->play_stop(aw_haptic);
 	__set_gain(aw_haptic, 0x80);
-#endif
 	audio_ctrl_list_clr(&aw_haptic->haptic_audio);
 	mutex_unlock(&aw_haptic->lock);
 }
@@ -1654,45 +1364,6 @@ static void audio_work_routine(struct work_struct *work)
 	}
 	mutex_unlock(&aw_haptic->haptic_audio.lock);
 
-#ifdef AW_DOUBLE
-	if (ctr->play == AW_PLAY_ENABLE) {
-		mutex_lock(&aw_haptic->lock);
-		/* haptic config */
-		if (ctr->cmd & AW_CMD_L_EN) {
-			left->func->play_stop(left);
-			left->func->play_mode(left, AW_RAM_MODE);
-			left->func->set_wav_seq(left, 0x00, ctr->wavseq);
-			left->func->set_wav_seq(left, 0x01, 0x00);
-			left->func->set_wav_loop(left, 0x00, ctr->loop);
-			left->func->set_gain(left, ctr->gain);
-		}
-
-		if (ctr->cmd & AW_CMD_R_EN) {
-			right->func->play_stop(right);
-			right->func->play_mode(right, AW_RAM_MODE);
-			right->func->set_wav_seq(right, 0x00, ctr->wavseq);
-			right->func->set_wav_seq(right, 0x01, 0x00);
-			right->func->set_wav_loop(right, 0x00, ctr->loop);
-			right->func->set_gain(right, ctr->gain);
-		}
-		/* play go */
-		if (ctr->cmd & AW_CMD_L_EN)
-			left->func->play_go(left, true);
-		if (ctr->cmd & AW_CMD_R_EN)
-			right->func->play_go(right, true);
-		mutex_unlock(&aw_haptic->lock);
-	} else if (ctr->play == AW_PLAY_STOP) {
-		mutex_lock(&aw_haptic->lock);
-		left->func->play_stop(left);
-		right->func->play_stop(right);
-		mutex_unlock(&aw_haptic->lock);
-	} else if (ctr->play == AW_PLAY_GAIN) {
-		mutex_lock(&aw_haptic->lock);
-		left->func->set_gain(left, ctr->gain);
-		right->func->set_gain(right, ctr->gain);
-		mutex_unlock(&aw_haptic->lock);
-	}
-#else
 	if (ctr->cmd == AW_CMD_ENABLE) {
 		if (ctr->play == AW_PLAY_ENABLE) {
 			aw_info("haptic_audio_play_start");
@@ -1715,7 +1386,6 @@ static void audio_work_routine(struct work_struct *work)
 			mutex_unlock(&aw_haptic->lock);
 		}
 	}
-#endif
 
 }
 
@@ -2683,205 +2353,6 @@ static ssize_t osc_save_store(struct device *dev, struct device_attribute *attr,
 	return count;
 }
 
-#ifdef AW_DOUBLE
-static ssize_t dual_cont_store(struct device *dev, struct device_attribute *attr,
-			       const char *buf, size_t count)
-{
-	uint32_t val = 0;
-	int rc = 0;
-
-	rc = kstrtouint(buf, 0, &val);
-	if (rc < 0)
-		return rc;
-
-	right->func->play_stop(right);
-	left->func->play_stop(left);
-	if (val) {
-		right->func->upload_lra(right, AW_F0_CALI_LRA);
-		left->func->upload_lra(left, AW_F0_CALI_LRA);
-		right->func->cont_config(right);
-		left->func->cont_config(left);
-	}
-
-	return count;
-}
-
-static ssize_t dual_index_show(struct device *dev, struct device_attribute *attr, char *buf)
-{
-	ssize_t len = 0;
-
-	len += snprintf(buf + len, PAGE_SIZE - len, "%d %d\n", left->index, right->index);
-
-	return len;
-}
-
-static ssize_t dual_index_store(struct device *dev, struct device_attribute *attr,
-				const char *buf, size_t count)
-{
-	int index_l = 0;
-	int index_r = 0;
-	struct aw_haptic *aw_haptic = dev_get_drvdata(dev);
-
-	if (sscanf(buf, "%d %d", &index_l, &index_r) == 2) {
-		aw_info("index_l=%d index_r=%d", index_l, index_r);
-		if (index_l > aw_haptic->ram.ram_num || index_r > aw_haptic->ram.ram_num) {
-			aw_err("input value out of range!");
-			return count;
-		}
-		mutex_lock(&aw_haptic->lock);
-		left->index = index_l;
-		left->func->set_repeat_seq(left, left->index);
-		right->index = index_r;
-		right->func->set_repeat_seq(right, right->index);
-		mutex_unlock(&aw_haptic->lock);
-	}
-
-	return count;
-}
-
-static ssize_t dual_mode_show(struct device *dev, struct device_attribute *attr, char *buf)
-{
-	struct aw_haptic *aw_haptic = dev_get_drvdata(dev);
-
-	return snprintf(buf, PAGE_SIZE, "dual_mode = %d\n", aw_haptic->activate_mode);
-}
-
-static ssize_t dual_mode_store(struct device *dev, struct device_attribute *attr,
-			       const char *buf, size_t count)
-{
-	struct aw_haptic *aw_haptic = dev_get_drvdata(dev);
-	uint32_t val = 0;
-	int rc = 0;
-
-	rc = kstrtouint(buf, 0, &val);
-	if (rc < 0)
-		return rc;
-	mutex_lock(&aw_haptic->lock);
-	left->activate_mode = val;
-	right->activate_mode = val;
-	mutex_unlock(&aw_haptic->lock);
-
-	return count;
-}
-
-static ssize_t dual_duration_show(struct device *dev, struct device_attribute *attr, char *buf)
-{
-	struct aw_haptic *aw_haptic = dev_get_drvdata(dev);
-	ktime_t time_rem;
-	s64 time_ms = 0;
-
-	if (hrtimer_active(&aw_haptic->timer)) {
-		time_rem = hrtimer_get_remaining(&aw_haptic->timer);
-		time_ms = ktime_to_ms(time_rem);
-	}
-
-	return snprintf(buf, PAGE_SIZE, "duration = %lldms\n", time_ms);
-}
-
-static ssize_t dual_duration_store(struct device *dev, struct device_attribute *attr,
-				   const char *buf, size_t count)
-{
-	int duration_l = 0;
-	int duration_r = 0;
-	struct aw_haptic *aw_haptic = dev_get_drvdata(dev);
-
-	if (sscanf(buf, "%d %d", &duration_l, &duration_r) == 2) {
-		mutex_lock(&aw_haptic->lock);
-		left->duration = duration_l;
-		right->duration = duration_r;
-		mutex_unlock(&aw_haptic->lock);
-	}
-
-	return count;
-}
-
-static ssize_t dual_activate_show(struct device *dev, struct device_attribute *attr, char *buf)
-{
-	struct aw_haptic *aw_haptic = dev_get_drvdata(dev);
-
-	return snprintf(buf, PAGE_SIZE, "activate = %d\n", aw_haptic->state);
-}
-
-static ssize_t dual_activate_store(struct device *dev, struct device_attribute *attr,
-				   const char *buf, size_t count)
-{
-	struct aw_haptic *aw_haptic = dev_get_drvdata(dev);
-	uint32_t val = 0;
-	int rc = 0;
-
-	rc = kstrtouint(buf, 0, &val);
-	if (rc < 0)
-		return rc;
-	aw_info("value=%d", val);
-	if (!left->ram_init || !right->ram_init) {
-		aw_err("ram init failed, not allow to play!");
-		return count;
-	}
-	mutex_lock(&aw_haptic->lock);
-	down_trylock(&left->sema);
-	up(&left->sema);
-	left->state = val;
-	right->state = val;
-	left->dual_flag = true;
-	right->dual_flag = true;
-	mutex_unlock(&aw_haptic->lock);
-	queue_work(left->work_queue, &left->vibrator_work);
-	queue_work(right->work_queue, &right->vibrator_work);
-
-	return count;
-}
-
-static ssize_t dual_rtp_show(struct device *dev, struct device_attribute *attr, char *buf)
-{
-	ssize_t len = 0;
-
-	len += snprintf(buf + len, PAGE_SIZE - len, "left_rtp_cnt = %u\n", left->rtp_cnt);
-	len += snprintf(buf + len, PAGE_SIZE - len, "right_rtp_cnt = %u\n", right->rtp_cnt);
-
-	return len;
-}
-
-static ssize_t dual_rtp_store(struct device *dev, struct device_attribute *attr,
-			      const char *buf, size_t count)
-{
-	struct aw_haptic *aw_haptic = dev_get_drvdata(dev);
-	int rtp_l = 0;
-	int rtp_r = 0;
-
-	mutex_lock(&aw_haptic->lock);
-	down_trylock(&left->sema);
-	up(&left->sema);
-
-	if (sscanf(buf, "%d %d", &rtp_l, &rtp_r) == 2) {
-		if (rtp_l > 0 && rtp_l < aw_haptic->rtp_num) {
-			left->state = 1;
-			left->rtp_file_num = rtp_l;
-		} else if (rtp_l == 0) {
-			left->state = 0;
-		} else {
-			left->state = 0;
-			aw_err("input number error:%d", rtp_l);
-		}
-		if (rtp_r > 0 && rtp_r < aw_haptic->rtp_num) {
-			right->state = 1;
-			right->rtp_file_num = rtp_r;
-		} else if (rtp_r == 0) {
-			right->state = 0;
-		} else {
-			right->state = 0;
-			aw_err("input number error:%d", rtp_r);
-		}
-	}
-	left->dual_flag = true;
-	right->dual_flag = true;
-	mutex_unlock(&aw_haptic->lock);
-	queue_work(left->work_queue, &left->rtp_work);
-	queue_work(right->work_queue, &right->rtp_work);
-
-	return count;
-}
-#endif
-
 static DEVICE_ATTR_RO(f0);
 static DEVICE_ATTR_RO(ram_f0);
 static DEVICE_ATTR_RW(seq);
@@ -2914,15 +2385,6 @@ static DEVICE_ATTR_RO(lra_resistance);
 static DEVICE_ATTR_RW(haptic_audio_time);
 static DEVICE_ATTR_RW(osc_save);
 static DEVICE_ATTR_RW(f0_save);
-
-#ifdef AW_DOUBLE
-static DEVICE_ATTR_WO(dual_cont);
-static DEVICE_ATTR_RW(dual_index);
-static DEVICE_ATTR_RW(dual_mode);
-static DEVICE_ATTR_RW(dual_duration);
-static DEVICE_ATTR_RW(dual_activate);
-static DEVICE_ATTR_RW(dual_rtp);
-#endif
 
 static struct attribute *vibrator_attributes[] = {
 	&dev_attr_state.attr,
@@ -2957,14 +2419,6 @@ static struct attribute *vibrator_attributes[] = {
 	&dev_attr_gun_type.attr,
 	&dev_attr_bullet_nr.attr,
 	&dev_attr_awrw.attr,
-#ifdef AW_DOUBLE
-	&dev_attr_dual_cont.attr,
-	&dev_attr_dual_index.attr,
-	&dev_attr_dual_mode.attr,
-	&dev_attr_dual_duration.attr,
-	&dev_attr_dual_activate.attr,
-	&dev_attr_dual_rtp.attr,
-#endif
 	NULL
 };
 
@@ -3023,11 +2477,7 @@ static void haptic_init(struct aw_haptic *aw_haptic)
 	mutex_unlock(&aw_haptic->lock);
 }
 
-#ifdef KERNEL_OVER_6_1
 static int aw_i2c_probe(struct i2c_client *i2c)
-#else
-static int aw_i2c_probe(struct i2c_client *i2c, const struct i2c_device_id *id)
-#endif
 {
 	int ret = 0;
 	int i = 0;
@@ -3065,7 +2515,6 @@ static int aw_i2c_probe(struct i2c_client *i2c, const struct i2c_device_id *id)
 	if (ret < 0)
 		goto err_parse_dt;
 
-#ifdef AW_ENABLE_PIN_CONTROL
 	aw_haptic->pinctrl = devm_pinctrl_get(&i2c->dev);
 	if (IS_ERR(aw_haptic->pinctrl)) {
 		ret = PTR_ERR(aw_haptic->pinctrl);
@@ -3093,23 +2542,6 @@ static int aw_i2c_probe(struct i2c_client *i2c, const struct i2c_device_id *id)
 		aw_info("Interrupt pinctrl state change failed!");
 		goto err_reset_gpio_request; // error probe not decided yet
 	}
-#else
-	if (gpio_is_valid(aw_haptic->reset_gpio)) {
-		ret = devm_gpio_request_one(&i2c->dev, aw_haptic->reset_gpio, GPIOF_OUT_INIT_LOW, "aw_rst");
-		if (ret) {
-			aw_err("rst request failed");
-			goto err_reset_gpio_request;
-		}
-	}
-
-	if (gpio_is_valid(aw_haptic->irq_gpio)) {
-		ret = devm_gpio_request_one(&i2c->dev, aw_haptic->irq_gpio, GPIOF_DIR_IN, "aw_int");
-		if (ret) {
-			aw_err("int request failed");
-			goto err_irq_gpio_request;
-		}
-	}
-#endif
 
 	/* aw func ptr init */
 	ret = ctrl_init(aw_haptic);
@@ -3138,10 +2570,6 @@ static int aw_i2c_probe(struct i2c_client *i2c, const struct i2c_device_id *id)
 
 	aw_haptic->func->parse_dt(&i2c->dev, aw_haptic, np);
 
-#ifdef AW_SND_SOC_CODEC
-	aw_haptic->func->snd_soc_init(&i2c->dev);
-#endif
-
 	/* aw_haptic irq */
 	ret = irq_config(&i2c->dev, aw_haptic);
 	if (ret != 0) {
@@ -3165,14 +2593,6 @@ static int aw_i2c_probe(struct i2c_client *i2c, const struct i2c_device_id *id)
 err_id:
 err_ctrl_init:
 err_irq_config:
-#ifndef AW_ENABLE_PIN_CONTROL
-	if (gpio_is_valid(aw_haptic->irq_gpio))
-		devm_gpio_free(&i2c->dev, aw_haptic->irq_gpio);
-
-err_irq_gpio_request:
-	if (gpio_is_valid(aw_haptic->reset_gpio))
-		devm_gpio_free(&i2c->dev, aw_haptic->reset_gpio);
-#endif
 
 err_parse_dt:
 err_reset_gpio_request:
@@ -3181,11 +2601,7 @@ err_reset_gpio_request:
 	return ret;
 }
 
-#ifdef KERNEL_OVER_6_1
 static void aw_remove(struct i2c_client *i2c)
-#else
-static int aw_remove(struct i2c_client *i2c)
-#endif
 {
 	struct aw_haptic *aw_haptic = i2c_get_clientdata(i2c);
 
@@ -3204,23 +2620,7 @@ static int aw_remove(struct i2c_client *i2c)
 	mutex_destroy(&aw_haptic->haptic_audio.lock);
 	destroy_workqueue(aw_haptic->work_queue);
 	devm_free_irq(&i2c->dev, gpio_to_irq(aw_haptic->irq_gpio), aw_haptic);
-#ifdef AW_SND_SOC_CODEC
-#ifdef KERNEL_OVER_4_19
-	snd_soc_unregister_component(&i2c->dev);
-#else
-	snd_soc_unregister_codec(&i2c->dev);
-#endif
-#endif
-#ifndef AW_ENABLE_PIN_CONTROL
-	if (gpio_is_valid(aw_haptic->irq_gpio))
-		devm_gpio_free(&i2c->dev, aw_haptic->irq_gpio);
-	if (gpio_is_valid(aw_haptic->reset_gpio))
-		devm_gpio_free(&i2c->dev, aw_haptic->reset_gpio);
-#endif
 
-#ifndef KERNEL_OVER_6_1
-	return 0;
-#endif
 }
 
 static int aw_i2c_suspend(struct device *dev)
@@ -3252,12 +2652,7 @@ static const struct i2c_device_id aw_i2c_id[] = {
 MODULE_DEVICE_TABLE(i2c, aw_i2c_id);
 
 static const struct of_device_id aw_dt_match[] = {
-#ifdef AW_DOUBLE
-	{.compatible = "awinic,haptic_hv_r"},
-	{.compatible = "awinic,haptic_hv_l"},
-#else
 	{.compatible = "awinic,haptic_hv"},
-#endif
 	{},
 };
 

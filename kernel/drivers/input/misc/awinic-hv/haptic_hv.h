@@ -9,7 +9,6 @@
 #include <linux/hrtimer.h>
 #include <linux/mutex.h>
 #include <linux/input.h>
-#include <linux/version.h>
 #include <linux/pinctrl/consumer.h>
 #include <sound/soc.h>
 #include <sound/pcm_params.h>
@@ -21,26 +20,14 @@
  * Haptic_HV CHIPID
  *
  *********************************************************/
-#define AW_REG_CHIPID				(0x00) /* AW869X/XX */
-#define AW_REG_CHIPIDH				(0x57) /* AW8671X/AW8692X/AW8693X */
-#define AW_REG_CHIPIDL				(0x58) /* AW8671X/AW8692X/AW8693X */
+#define AW_REG_CHIPID				(0x00) /* AW869X */
+#define AW_REG_CHIPIDH				(0x57) /* AW8692X */
 #define AW8695_CHIPID				(0x95)
 #define AW8697_CHIPID				(0x97)
-#define AW86905_CHIPID				(0x05)
-#define AW86907_CHIPID				(0x04)
-#define AW86915_CHIPID				(0x07)
-#define AW86917_CHIPID				(0x06)
-#define AW86715_CHIPID				(0x7150)
-#define AW86716_CHIPID				(0x7170)
-#define AW86717_CHIPID				(0x7171)
-#define AW86718_CHIPID				(0x7180)
 #define AW86925_CHIPID				(0x9250)
 #define AW86926_CHIPID				(0x9260)
 #define AW86927_CHIPID				(0x9270)
 #define AW86928_CHIPID				(0x9280)
-#define AW86936_CHIPID				(0x9360)
-#define AW86937_CHIPID				(0x9370)
-#define AW86938_CHIPID				(0x9380)
 
 /*********************************************************
  *
@@ -48,8 +35,6 @@
  *
  *********************************************************/
 #define AW_I2C_NAME				"haptic_hv"
-#define AW_I2C_RETRIES				(5)
-#define AW_I2C_RETRY_DELAY			(2)
 #define AW_READ_CHIPID_RETRIES			(5)
 #define AW_SEQUENCER_SIZE			(8)
 #define AW_I2C_READ_MSG_NUM			(2)
@@ -57,17 +42,13 @@
 #define AW_I2C_BYTE_TWO				(2)
 #define AW_I2C_BYTE_THREE			(3)
 #define AW_I2C_BYTE_FOUR			(4)
-#define AW_I2C_BYTE_FIVE			(5)
 #define AW_I2C_BYTE_SIX				(6)
-#define AW_I2C_BYTE_SEVEN			(7)
 #define AW_I2C_BYTE_EIGHT			(8)
 
 #define AW_SEQUENCER_LOOP_SIZE			(4)
 #define AW_RAM_GET_F0_SEQ			(8)
 #define AW_RTP_NAME_MAX				(64)
 #define AW_RTP_STREAM_MAX			(2 * 1024 * 1024)
-#define AW_PM_QOS_VALUE_VB			(400)
-#define AW_DRV2_LVL_MAX				(0x7F)
 #define AW_VBAT_REFER				(4200)
 #define AW_VBAT_MIN				(3000)
 #define AW_VBAT_MAX				(4500)
@@ -81,64 +62,14 @@
 #define AW_EFFECT_NUMBER			(3)
 #define AW_GLBRD_STATE_MASK			(15<<0)
 #define AW_STATE_STANDBY			(0x00)
-#define AW_STATE_RTP				(0x08)
 #define AW_BIT_RESET				(0xAA)
 #define CPU_LATENCY_QOC_VALUE			(0)
-
-#define AW_CHECK_RAM_DATA
-/*#define AW_READ_BIN_FLEXBALLY*/
-/*#define AW_LRA_F0_DEFAULT*/
-#define AW_ENABLE_PIN_CONTROL
-/* #define AW_DOUBLE */
-/* #define AW_DURATION_DECIDE_WAVEFORM */
-/* #define AW_USE_MAXIMUM_F0_CALI_DATA */
-/* #define AW_OSC_MULTI_CALI */
-/* #define AW_BOOT_OSC_CALI */
-/* #define AW_ENABLE_RTP_PRINT_LOG */
-/* #define AW_SND_SOC_CODEC */
-/* #define AW869X_MUL_GET_F0 */
-
-/*********************************************************
- *
- * Conditional Marco
- *
- *********************************************************/
-
-#if KERNEL_VERSION(4, 19, 1) <= LINUX_VERSION_CODE
-#define KERNEL_OVER_4_19
-#endif
-
-#if KERNEL_VERSION(6, 1, 0) <= LINUX_VERSION_CODE
-#define KERNEL_OVER_6_1
-#endif
-
-#ifdef KERNEL_OVER_4_19
-typedef struct snd_soc_component aw_snd_soc_codec_t;
-typedef const struct snd_soc_component_driver aw_snd_soc_codec_driver_t;
-#else
-typedef struct snd_soc_codec aw_snd_soc_codec_t;
-typedef struct snd_soc_codec_driver aw_snd_soc_codec_driver_t;
-#endif
-
-struct aw_componet_codec_ops {
-	aw_snd_soc_codec_t *(*aw_snd_soc_kcontrol_codec)(struct snd_kcontrol *
-			     kcontrol);
-	void *(*aw_snd_soc_codec_get_drvdata)(aw_snd_soc_codec_t *codec);
-	int (*aw_snd_soc_add_codec_controls)(aw_snd_soc_codec_t *codec,
-		const struct snd_kcontrol_new *controls, uint32_t num_controls);
-	void (*aw_snd_soc_unregister_codec)(struct device *dev);
-	int (*aw_snd_soc_register_codec)(struct device *dev,
-		const aw_snd_soc_codec_driver_t *codec_drv,
-		struct snd_soc_dai_driver *dai_drv, int num_dai);
-};
 
 /*********************************************************
  *
  * AW869X
  *
  *********************************************************/
-#define AW869X_MUL_GET_F0_NUM			(3)
-#define AW869X_MUL_GET_F0_RANGE			(100)
 #define AW869X_BST_VOL_MIN			(6000)
 #define AW869X_BST_VOL_MAX			(10500)
 #define AW869X_BST_VOL_FORMULA(bst_vol)		((((bst_vol) - 6000) / 142) << 1)
@@ -154,55 +85,12 @@ struct aw_componet_codec_ops {
 
 /*********************************************************
  *
- * AW869XX
- *
- *********************************************************/
-#define AW869XX_BST_VOL_MIN			(6000)
-#define AW869XX_BST_VOL_MAX			(10971)
-#define AW869XX_DRV2_LVL_FORMULA(f0, vrms)	((((f0) < 1800) ? 1809920 : 1990912) / 1000 * (vrms) / 30500)
-#define AW869XX_BST_VOL_FORMULA(bst_vol)	(((bst_vol) - 6000) * 1000 / 78893)
-#define AW869XX_F0_FORMULA(f0_reg)		(384000 * 10 / (f0_reg))
-#define AW869XX_LRA_FORMULA(lra_code, d2s_gain)	(((lra_code) * 678 * 1000) / (1024 * d2s_gain))
-#define AW869XX_VBAT_FORMULA(vbat_code)		(6100 * (vbat_code) / 1024)
-#define AW869XX_OS_FORMULA(os_code, d2s_gain)	(2440 * ((os_code) - 512) / (1024 * ((d2s_gain) + 1)))
-#define AW869XX_RAM_ADDR_H(base_addr)		((base_addr) >> 8)
-#define AW869XX_RAM_ADDR_L(base_addr)		((base_addr) & 0x00FF)
-#define AW869XX_FIFO_AE_ADDR_H(base_addr)	((((base_addr) >> 1) >> 4) & 0xF0)
-#define AW869XX_FIFO_AE_ADDR_L(base_addr)	(((base_addr) >> 1) & 0x00ff)
-#define AW869XX_FIFO_AF_ADDR_H(base_addr)	((((base_addr) - ((base_addr) >> 2)) >> 8) & 0x0F)
-#define AW869XX_FIFO_AF_ADDR_L(base_addr)	(((base_addr) - ((base_addr) >> 2)) & 0x00ff)
-#define AW869XX_RATES				SNDRV_PCM_RATE_8000_48000
-#define AW869XX_FORMATS				(SNDRV_PCM_FMTBIT_S16_LE | \
-						SNDRV_PCM_FMTBIT_S24_LE | \
-						SNDRV_PCM_FMTBIT_S32_LE)
-
-/*********************************************************
- *
- * AW8671X
- *
- *********************************************************/
-#define AW8671X_DRV2_LVL_FORMULA(f0, vrms)	((((f0) < 1800) ? 1809920 : 1990912) / 1000 * (vrms) / 40000)
-#define AW8671X_F0_FORMULA(f0_reg)		(384000 * 10 / (f0_reg))
-#define AW8671X_VBAT_FORMULA(vbat)		(6050 * (vbat) / 4095)
-#define AW8671X_LRA_FORMULA(lra, d2s_gain)	((164197 * (lra)) / (1000 * (d2s_gain)))
-#define AW8671X_FIFO_AE_ADDR_H(base_addr)	((((base_addr) >> 1) >> 4) & 0xF0)
-#define AW8671X_FIFO_AE_ADDR_L(base_addr)	(((base_addr) >> 1) & 0x00ff)
-#define AW8671X_FIFO_AF_ADDR_H(base_addr)	(((base_addr) - ((base_addr) >> 2)) >> 8 & 0x0F)
-#define AW8671X_FIFO_AF_ADDR_L(base_addr)	(((base_addr) - ((base_addr) >> 2)) & 0x00ff)
-#define AW8671X_RATES				SNDRV_PCM_RATE_8000_48000
-#define AW8671X_FORMATS				(SNDRV_PCM_FMTBIT_S16_LE | \
-						SNDRV_PCM_FMTBIT_S24_LE | \
-						SNDRV_PCM_FMTBIT_S32_LE)
-
-/*********************************************************
- *
  * AW8692X
  *
  *********************************************************/
 #define AW8692X_BST_VOL_MIN			(6000)
 #define AW8692X_BST_VOL_MAX			(11437)
 #define AW8692X_BOOT_DETECTION			(5)
-#define AW8692X_DRV2_LVL_FORMULA(f0, vrms)	((((f0) < 1800) ? 1809920 : 1990912) / 1000 * (vrms) / 40000)
 #define AW8692X_BST_VOL_FORMULA(bst_vol)	(((bst_vol) - 3500) * 10 / 625)
 #define AW8692X_F0_FORMULA(f0_reg)		(384000 * 10 / (f0_reg))
 #define AW8692X_LRA_FORMULA(lra, d2s_gain)	((6075 * 100 * (lra)) / \
@@ -219,24 +107,9 @@ struct aw_componet_codec_ops {
 
 /*********************************************************
  *
- * AW8693X
+ * Common
  *
  *********************************************************/
-#define AW8693X_BST_VOL_MIN			(6000)
-#define AW8693X_BST_VOL_MAX			(11000)
-#define AW8693X_DRV2_LVL_FORMULA(f0, vrms)	((((f0) < 1800) ? 1809920 : 1990912) / 1000 * (vrms) / 40000)
-#define AW8693X_BST_VOL_FORMULA(bst_vol)	(((bst_vol) - 6000) / 250 + 5)
-#define AW8693X_F0_FORMULA(f0_reg)		(384000 * 10 / (f0_reg))
-#define AW8693X_LRA_FORMULA(lra, d2s_gain)	((610000 * (lra)) / (1023 * (d2s_gain)))
-#define AW8693X_VBAT_FORMULA(vbat)		(6100 * (vbat) / 1023)
-#define AW8693X_OS_FORMULA(os_code, d2s_gain)	(2440 * ((os_code) - 512) / (1023 * ((d2s_gain) + 1)))
-#define AW8693X_F_PRE_FORMULA(f0_pre)		(240000 / (f0_pre))
-#define AW8693X_BASEADDR_H(base_addr)		((base_addr) >> 8)
-#define AW8693X_BASEADDR_L(base_addr)		((base_addr) & 0x00FF)
-#define AW8693X_FIFO_AE_ADDR_H(base_addr)	((((base_addr) >> 1) >> 4) & 0xF0)
-#define AW8693X_FIFO_AE_ADDR_L(base_addr)	(((base_addr) >> 1) & 0x00ff)
-#define AW8693X_FIFO_AF_ADDR_H(base_addr)	((((base_addr) - ((base_addr) >> 2)) >> 8) & 0x0F)
-#define AW8693X_FIFO_AF_ADDR_L(base_addr)	(((base_addr) - ((base_addr) >> 2)) & 0x00ff)
 
 #define AW_DRV_WIDTH_FORMULA(f0_pre, brk_gain, track_margain) (240000 / \
 				    (f0_pre) - 8 - (brk_gain) - (track_margain))
@@ -246,16 +119,6 @@ struct aw_componet_codec_ops {
  * Log Format
  *
  *********************************************************/
-#ifdef AW_DOUBLE
-#define aw_err(format, ...) \
-	pr_err("[haptic_hv]<%s>%s: " format "\n", aw_haptic->name,  __func__, ##__VA_ARGS__)
-
-#define aw_info(format, ...) \
-	pr_info("[haptic_hv]<%s>%s: " format "\n", aw_haptic->name,  __func__, ##__VA_ARGS__)
-
-#define aw_dbg(format, ...) \
-	pr_debug("[haptic_hv]<%s>%s: " format "\n", aw_haptic->name, __func__, ##__VA_ARGS__)
-#else
 
 #define aw_err(format, ...) \
 	pr_err("[%s][%04d]%s: " format "\n", AW_I2C_NAME, __LINE__, __func__, ##__VA_ARGS__)
@@ -265,7 +128,6 @@ struct aw_componet_codec_ops {
 
 #define aw_dbg(format, ...) \
 	pr_debug("[%s][%04d]%s: " format "\n", AW_I2C_NAME, __LINE__, __func__, ##__VA_ARGS__)
-#endif
 
 /*********************************************************
  *
@@ -575,7 +437,6 @@ struct aw_haptic {
 	ktime_t kstart;
 	ktime_t kcurrent_time;
 	ktime_t kpre_enter_time;
-	aw_snd_soc_codec_t *codec;
 	struct device *dev;
 	struct i2c_client *i2c;
 	struct input_dev *input_dev;
@@ -594,11 +455,7 @@ struct aw_haptic {
 	struct aw_haptic_dts_info info;
 	struct aw_haptic_audio haptic_audio;
 	struct pinctrl *pinctrl;
-#ifdef AW_ENABLE_PIN_CONTROL
 	struct pinctrl_state *pinctrl_state[3];
-#else
-	struct pinctrl_state *pinctrl_state;
-#endif
 	struct aw_haptic_func *func;
 	struct aw_i2c_info i2c_info;
 	struct trig trig[AW_TRIG_NUM];
@@ -669,9 +526,6 @@ struct aw_haptic_func {
 	uint8_t (*rtp_get_fifo_aes)(struct aw_haptic *aw_haptic);
 	uint64_t (*get_theory_time)(struct aw_haptic *aw_haptic);
 
-#ifdef AW_SND_SOC_CODEC
-	int (*snd_soc_init)(struct device *dev);
-#endif
 };
 
 /*********************************************************
@@ -683,22 +537,9 @@ struct aw_haptic_func {
 extern struct aw_haptic_func aw869x_func_list;
 #endif
 
-#ifdef CONFIG_AW869XX_DRIVER_ENABLE
-extern struct aw_haptic_func aw869xx_func_list;
-#endif
-
-#ifdef CONFIG_AW8691X_DRIVER_ENABLE
-extern struct aw_haptic_func aw8671x_func_list;
-#endif
-
 #ifdef CONFIG_AW8692X_DRIVER_ENABLE
 extern struct aw_haptic_func aw8692x_func_list;
 #endif
-
-#ifdef CONFIG_AW8693X_DRIVER_ENABLE
-extern struct aw_haptic_func aw8693x_func_list;
-#endif
-
 
 /*********************************************************
  *
