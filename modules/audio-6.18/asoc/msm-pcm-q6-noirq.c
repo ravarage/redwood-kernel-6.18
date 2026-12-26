@@ -50,18 +50,6 @@ struct snd_msm {
 	struct snd_pcm *pcm;
 };
 
-#define CMD_EOS_MIN_TIMEOUT_LENGTH  50
-#define CMD_EOS_TIMEOUT_MULTIPLIER  (HZ * 50)
-
-#define ATRACE_END() \
-	trace_printk("tracing_mark_write: E\n")
-#define ATRACE_BEGIN(name) \
-	trace_printk("tracing_mark_write: B|%d|%s\n", current->tgid, name)
-#define ATRACE_FUNC() ATRACE_BEGIN(__func__)
-#define ATRACE_INT(name, value) \
-	trace_printk("tracing_mark_write: C|%d|%s|%d\n", \
-			current->tgid, name, (int)(value))
-
 #define SIO_PLAYBACK_MAX_PERIOD_SIZE PLAYBACK_MAX_PERIOD_SIZE
 #define SIO_PLAYBACK_MIN_PERIOD_SIZE 48
 #define SIO_PLAYBACK_MAX_NUM_PERIODS 512
@@ -658,7 +646,6 @@ static int msm_pcm_close(struct snd_soc_component *component, struct snd_pcm_sub
 	struct snd_soc_pcm_runtime *soc_prtd = substream->private_data;
 	struct msm_audio *prtd = runtime->private_data;
 	struct audio_client *ac = prtd->audio_client;
-	uint32_t timeout;
 	int dir = 0;
 	int ret = 0;
 
@@ -685,18 +672,6 @@ static int msm_pcm_close(struct snd_soc_component *component, struct snd_pcm_sub
 			dir = IN;
 		else if (substream->stream == SNDRV_PCM_STREAM_CAPTURE)
 			dir = OUT;
-
-		/* determine timeout length */
-		if (runtime->frame_bits == 0 || runtime->rate == 0) {
-			timeout = CMD_EOS_MIN_TIMEOUT_LENGTH;
-		} else {
-			timeout = (runtime->period_size *
-					CMD_EOS_TIMEOUT_MULTIPLIER) /
-					((runtime->frame_bits / 8) *
-					 runtime->rate);
-			if (timeout < CMD_EOS_MIN_TIMEOUT_LENGTH)
-				timeout = CMD_EOS_MIN_TIMEOUT_LENGTH;
-		}
 
 		q6asm_cmd(ac, CMD_CLOSE);
 

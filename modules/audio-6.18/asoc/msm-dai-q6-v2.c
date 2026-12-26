@@ -45,7 +45,6 @@
 #define MSM_DAI_LC3_CHANNEL_MODE_ONE 1
 #define MSM_DAI_LC3_CHANNEL_MODE_TWO 2
 
-#define spdif_clock_value(rate) (2*rate*32*2)
 #define CHANNEL_STATUS_SIZE 24
 #define CHANNEL_STATUS_MASK_INIT 0x0
 #define CHANNEL_STATUS_MASK 0x4

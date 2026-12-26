@@ -1031,8 +1031,6 @@ static int msm_pcm_close(struct snd_soc_component *component, struct snd_pcm_sub
 	struct hpcm_drv *prtd;
 	unsigned long dsp_flags = 0;
 	struct dai_data *dai_data = NULL;
-	struct tap_point *tp = NULL;
-	struct tappnt_mxr_data *tmd = NULL;
 	char *sess_name = NULL;
 
 	if (substream == NULL) {
@@ -1056,9 +1054,6 @@ static int msm_pcm_close(struct snd_soc_component *component, struct snd_pcm_sub
 	wake_up(&dai_data->queue_wait);
 	mutex_lock(&prtd->lock);
 
-	tmd = hpcm_get_tappnt_mixer_data(substream->pcm->id, prtd);
-
-	tp = hpcm_get_tappoint_data(substream->pcm->id, prtd);
 	/* Send stop command */
 	voc_send_cvp_stop_vocpcm(voc_get_session_id(sess_name));
 	/* Memory unmap/free takes place only when called the first time */

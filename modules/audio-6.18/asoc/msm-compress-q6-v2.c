@@ -53,7 +53,6 @@
 #define AC3_OUTPUT_FRAME_SZ		1536
 #define EAC3_OUTPUT_FRAME_SZ		1536
 #define DSP_NUM_OUTPUT_FRAME_BUFFERED	2
-#define FLAC_BLK_SIZE_LIMIT		65535
 
 /* Timestamp mode payload offsets */
 #define CAPTURE_META_DATA_TS_OFFSET_LSW	6
@@ -579,6 +578,23 @@ static bool msm_compr_finish_drain(struct msm_compr_audio *prtd)
 }
 
 /*
+ * The DSP will not answer any more: end a pending drain, or the caller of
+ * SNDRV_COMPRESS_DRAIN sleeps until the stream is stopped.
+ * Called with prtd->lock held.
+ */
+static void msm_compr_abort_drain(struct msm_compr_audio *prtd)
+{
+	struct snd_compr_stream *cstream = prtd->cstream;
+
+	atomic_set(&prtd->drain, 0);
+	atomic_set(&prtd->eos, 0);
+	prtd->zero_buffer = 0;
+	prtd->last_buffer = 0;
+	if (cstream->runtime->state == SNDRV_PCM_STATE_DRAINING)
+		snd_compr_drain_notify(cstream);
+}
+
+/*
  * Drain requested, or resumed, with no write in flight: no WRITE_DONE will
  * come to move the drain forward, so send the remainder or the EOS from here.
  * Called with prtd->lock held.
@@ -691,17 +707,23 @@ static void compr_event_handler(uint32_t opcode,
 				prtd->byte_offset,
 				prtd->copied_total, token);
 
+#if IS_ENABLED(CONFIG_AUDIO_QGKI)
 			if (atomic_cmpxchg(&prtd->drain, 1, 0) &&
 			    prtd->last_buffer) {
 				pr_debug("%s: wake up on drain\n", __func__);
-#if IS_ENABLED(CONFIG_AUDIO_QGKI)
 				prtd->drain_ready = 1;
 				wake_up(&prtd->drain_wait);
-#endif
 				prtd->last_buffer = 0;
 			} else {
 				atomic_set(&prtd->start, 0);
 			}
+#else
+			/* a failed last buffer still ends with EOS below */
+			if (!atomic_read(&prtd->drain) || !prtd->last_buffer) {
+				atomic_set(&prtd->start, 0);
+				msm_compr_abort_drain(prtd);
+			}
+#endif
 		} else {
 			pr_debug("ASM_DATA_EVENT_WRITE_DONE_V2 offset %d, length %d\n",
 				 prtd->byte_offset, token);
@@ -1103,6 +1125,8 @@ static void compr_event_handler(uint32_t opcode,
 			pr_debug("%s:unblock eos wait queues", __func__);
 			wake_up(&prtd->eos_wait);
 		}
+#else
+		msm_compr_abort_drain(prtd);
 #endif
 		spin_unlock_irqrestore(&prtd->lock, flags);
 		break;
@@ -2561,7 +2585,7 @@ static int msm_compr_wait_for_stream_avail(struct msm_compr_audio *prtd,
 	 */
 	rc = wait_event_timeout(prtd->wait_for_stream_avail,
 		prtd->stream_available || prtd->cmd_interrupt, 1 * HZ);
-	pr_err("%s:prtd->stream_available %d, prtd->cmd_interrupt %d rc %d\n",
+	pr_debug("%s:prtd->stream_available %d, prtd->cmd_interrupt %d rc %d\n",
 		   __func__, prtd->stream_available, prtd->cmd_interrupt, rc);
 
 	spin_lock_irqsave(&prtd->lock, *flags);
@@ -2621,6 +2645,10 @@ static int msm_compr_trigger(struct snd_soc_component *component,
 		pr_err("%s Got RESET EVENTS notification, return immediately",
 			__func__);
 		spin_unlock_irqrestore(&prtd->lock, flags);
+		/* the core would wait for a drain that cannot complete */
+		if (cmd == SND_COMPR_TRIGGER_DRAIN ||
+		    cmd == SND_COMPR_TRIGGER_PARTIAL_DRAIN)
+			return -ENETRESET;
 		return 0;
 	}
 	spin_unlock_irqrestore(&prtd->lock, flags);
@@ -2651,8 +2679,10 @@ static int msm_compr_trigger(struct snd_soc_component *component,
 			if (rc)
 				pr_err("%s : init PP params failed : %d\n",
 					__func__, rc);
-		} else {
+		} else if (cstream->direction == SND_COMPRESS_CAPTURE) {
+			spin_lock_irqsave(&prtd->lock, flags);
 			msm_compr_read_buffer(prtd);
+			spin_unlock_irqrestore(&prtd->lock, flags);
 		}
 		/* issue RUN command for the stream */
 		q6asm_run_nowait(prtd->audio_client, prtd->run_mode,
@@ -2725,7 +2755,6 @@ static int msm_compr_trigger(struct snd_soc_component *component,
 		prtd->bytes_received = 0;
 		prtd->bytes_sent = 0;
 		prtd->marker_timestamp = 0;
-		// Reset zero_buffer to ensure correct calculations on next trigger start
 		prtd->zero_buffer = 0;
 
 		atomic_set(&prtd->xrun, 0);
@@ -3193,55 +3222,6 @@ static int msm_compr_pointer(struct snd_soc_component *component,
 	pr_debug("%s: timestamp = %lld usec\n", __func__, timestamp);
 	timestamp *= prtd->sample_rate;
 	arg->pcm_io_frames = div64_u64(timestamp, 1000000);
-
-	return 0;
-}
-
-static int msm_compr_ack(struct snd_soc_component *component,
-			struct snd_compr_stream *cstream,
-			size_t count)
-{
-	struct snd_compr_runtime *runtime = cstream->runtime;
-	struct msm_compr_audio *prtd = runtime->private_data;
-	void *src, *dstn;
-	size_t copy;
-	unsigned long flags;
-
-	WARN(1, "This path is untested");
-	return -EINVAL;
-
-	pr_debug("%s: count = %zd\n", __func__, count);
-	if (!prtd->buffer) {
-		pr_err("%s: Buffer is not allocated yet ??\n", __func__);
-		return -EINVAL;
-	}
-	src = runtime->buffer + prtd->app_pointer;
-	dstn = prtd->buffer + prtd->app_pointer;
-	if (count < prtd->buffer_size - prtd->app_pointer) {
-		memcpy(dstn, src, count);
-		prtd->app_pointer += count;
-	} else {
-		copy = prtd->buffer_size - prtd->app_pointer;
-		memcpy(dstn, src, copy);
-		memcpy(prtd->buffer, runtime->buffer, count - copy);
-		prtd->app_pointer = count - copy;
-	}
-
-	/*
-	 * If the stream is started and all the bytes received were
-	 * copied to DSP, the newly received bytes should be
-	 * sent right away
-	 */
-	spin_lock_irqsave(&prtd->lock, flags);
-
-	if (atomic_read(&prtd->start) &&
-		prtd->bytes_received == prtd->copied_total) {
-		prtd->bytes_received += count;
-		msm_compr_send_buffer(prtd);
-	} else
-		prtd->bytes_received += count;
-
-	spin_unlock_irqrestore(&prtd->lock, flags);
 
 	return 0;
 }
@@ -5780,7 +5760,6 @@ static struct snd_compress_ops msm_compr_ops = {
 	.set_params		= msm_compr_set_params,
 	.set_metadata		= msm_compr_set_metadata,
 	.get_metadata		= msm_compr_get_metadata,
-	.ack			= msm_compr_ack,
 	.copy			= msm_compr_copy,
 	.get_caps		= msm_compr_get_caps,
 	.get_codec_caps		= msm_compr_get_codec_caps,

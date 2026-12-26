@@ -189,7 +189,7 @@ static int msm_qti_pp_put_dtmf_module_enable
 	u16 fe_id = 0;
 	struct msm_pcm_routing_fdai_data fe_dai;
 	struct audio_client *ac = NULL;
-	struct param_hdr_v3 param_hdr;
+	struct param_hdr_v3 param_hdr = {0};
 	int ret = 0;
 	u32 flag = (bool)ucontrol->value.integer.value[0];
 
@@ -353,7 +353,6 @@ int msm_qti_pp_send_stereo_to_custom_stereo_cmd(int port_id, int copp_idx,
 	*update_params_value16++ = op_FL_ip_FR_weight;
 	*update_params_value16++ = op_FR_ip_FL_weight;
 	*update_params_value16++ = op_FR_ip_FR_weight;
-	avail_length = avail_length - (4 * sizeof(uint16_t));
 	if (params_length) {
 		rc = adm_set_stereo_to_custom_stereo(port_id,
 						     copp_idx,

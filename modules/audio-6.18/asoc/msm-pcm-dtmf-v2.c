@@ -22,8 +22,6 @@
 
 #define DRV_NAME "msm-pcm-dtmf-v2"
 
-#define DTMF_MAX_DURATION 65535
-
 enum {
 	DTMF_IN_RX,
 	DTMF_IN_TX,

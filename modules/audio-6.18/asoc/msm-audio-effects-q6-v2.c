@@ -12,8 +12,6 @@
 #include <dsp/msm-audio-effects-q6-v2.h>
 #include <dsp/q6common.h>
 
-#define MAX_ENABLE_CMD_SIZE 32
-
 #define GET_NEXT(ptr, upper_limit, rc)                                  \
 ({                                                                      \
 	if (((ptr) + 1) > (upper_limit)) {                              \

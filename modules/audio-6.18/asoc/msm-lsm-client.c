@@ -3895,16 +3895,12 @@ static int get_substream_info(struct snd_kcontrol *kcontrol,
 static int msm_lsm_va_ctl_put(struct snd_kcontrol *kcontrol,
 				    struct snd_ctl_elem_value *ucontrol)
 {
-	int ret;
 	u32 enable = 0;
-	struct snd_pcm_runtime *runtime = NULL;
 	struct lsm_params_info_v2 p_info = {0};
 	struct snd_pcm_substream *substream = NULL;
 
 	if (get_substream_info(kcontrol, &substream))
 		return -ENODEV;
-
-	runtime = substream->runtime;
 
 	enable = ucontrol->value.integer.value[0];
 	p_info.param_type = LSM_LAB_CONTROL;
@@ -3912,9 +3908,7 @@ static int msm_lsm_va_ctl_put(struct snd_kcontrol *kcontrol,
 	p_info.instance_id = INSTANCE_ID_0;
 	p_info.stage_idx = LSM_STAGE_INDEX_FIRST;
 	p_info.param_size = 0;
-	ret = msm_lsm_check_and_set_lab_controls(substream, enable, &p_info);
-
-	return ret;
+	return msm_lsm_check_and_set_lab_controls(substream, enable, &p_info);
 }
 
 /*place holder for control get function*/
@@ -3979,8 +3973,11 @@ static int msm_lsm_va_sess_data_ctl_put(struct snd_kcontrol *kcontrol,
 		return -EFAULT;
 	}
 
-	if (copy_from_user(&ses_data, bytes, size))
-		pr_err("%s: Error copying from user", __func__);
+	if (copy_from_user(&ses_data, bytes, size)) {
+		pr_err("%s: Error copying from user\n", __func__);
+		mutex_unlock(&lsm_dev->lock);
+		return -EFAULT;
+	}
 
 	if (ses_data.app_id != LSM_VOICE_WAKEUP_APP_ID_V2) {
 		dev_err(rtd->dev,
@@ -4760,7 +4757,7 @@ static int msm_lsm_det_event_info_get(struct snd_kcontrol *kcontrol,
 				payload_size);
 		spin_unlock_irqrestore(&prtd->event_lock, flags);
 
-		err =  msm_lsm_start_lab_buffer(prtd, status);
+		msm_lsm_start_lab_buffer(prtd, status);
 	}
 
 	mutex_unlock(&prtd->lsm_api_lock);

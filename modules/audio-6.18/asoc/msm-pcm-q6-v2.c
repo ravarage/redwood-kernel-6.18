@@ -399,7 +399,6 @@ static void event_handler(uint32_t opcode,
 					ret = q6asm_read_nolock(prtd->audio_client);
 					if (ret < 0) {
 						pr_err("%s:q6asm read failed\n",__func__);
-						ret = -EFAULT;
 						q6asm_cpu_buf_release_nolock(OUT, prtd->audio_client);
 					}
 				}
