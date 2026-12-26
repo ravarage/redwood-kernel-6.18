@@ -53,7 +53,6 @@ for (retries = 0; !(cond) && (retries < MAX_RETRIES); retries++)
 #define SLOT_EMPTY_ERROR		0x1000
 #define INLINECRYPT_CTX			"inline encryption key"
 #define RAW_SECRET_CTX			"raw secret"
-#define BYTE_ORDER_VAL			8
 #define KEY_WRAPPED_SIZE		68
 #define RAW_SECRET_SIZE         32
 
@@ -932,18 +931,18 @@ static int qti_handle_keyslot_rdwr(struct ice_mmio_data *mmio_data, const struct
 			KEYSLOT_RDWR_CMD_WORDS, rsp, KEYSLOT_RDWR_RSP_WORDS);
 	if (status) {
 		pr_err("%s: Error running transaction %d\n", __func__, status);
-		return status;
+		goto out;
 	}
 
 	rsp_in->status = rsp[RESPONSE_ERR_IDX];
 	if (rsp_in->status) {
 		pr_err("%s: KEY_SLOT_RDWR error status 0x%x\n",
 				__func__, rsp_in->status);
-		return rsp_in->status;
+		status = rsp_in->status;
+		goto out;
 	}
 
-	if (!cmd_in->rdwr.is_write &&
-			(rsp_in->status == 0)) {
+	if (!cmd_in->rdwr.is_write) {
 		memcpy(&policy, rsp + RESPONSE_KEY_POLICY_IDX,
 						KEY_POLICY_LENGTH);
 		memcpy(rsp_in->rdwr.key,
@@ -956,6 +955,7 @@ static int qti_handle_keyslot_rdwr(struct ice_mmio_data *mmio_data, const struct
 		deserialize_policy(&rsp_in->rdwr.policy, &policy);
 	}
 
+out:
 	/* Clear cmd and rsp buffers, since they may contain plaintext keys */
 	memzero_explicit(cmd, sizeof(cmd));
 	memzero_explicit(rsp, sizeof(rsp));
