@@ -1137,7 +1137,10 @@ static int msm_pcm_playback_copy(struct snd_pcm_substream *substream, int a,
 						struct hpcm_buf_node, list);
 			list_del(&buf_node->list);
 			spin_unlock_irqrestore(&dai_data->dsp_lock, dsp_flags);
-			ret = copy_from_iter(&buf_node->frame.voc_pkt, fbytes, iter);
+			ret = 0;
+			if (copy_from_iter(&buf_node->frame.voc_pkt, fbytes,
+					   iter) != fbytes)
+				ret = -EFAULT;
 			buf_node->frame.len = fbytes;
 			spin_lock_irqsave(&dai_data->dsp_lock, dsp_flags);
 			list_add_tail(&buf_node->list, &dai_data->filled_queue);
@@ -1188,11 +1191,11 @@ static int msm_pcm_capture_copy(struct snd_pcm_substream *substream,
 					struct hpcm_buf_node, list);
 			list_del(&buf_node->list);
 			spin_unlock_irqrestore(&dai_data->dsp_lock, dsp_flags);
-			ret = copy_to_iter(&buf_node->frame.voc_pkt,
-					   buf_node->frame.len, iter);
-			if (ret) {
-				pr_err("%s: Copy to user returned %d\n",
-					__func__, ret);
+			ret = 0;
+			if (copy_to_iter(&buf_node->frame.voc_pkt,
+					 buf_node->frame.len, iter) !=
+			    buf_node->frame.len) {
+				pr_err("%s: Copy to user failed\n", __func__);
 				ret = -EFAULT;
 			}
 			spin_lock_irqsave(&dai_data->dsp_lock, dsp_flags);

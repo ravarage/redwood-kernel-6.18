@@ -29,12 +29,17 @@ static int __init audio_platform_init(void)
 	msm_pcm_voip_init();
 	//msm_common_init();
 	msm_voice_host_init();
+	/* 5.4 had these in native_dlkm.ko, which the ROM loader does not load */
+	audio_wma_init();
+	audio_wmapro_init();
 
 	return 0;
 }
 
 static void audio_platform_exit(void)
 {
+	audio_wmapro_exit();
+	audio_wma_exit();
 	//msm_common_exit();
 	msm_pcm_voip_exit();
 	msm_pcm_voice_exit();

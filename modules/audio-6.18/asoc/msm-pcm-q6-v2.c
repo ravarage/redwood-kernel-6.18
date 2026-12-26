@@ -1018,7 +1018,7 @@ static int msm_pcm_open(struct snd_soc_component *component, struct snd_pcm_subs
 			wait_time = max(t, wait_time);
 		}
 
-		substream->wait_time = msecs_to_jiffies(wait_time * 1000);
+		substream->wait_time = wait_time * 1000; /* ms */
 	}
 	/* Capture path */
 	else if (substream->stream == SNDRV_PCM_STREAM_CAPTURE) {
@@ -1031,7 +1031,7 @@ static int msm_pcm_open(struct snd_soc_component *component, struct snd_pcm_subs
 			wait_time = max(t, wait_time);
 		}
 
-		substream->wait_time = msecs_to_jiffies(wait_time * 1000);
+		substream->wait_time = wait_time * 1000; /* ms */
 	}
 	else {
 		pr_err("Invalid Stream type %d\n", substream->stream);
@@ -1165,7 +1165,7 @@ static int msm_pcm_playback_copy(struct snd_pcm_substream *substream, int a,
 			/*pr_debug("%s:fbytes =%lu: xfer=%d size=%d\n",
 				 __func__, fbytes, xfer, size);*/
 			rc = copy_from_iter((void __force *)bufptr, xfer, iter);
-			if (rc == 0) {
+			if (rc != xfer) {
 				ret = -EFAULT;
 				pr_err("%s: copy_from_user failed\n",
 					__func__);
@@ -1341,7 +1341,7 @@ static int msm_pcm_capture_copy(struct snd_pcm_substream *substream,
 		}
 
 		rc = copy_to_iter((void __force *)bufptr+offset, xfer, iter);
-		if (rc == 0) {
+		if (rc != xfer) {
 			pr_err("Failed to copy buf to user\n");
 			ret = -EFAULT;
 			q6asm_cpu_buf_release(OUT, prtd->audio_client);

@@ -13,7 +13,6 @@
 #include <linux/platform_device.h>
 #include <linux/slab.h>
 #include <linux/dma-mapping.h>
-#include <linux/sockptr.h>
 #include <linux/version.h>
 
 #include <sound/core.h>
@@ -505,23 +504,16 @@ static int msm_afe_playback_copy(struct snd_pcm_substream *substream,
 	struct pcm_afe_info *prtd = runtime->private_data;
 	char *hwbuf = runtime->dma_area + hwoff;
 	u32 mem_map_handle = 0;
-	sockptr_t sockbuf = KERNEL_SOCKPTR((void *)iter);
 
 	pr_debug("%s : appl_ptr 0x%lx hw_ptr 0x%lx dest_to_copy 0x%pK\n",
 		__func__,
 		runtime->control->appl_ptr, runtime->status->hw_ptr, hwbuf);
 
-	if (sockptr_is_kernel(sockbuf)) {
-		pr_debug("%s kernel pointer %p\n", __func__, iter);
-		memcpy(hwbuf, iter, fbytes);
-	} else {
-		pr_debug("%s user pointer %p\n", __func__, iter);
-		if (copy_from_iter(hwbuf, fbytes, iter)) {
-			pr_err("%s :Failed to copy audio from iter buffer\n",
-				__func__);
-			ret = -EFAULT;
-			goto fail;
-		}
+	if (copy_from_iter(hwbuf, fbytes, iter) != fbytes) {
+		pr_err("%s :Failed to copy audio from iter buffer\n",
+			__func__);
+		ret = -EFAULT;
+		goto fail;
 	}
 
 	if (!prtd->mmap_flag) {
@@ -567,7 +559,6 @@ static int msm_afe_capture_copy(struct snd_pcm_substream *substream,
 	int port_id = cpu_dai->id;
 	char *hwbuf = runtime->dma_area + hwoff;
 	u32 mem_map_handle = 0;
-	sockptr_t sockbuf = KERNEL_SOCKPTR((void *)iter);
 
 	if (!prtd->mmap_flag) {
 		mem_map_handle = afe_req_mmap_handle(prtd->audio_client);
@@ -610,16 +601,9 @@ static int msm_afe_capture_copy(struct snd_pcm_substream *substream,
 			__func__, runtime->control->appl_ptr,
 			runtime->status->hw_ptr, hwbuf);
 
-	if (sockptr_is_kernel(sockbuf)) {
-		pr_debug("%s kernel pointer %p\n", __func__, iter);
-		memcpy(iter, hwbuf, fbytes);
-	} else {
-		pr_debug("%s user pointer %p\n", __func__, iter);
-		if (copy_to_iter(hwbuf, fbytes, iter)) {
-			pr_err("%s: copy to iter failed\n", __func__);
-			goto fail;
-			ret = -EFAULT;
-		}
+	if (copy_to_iter(hwbuf, fbytes, iter) != fbytes) {
+		pr_err("%s: copy to iter failed\n", __func__);
+		ret = -EFAULT;
 	}
 
 fail:

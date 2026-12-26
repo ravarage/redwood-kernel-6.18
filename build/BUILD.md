@@ -24,3 +24,10 @@ Requirements: Linux x86-64 host, clang/LLD **23.1.5** (other versions change the
 
 Flashing helper: `tools/flash-boot-a.sh <img> <sha256 now in boot_a>` (set `ADB_SERIAL`): writes boot_a only,
 reboots, reads the partition back and compares.
+
+## #119: one module swapped in the released image
+
+`build-119.sh <boot-6.18-20261216b.img> <rom-6.18 branch: vendor/etc/redwood_618/modules-alt> <out dir>` rebuilds only
+`platform_dlkm.ko` and replaces it inside the released #118 image, so everything else (KernelSU included) stays as
+tested. Symbol CRCs come from the modules that already load on this kernel (`tools/symvers-from-ko.py`). Rebuilding the
+unchanged #118 source this way gives the same `.text` and `__versions` as the #118 module.

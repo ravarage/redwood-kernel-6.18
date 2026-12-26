@@ -64,5 +64,9 @@ static inline void msm_dai_slim_exit(void)
 {
 };
 #endif
+int __init audio_wma_init(void);
+void audio_wma_exit(void);
+int __init audio_wmapro_init(void);
+void audio_wmapro_exit(void);
 #endif
 

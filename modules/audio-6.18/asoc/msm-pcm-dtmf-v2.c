@@ -187,11 +187,10 @@ static int msm_pcm_capture_copy(struct snd_pcm_substream *substream,
 					struct dtmf_buf_node, list);
 			list_del(&buf_node->list);
 			spin_unlock_irqrestore(&prtd->dsp_lock, dsp_flags);
-			ret = copy_to_iter(&buf_node->dtmf_det_pkt,
-					   fbytes, iter);
-			if (ret) {
-				pr_err("%s: Copy to user returned %d\n",
-					__func__, ret);
+			ret = 0;
+			if (copy_to_iter(&buf_node->dtmf_det_pkt,
+					 fbytes, iter) != fbytes) {
+				pr_err("%s: Copy to user failed\n", __func__);
 				ret = -EFAULT;
 			}
 			spin_lock_irqsave(&prtd->dsp_lock, dsp_flags);

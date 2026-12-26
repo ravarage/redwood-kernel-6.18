@@ -11,6 +11,14 @@ Status of kernel **#118** (2026-12-16): boots with SELinux enforcing. Working an
 - Wi-Fi with firmware-crash recovery, Bluetooth, mobile data on both SIMs;
 - 67 W fast charge, fingerprint, IR blaster, haptics, sensors, suspend/resume.
 
+Kernel **#119** (2026-12-26) is #118 with a new audio module. It boots in QEMU and the module loads there; it has
+**not run on a phone yet**. Changes, all in `modules/audio-6.18`:
+- compressed offload playback reports its real position and sample rate (it always reported 0) and can no longer
+  hang at the end of a track or after pause/resume near the end;
+- `/dev/msm_wma` and `/dev/msm_wmapro`, which Qualcomm's WMA decoders open, exist again; WMA Pro offload sends its bitrate;
+- a PCM stall is given 4 s again instead of 1.2 s; AFE proxy, host voice and DTMF copies are fixed; low-latency
+  MMAP streams no longer leak their buffer.
+
 NFC switches on, but reading a card is untested. FocalTech-touch units have never run this kernel.
 
 Touch: #110-#118 filter ghost contacts (top-edge strip, contacts that jump on their second frame, and a chip reset
@@ -25,8 +33,8 @@ late; 5.4 shows the same. The filters are a mitigation for such panels, not a ke
 | `kernel/` | Full kernel source of the newest build, #118 (branch `redwood/118-goodix-four-finger`, commit `553c82a2e61c8`). Older builds: apply `patches/` up to their number |
 | `patches/` | Our 186 commits on top of ACK `android17-6.18` @ `0aa604df2bd0` (`patches/BASE`), as `git format-patch` files. Apply them to that commit to get `kernel/` with history |
 | `modules/` | Out-of-tree vendor module sources as built (camera, audio, video, display, GPU, data/IPA, FastRPC, secure, thermal, touch FTS, haptics, fingerprint, ...). `modules/SOURCES.txt` = tree, commit, branch, upstream |
-| `build/` | Build scripts (`build-118.sh`, older `build-110.sh` .. `build-117.sh`), kernel config, the embedded-module patch, boot image packer, install-zip maker, flashing helpers, the battery/fast-charge module source, ROM-side patches |
-| `build/embedded-ko/` | The exact module binaries that #118 links into the Image (SHA256SUMS inside; #110-#117 differ only in `redwood_goodix_berlin_core.ko`) |
+| `build/` | Build scripts (`build-119.sh` swaps the audio module in the released #118 image, `build-118.sh` is the last full build, older `build-110.sh` .. `build-117.sh`), kernel config, the embedded-module patch, boot image packer, install-zip maker, flashing helpers, the battery/fast-charge module source, ROM-side patches |
+| `build/embedded-ko/` | The exact module binaries inside #119 (SHA256SUMS inside; #118 differs only in `redwood_platform_dlkm.ko`, #110-#117 also in `redwood_goodix_berlin_core.ko`) |
 | `test-kit/` | Tester guide (`README-TEST.md`: switching between 6.18 and 5.4 without touching data, emergency steps, checklist) and log collectors. The full kit (ROM, kernels, logs tools) is shared as a folder outside GitHub; its layout is in the guide |
 | branch `rom-6.18` | ROM side of the port (vendor module sets, loader scripts, init, SELinux, device-tree patches), only the 6.18 parts |
 | `docs/` | Hardware documentation: `HARDWARE.md` (start here), generated pin map, power rails, buses, devices; the live dump and the tools that produced them |

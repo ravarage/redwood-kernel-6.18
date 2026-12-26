@@ -395,7 +395,7 @@ static int msm_pcm_open(struct snd_soc_component *component, struct snd_pcm_subs
 			wait_time = max(t, wait_time);
 		}
 
-		substream->wait_time = msecs_to_jiffies(wait_time * 1000);
+		substream->wait_time = wait_time * 1000; /* ms */
 
 	} else if (substream->stream == SNDRV_PCM_STREAM_CAPTURE) {
 		long wait_time = MSM_PCM_CAPTURE_MAX_WAIT;
@@ -407,7 +407,7 @@ static int msm_pcm_open(struct snd_soc_component *component, struct snd_pcm_subs
 			wait_time = max(t, wait_time);
 		}
 
-		substream->wait_time = msecs_to_jiffies(wait_time * 1000);
+		substream->wait_time = wait_time * 1000; /* ms */
 	}
 	pcm->instance++;
 	dev_dbg(component->dev, "%s: pcm out open: %d,%d\n", __func__,

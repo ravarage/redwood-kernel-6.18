@@ -535,6 +535,66 @@ static int msm_compr_send_buffer(struct msm_compr_audio *prtd)
 	return 0;
 }
 
+#if !IS_ENABLED(CONFIG_AUDIO_QGKI)
+/*
+ * All the data of a draining stream is consumed by the DSP: ask it for EOS
+ * (plus a zero length buffer when the next gapless stream is already open).
+ * The drain completes from the EOS / zero length buffer response.
+ * Called with prtd->lock held. Returns false if no drain is pending.
+ */
+static bool msm_compr_finish_drain(struct msm_compr_audio *prtd)
+{
+	struct audio_client *ac = prtd->audio_client;
+
+	if (!atomic_read(&prtd->drain))
+		return false;
+
+	prtd->last_buffer = 0;
+	prtd->eos_ack = 0;
+	atomic_set(&prtd->eos, 1);
+	atomic_set(&prtd->drain, 0);
+
+	if (atomic_read(&prtd->partial_drain) &&
+	    prtd->gapless_state.set_next_stream_id && !prtd->zero_buffer) {
+		pr_debug("%s: partial drain, send EOS + zero size buffer\n",
+			 __func__);
+		q6asm_stream_cmd_nowait(ac, CMD_EOS, ac->stream_id);
+		atomic_set(&prtd->xrun, 0);
+		msm_compr_send_buffer(prtd);
+		prtd->zero_buffer = 1;
+		return true;
+	}
+
+	/*
+	 * moving to next stream failed, so reset the gapless state
+	 * set next stream id for the same session so that the same
+	 * stream can be used for gapless playback
+	 */
+	pr_debug("%s: drain, send EOS\n", __func__);
+	prtd->gapless_state.set_next_stream_id = false;
+	prtd->gapless_state.gapless_transition = 0;
+	q6asm_stream_cmd_nowait(ac, CMD_EOS, ac->stream_id);
+	prtd->cmd_interrupt = 0;
+	return true;
+}
+
+/*
+ * Drain requested, or resumed, with no write in flight: no WRITE_DONE will
+ * come to move the drain forward, so send the remainder or the EOS from here.
+ * Called with prtd->lock held.
+ */
+static void msm_compr_kick_drain(struct msm_compr_audio *prtd)
+{
+	if (prtd->bytes_received > prtd->copied_total) {
+		atomic_set(&prtd->xrun, 0);
+		prtd->last_buffer = 1;
+		msm_compr_send_buffer(prtd);
+	} else {
+		msm_compr_finish_drain(prtd);
+	}
+}
+#endif
+
 static int msm_compr_read_buffer(struct msm_compr_audio *prtd)
 {
 	int buffer_length;
@@ -729,43 +789,7 @@ static void compr_event_handler(uint32_t opcode,
 			if (prtd->last_buffer)
 				prtd->last_buffer = 0;
 
-			if (atomic_read(&prtd->partial_drain) &&
-				prtd->gapless_state.set_next_stream_id &&
-				!prtd->zero_buffer) {
-
-				pr_debug("%s:Partial Drain Case\n", __func__);
-				pr_debug("%s:Send EOS command\n", __func__);
-				/* send EOS */
-				prtd->eos_ack = 0;
-				atomic_set(&prtd->eos, 1);
-				atomic_set(&prtd->drain, 0);
-				q6asm_stream_cmd_nowait(ac, CMD_EOS, ac->stream_id);
-
-				/* send a zero length buffer in case of partial drain*/
-				atomic_set(&prtd->xrun, 0);
-				pr_debug("%s:Send zero size buffer\n", __func__);
-				msm_compr_send_buffer(prtd);
-				prtd->zero_buffer = 1;
-			} else if (atomic_read(&prtd->drain)) {
-				/*
-				 * moving to next stream failed, so reset the gapless state
-				 * set next stream id for the same session so that the same
-				 * stream can be used for gapless playback
-				 */
-				pr_debug("%s:Drain Case\n", __func__);
-				pr_debug("%s:Reset Gapless params \n", __func__);
-
-				prtd->gapless_state.set_next_stream_id = false;
-				prtd->gapless_state.gapless_transition = 0;
-
-				pr_debug("%s:Send EOS command\n", __func__);
-				prtd->eos_ack = 0;
-				atomic_set(&prtd->eos, 1);
-				atomic_set(&prtd->drain, 0);
-				q6asm_stream_cmd_nowait(ac, CMD_EOS, ac->stream_id);
-
-				prtd->cmd_interrupt = 0;
-			} else {
+			if (!msm_compr_finish_drain(prtd)) {
 				pr_debug("%s:underrun, bytes_available is 0\n", __func__);
 				atomic_set(&prtd->xrun, 1);
 			}
@@ -990,14 +1014,16 @@ static void compr_event_handler(uint32_t opcode,
 					pr_debug("%s: RUN ack, wake up & continue pending drain\n",
 							__func__);
 
+#if IS_ENABLED(CONFIG_AUDIO_QGKI)
 					if (prtd->last_buffer)
 						prtd->last_buffer = 0;
 
 					prtd->drain_ready = 1;
-#if IS_ENABLED(CONFIG_AUDIO_QGKI)
 					wake_up(&prtd->drain_wait);
-#endif
 					atomic_set(&prtd->drain, 0);
+#else
+					msm_compr_kick_drain(prtd);
+#endif
 				} else if (atomic_read(&prtd->xrun)) {
 					pr_debug("%s: RUN ack, continue write cycle\n", __func__);
 					atomic_set(&prtd->xrun, 0);
@@ -1336,7 +1362,7 @@ static int msm_compr_send_media_format_block(struct snd_compr_stream *cstream,
 		wma_pro_cfg.ch_cfg = prtd->codec_param.codec.ch_in;
 		wma_pro_cfg.sample_rate = prtd->sample_rate;
 		gdec = &(codec_options->generic.reserved[1]);
-		wma_cfg.avg_bytes_per_sec =
+		wma_pro_cfg.avg_bytes_per_sec =
 			((struct snd_generic_dec_wma *)gdec)->avg_bit_rate/8;
 		wma_pro_cfg.block_align =
 			((struct snd_generic_dec_wma *)gdec)->super_block_align;
@@ -2571,7 +2597,9 @@ static int msm_compr_trigger(struct snd_soc_component *component,
 	struct audio_client *ac = prtd->audio_client;
 	unsigned long fe_id = rtd->dai_link->id;
 	int rc = 0;
+#if IS_ENABLED(CONFIG_AUDIO_QGKI)
 	int bytes_to_write;
+#endif
 	unsigned long flags;
 	int stream_id;
 	uint32_t stream_index;
@@ -2962,25 +2990,20 @@ static int msm_compr_trigger(struct snd_soc_component *component,
 			q6asm_run_nowait(prtd->audio_client, 0, 0, 0);
 		}
 #else
-		if ((prtd->bytes_received > prtd->copied_total) &&
-			((prtd->bytes_received - prtd->copied_total) < runtime->fragment_size)) {
-			pr_debug("%s: send the only partial buffer to dsp\n",
-					__func__);
-			bytes_to_write = prtd->bytes_received
-						- prtd->copied_total;
-			if (bytes_to_write > 0) {
-				pr_debug("%s: send %d partial bytes at the end",
-						__func__, bytes_to_write);
-				atomic_set(&prtd->xrun, 0);
-				prtd->last_buffer = 1;
-				msm_compr_send_buffer(prtd);
-			}
-		}
-
+		if (cmd == SND_COMPR_TRIGGER_DRAIN)
+			atomic_set(&prtd->partial_drain, 0);
+		prtd->cmd_interrupt = 0;
 		atomic_set(&prtd->drain, 1);
+		/* Writes in flight continue the drain from their WRITE_DONE */
+		if (prtd->bytes_sent == prtd->copied_total &&
+		    prtd->bytes_received - prtd->copied_total <
+		    runtime->fragment_size && !prtd->zero_buffer)
+			msm_compr_kick_drain(prtd);
 		spin_unlock_irqrestore(&prtd->lock, flags);
 #endif
+#if IS_ENABLED(CONFIG_AUDIO_QGKI)
 		prtd->cmd_interrupt = 0;
+#endif
 		break;
 	case SND_COMPR_TRIGGER_NEXT_TRACK:
 		if (!prtd->gapless_state.use_dsp_gapless_mode) {
@@ -3095,7 +3118,6 @@ static int msm_compr_pointer(struct snd_soc_component *component,
 	struct snd_compr_runtime *runtime = cstream->runtime;
 	struct msm_compr_audio *prtd = runtime->private_data;
 	struct msm_compr_pdata *pdata = NULL;
-	struct snd_compr_tstamp tstamp;
 	uint64_t timestamp = 0;
 	int rc = 0, first_buffer;
 	unsigned long flags;
@@ -3112,25 +3134,23 @@ static int msm_compr_pointer(struct snd_soc_component *component,
 	}
 
 	pr_debug("%s\n", __func__);
-	memset(&tstamp, 0x0, sizeof(struct snd_compr_tstamp));
+	memset(arg, 0, sizeof(*arg));
 
 	spin_lock_irqsave(&prtd->lock, flags);
-	tstamp.sampling_rate = prtd->sample_rate;
-	tstamp.byte_offset = prtd->byte_offset;
+	arg->sampling_rate = prtd->sample_rate;
+	arg->byte_offset = prtd->byte_offset;
 	if (cstream->direction == SND_COMPRESS_PLAYBACK) {
 		runtime->total_bytes_transferred = prtd->copied_total;
-		tstamp.copied_total = prtd->copied_total;
+		arg->copied_total = prtd->copied_total;
 	}
 	else if (cstream->direction == SND_COMPRESS_CAPTURE) {
 		runtime->total_bytes_available = prtd->received_total;
-		tstamp.copied_total = prtd->received_total;
+		arg->copied_total = prtd->received_total;
 	}
 	first_buffer = prtd->first_buffer;
 	if (atomic_read(&prtd->error)) {
 		pr_err_ratelimited("%s Got RESET EVENTS notification, return error\n",
 				   __func__);
-		tstamp.pcm_io_frames = 0;
-		memcpy(arg, &tstamp, sizeof(struct snd_compr_tstamp));
 		spin_unlock_irqrestore(&prtd->lock, flags);
 		return -ENETRESET;
 	}
@@ -3159,8 +3179,9 @@ static int msm_compr_pointer(struct snd_soc_component *component,
 			if (rc < 0) {
 				if (atomic_read(&prtd->error))
 					return -ENETRESET;
-				else
-					return rc;
+				/* keep reporting the last known time */
+				pr_debug("%s: no session time, rc = %d\n",
+					 __func__, rc);
 			}
 		}
 	} else {
@@ -3171,8 +3192,7 @@ static int msm_compr_pointer(struct snd_soc_component *component,
 	/* DSP returns timestamp in usec */
 	pr_debug("%s: timestamp = %lld usec\n", __func__, timestamp);
 	timestamp *= prtd->sample_rate;
-	tstamp.pcm_io_frames = (snd_pcm_uframes_t)div64_u64(timestamp, 1000000);
-	memcpy(arg, &tstamp, sizeof(struct snd_compr_tstamp));
+	arg->pcm_io_frames = div64_u64(timestamp, 1000000);
 
 	return 0;
 }

@@ -21,7 +21,8 @@ platform_dlkm-y := asoc/msm-audio-effects-q6-v2.o asoc/msm-compress-q6-v2.o asoc
 	asoc/msm-dai-q6-v2.o asoc/msm-dai-stub-v2.o asoc/msm-lsm-client.o asoc/msm-pcm-afe-v2.o asoc/msm-pcm-dtmf-v2.o \
 	asoc/msm-pcm-hostless.o asoc/msm-pcm-loopback-v2.o asoc/msm-pcm-q6-v2.o asoc/msm-pcm-host-voice-v2.o \
 	asoc/msm-pcm-q6-noirq.o asoc/msm-pcm-routing-v2.o asoc/msm-pcm-voice-v2.o asoc/msm-pcm-voip-v2.o \
-	asoc/platform_init.o asoc/msm-qti-pp-config.o
+	asoc/platform_init.o asoc/msm-qti-pp-config.o \
+	dsp/codecs/audio_wma.o dsp/codecs/audio_wmapro.o dsp/codecs/audio_utils_aio.o dsp/codecs/q6audio_v2_aio.o
 obj-$(CONFIG_SND_SOC_LAHAINA) += swr_dlkm.o
 swr_dlkm-y := soc/regmap-swr.o soc/soundwire.o
 obj-$(CONFIG_SND_SOC_LAHAINA) += swr_ctrl_dlkm.o
