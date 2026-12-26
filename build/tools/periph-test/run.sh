@@ -1,12 +1,13 @@
 #!/bin/bash
-# run.sh <kernel source> <out dir of the build> <work dir> [other Image]
+# run.sh <kernel source> <out dir of the build> <work dir> [other Image] [fuzz [seed]]
 # Vibration, NFC and flash LED and battery limiter drivers against fake chips in QEMU (see init.c). Good: "bad=0" and no kernel warning.
+# With "fuzz" it runs fuzz.c in place of init.c; use it with a kernel built with build/debug.config.
 set -u
-H=$(cd "$(dirname "$0")" && pwd); K=$(realpath "$1"); O=$(realpath "$2"); mkdir -p "$3"; W=$(realpath "$3"); IMG=${4:-$O/arch/arm64/boot/Image}
+H=$(cd "$(dirname "$0")" && pwd); K=$(realpath "$1"); O=$(realpath "$2"); mkdir -p "$3"; W=$(realpath "$3"); IMG=${4:-$O/arch/arm64/boot/Image}; P=init; [ "${5:-}" != fuzz ] || P=fuzz
 M=900M; X=1; ! grep -qs "^CONFIG_KASAN=y" "$O/.config" || { M=2G; X=8; }	# a debug kernel needs more of both
 make -s -C "$K" O="$O" ARCH=arm64 LLVM=1 headers >/dev/null || exit 1
 clang --target=aarch64-linux-gnu -static -nostdlib -ffreestanding -fuse-ld=lld -O2 -fno-stack-protector -fno-builtin \
-  -fno-asynchronous-unwind-tables -I"$K/tools/include/nolibc" -I"$O/usr/include" -o "$W/init" "$H/init.c" || exit 1
+  -fno-asynchronous-unwind-tables -I"$K/tools/include/nolibc" -I"$O/usr/include" -DSEED="${6:-1}" -o "$W/init" "$H/$P.c" || exit 1
 rm -rf "$W/mod"; cp -r "$H/mod" "$W/mod"
 make -s -C "$K" O="$O" ARCH=arm64 LLVM=1 KERNELVERSION=6.18.39 LOCALVERSION= M="$W/mod" modules > "$W/mod.log" 2>&1 || { cat "$W/mod.log"; exit 1; }
 # Waves for the haptic chip: check sum, address in the chip, version, 12 table entries (start, end), data
