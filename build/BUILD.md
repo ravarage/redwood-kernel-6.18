@@ -35,7 +35,7 @@ inotify and guard page checks, `tools/dcvs-test/` the memory speed votes and `to
 stream with a fake sound device, all in QEMU. Given another Image as the last argument the last five also run on an older
 kernel to compare.
 
-Mainline fixes: #141 has 201, each listed with its mainline hash in the commit that adds it. Take a fix only if the
+Mainline fixes: #142 has 201, each listed with its mainline hash in the commit that adds it. Take a fix only if the
 commit in its `Fixes:` line is in this tree, look for later fixes or a revert of it in mainline, and run
 `check-modules.py` afterwards. Drivers that the phone loads as modules (display, GPU, sound, i2c/spi, touch, Bluetooth) do
 not change with the Image.
