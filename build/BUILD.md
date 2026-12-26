@@ -27,9 +27,10 @@ one; the full device tree is in the boot image.
 
 `tools/f2fs-test/` runs the F2FS crash test (needs f2fs-tools), `tools/mm-test/` the memory stress test and
 `tools/core-test/` network, userfaultfd and `/proc` checks and `tools/file-test/` hole punching, direct I/O, loop device,
-inotify and guard page checks, all in QEMU. Given another Image as the last argument the last three also run on an older kernel to compare.
+inotify and guard page checks and `tools/dcvs-test/` the memory speed votes, all in QEMU. Given another Image as the last
+argument the last four also run on an older kernel to compare.
 
-Mainline fixes: #136 has 201, each listed with its mainline hash in the commit that adds it. Take a fix only if the
+Mainline fixes: #137 has 201, each listed with its mainline hash in the commit that adds it. Take a fix only if the
 commit in its `Fixes:` line is in this tree, look for later fixes or a revert of it in mainline, and run
 `check-modules.py` afterwards. Drivers that the phone loads as modules (display, GPU, sound, i2c/spi, touch, Bluetooth) do
 not change with the Image.
