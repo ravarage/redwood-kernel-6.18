@@ -187,6 +187,13 @@ u64 pm_runtime_autosuspend_expiration(struct device *dev)
 	if (autosuspend_delay < 0)
 		return 0;
 
+	/*
+	 * Prevent last_busy updates occurring before the rpm_drop_usage_count()
+	 * invocations in __pm_runtime_idle() and __pm_runtime_suspend() from
+	 * being missed if the last_busy access below gets reordered before the
+	 * initial usage counter check in rpm_suspend().
+	 */
+	smp_rmb();
 	expires  = READ_ONCE(dev->power.last_busy);
 	expires += (u64)autosuspend_delay * NSEC_PER_MSEC;
 	if (expires > ktime_get_mono_fast_ns())
@@ -328,13 +335,13 @@ void pm_runtime_release_supplier(struct device_link *link)
 	struct device *supplier = link->supplier;
 
 	/*
-	 * The additional power.usage_count check is a safety net in case
-	 * the rpm_active refcount becomes saturated, in which case
-	 * refcount_dec_not_one() would return true forever, but it is not
-	 * strictly necessary.
+	 * The rpm_active refcount value check is a safety net in
+	 * case it becomes saturated or underflows, which would cause
+	 * refcount_dec_not_one() to return true forever.  A valid
+	 * rpm_active value cast to an int is always greater than 0.
 	 */
 	while (refcount_dec_not_one(&link->rpm_active) &&
-	       atomic_read(&supplier->power.usage_count) > 0)
+	       (int)refcount_read(&link->rpm_active) > 0)
 		pm_runtime_put_noidle(supplier);
 }
 
