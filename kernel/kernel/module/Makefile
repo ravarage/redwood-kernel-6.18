@@ -23,7 +23,7 @@ obj-$(CONFIG_KGDB_KDB) += kdb.o
 obj-$(CONFIG_MODVERSIONS) += version.o
 obj-$(CONFIG_MODULE_UNLOAD_TAINT_TRACKING) += tracking.o
 obj-$(CONFIG_MODULE_STATS) += stats.o
-# redwood TEST: embedded msm_kgsl override (redwood_kgsl_override=1)
-obj-y += redwood_kgsl_blob.o
-AFLAGS_redwood_kgsl_blob.o := -I$(srctree)/$(src)
-$(obj)/redwood_kgsl_blob.o: $(src)/redwood_msm_kgsl.ko $(src)/redwood_msm_drm.ko $(src)/redwood_msm_vidc.ko $(src)/redwood_goodix_berlin_core.ko
+# redwood: embedded copies of ROM modules (redwood_kgsl_override=1), listed in redwood_modules.h
+obj-y += redwood_modules.o
+AFLAGS_redwood_modules.o := -I$(src)/redwood
+$(obj)/redwood_modules.o: $(wildcard $(src)/redwood/*.ko)

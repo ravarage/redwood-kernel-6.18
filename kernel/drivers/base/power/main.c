@@ -285,6 +285,10 @@ static void dpm_wait(struct device *dev, bool async)
 	if (!dev)
 		return;
 
+	/* Devices with no PM support don't use the completion. */
+	if (dev->power.no_pm)
+		return;
+
 	if (async || (pm_async_enabled && dev->power.async_suspend)) {
 		bool log_w = pmring_in_window() &&
 			     !completion_done(&dev->power.completion);

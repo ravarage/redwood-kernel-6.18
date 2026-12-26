@@ -287,6 +287,8 @@ typedef struct {
 	unsigned long val;
 } swp_entry_t;
 
+typedef swp_entry_t softleaf_t;
+
 #if defined(CONFIG_MEMCG) || defined(CONFIG_SLAB_OBJ_EXT)
 /* We have some extra room after the refcount in tail pages. */
 #define NR_PAGES_IN_LARGE_FOLIO
@@ -939,7 +941,13 @@ struct vm_area_struct {
 	ANDROID_BACKPORT_USE(1, union {
 		/* For client VMAs: pointer to domain */
 		struct ptshare_desc *__vm_ptshare_desc;
-		/* For shadow VMAs: number of clients */
+
+		/*
+		 * For shadow VMAs: number of clients. The other half of these 8 bytes holds
+		 * the batched TLB state, see vma_ptshare_tlb_batched(). redwood: it is not a
+		 * member here, because naming it changes the CRC of nearly every exported
+		 * symbol and the ROM's modules would no longer load.
+		 */
 		refcount_t __vm_ptshare_refcount;
 	});
 #else

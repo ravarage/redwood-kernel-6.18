@@ -28,6 +28,7 @@
 #include <linux/perf_event.h>
 #include <linux/pkeys.h>
 #include <linux/ptshare.h>
+#include <linux/ptshare_desc.h>
 #include <linux/ksm.h>
 #include <linux/uaccess.h>
 #include <linux/mm_inline.h>

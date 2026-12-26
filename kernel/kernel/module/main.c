@@ -1473,20 +1473,25 @@ void *__symbol_get(const char *symbol)
 EXPORT_SYMBOL_GPL(__symbol_get);
 
 #ifdef CONFIG_MODULE_SIG_PROTECT
-static int cmp_export(const void *sym, const void *export)
+static const char *protected_export_name(const struct protected_export *exp)
 {
 #ifdef CONFIG_HAVE_ARCH_PREL32_RELOCATIONS
-	return strcmp((const char *)sym, (const char *)offset_to_ptr(export));
+	return offset_to_ptr(&exp->name_offset);
 #else
-	return strcmp((const char *)sym, (const char *)export);
+	return exp->name;
 #endif
+}
+
+static int cmp_export_name(const void *name, const void *exp)
+{
+	return strcmp(name, protected_export_name(exp));
 }
 
 static bool is_protected_export(const struct kernel_symbol *sym)
 {
 	return bsearch(kernel_symbol_name(sym), __start___kexporttab,
 		       __stop___kexporttab - __start___kexporttab,
-		       sizeof(const char *), cmp_export) != NULL;
+		       sizeof(*__start___kexporttab), cmp_export_name) != NULL;
 }
 #endif
 
@@ -1986,6 +1991,7 @@ static int elf_validity_cache_sechdrs(struct load_info *info)
  * Specifically checks:
  *
  * * Section name table index is inbounds of section headers
+ * * Section name table type is SHT_STRTAB
  * * Section name table is not empty
  * * Section name table is NUL terminated
  * * All section name offsets are inbounds of the section
@@ -2012,6 +2018,11 @@ static int elf_validity_cache_secstrings(struct load_info *info)
 	}
 
 	strhdr = &info->sechdrs[info->hdr->e_shstrndx];
+
+	if (strhdr->sh_type != SHT_STRTAB) {
+		pr_err("Invalid ELF section name table type: %u\n", strhdr->sh_type);
+		return -ENOEXEC;
+	}
 
 	/*
 	 * The section name table must be NUL-terminated, as required
@@ -2179,7 +2190,7 @@ static int elf_validity_cache_index_sym(struct load_info *info)
  *        Must have &load_info->index.sym populated.
  *
  * Looks at the symbol table's associated string table, makes sure it is
- * in-bounds, and caches it.
+ * in-bounds and of type SHT_STRTAB, and caches it.
  *
  * Return: %0 if valid, %-ENOEXEC on failure.
  */
@@ -2190,6 +2201,12 @@ static int elf_validity_cache_index_str(struct load_info *info)
 	if (str_idx == SHN_UNDEF || str_idx >= info->hdr->e_shnum) {
 		pr_err("Invalid ELF sh_link!=SHN_UNDEF(%d) or (sh_link(%d) >= hdr->e_shnum(%d)\n",
 		       str_idx, str_idx, info->hdr->e_shnum);
+		return -ENOEXEC;
+	}
+
+	if (info->sechdrs[str_idx].sh_type != SHT_STRTAB) {
+		pr_err("Invalid ELF symbol string table type: %u\n",
+		       info->sechdrs[str_idx].sh_type);
 		return -ENOEXEC;
 	}
 
@@ -3543,8 +3560,9 @@ static int load_module(struct load_info *info, const char __user *uargs,
 			goto sysfs_cleanup;
 	}
 
-	if (codetag_load_module(mod))
-		goto sysfs_cleanup;
+	err = codetag_load_module(mod);
+	if (err)
+		goto livepatch_cleanup;
 
 	/* Get rid of temporary copy. */
 	free_copy(info, flags);
@@ -3554,6 +3572,9 @@ static int load_module(struct load_info *info, const char __user *uargs,
 
 	return do_init_module(mod);
 
+ livepatch_cleanup:
+	if (is_livepatch_module(mod))
+		free_module_elf(mod);
  sysfs_cleanup:
 	mod_sysfs_teardown(mod);
  coming_cleanup:
@@ -3714,24 +3735,32 @@ static int idempotent_wait_for_completion(struct idempotent *u)
 }
 
 /*
- * redwood: with redwood_kgsl_override=1 on the command line, a request to load
- * .../redwood_618/.../msm_kgsl.ko or .../msm_drm.ko from the ROM's vendor package uses
- * the fixed copy embedded in this kernel instead (GPU preemption + ACD via aoss_qmp,
- * debug prints off). Default off: nothing changes. Bridge until the ROM build ships them.
+ * redwood: with redwood_kgsl_override=1 on the command line, a request to load a module of
+ * the ROM (.../redwood_618/.../<name>.ko) that is listed in redwood_modules.h uses the copy
+ * embedded in this kernel instead. The parameter keeps its first name: the boot image has it.
+ * Default off: nothing changes. Bridge until the ROM build ships these modules.
  */
-extern const u8 redwood_kgsl_blob[], redwood_kgsl_blob_end[];
-extern const u8 redwood_drm_blob[], redwood_drm_blob_end[];
-extern const u8 redwood_vidc_blob[], redwood_vidc_blob_end[];
-extern const u8 redwood_mithermal_blob[], redwood_mithermal_blob_end[];
-extern const u8 redwood_goodix_blob[], redwood_goodix_blob_end[];
+#ifndef CONFIG_DEVTMPFS
+#define RW_MODULE(id, file)	extern const u8 redwood_ko_##id[], redwood_ko_##id##_end[];
+#include "redwood_modules.h"
+#undef RW_MODULE
+
+static const struct {
+	const char *name;
+	const u8 *start, *end;
+} redwood_modules[] = {
+#define RW_MODULE(id, file)	{ file, redwood_ko_##id, redwood_ko_##id##_end },
+#include "redwood_modules.h"
+#undef RW_MODULE
+};
+
 static bool redwood_kgsl_override;
 core_param(redwood_kgsl_override, redwood_kgsl_override, bool, 0444);
 
-static void redwood_kgsl_swap(struct file *f, void **buf, int *len)
+static void redwood_module_swap(struct file *f, void **buf, int *len)
 {
-	const u8 *blob = NULL;
-	size_t n = 0, pl;
 	char *pbuf, *p;
+	size_t i, n;
 	void *nb;
 
 	if (!redwood_kgsl_override)
@@ -3742,29 +3771,19 @@ static void redwood_kgsl_swap(struct file *f, void **buf, int *len)
 	p = file_path(f, pbuf, PATH_MAX);
 	if (IS_ERR(p) || !strstr(p, "/redwood_618/"))
 		goto out;
-	pl = strlen(p);
-	if (pl >= 12 && !strcmp(p + pl - 12, "/msm_kgsl.ko")) {
-		blob = redwood_kgsl_blob;
-		n = redwood_kgsl_blob_end - redwood_kgsl_blob;
-	} else if (pl >= 11 && !strcmp(p + pl - 11, "/msm_drm.ko")) {
-		blob = redwood_drm_blob;
-		n = redwood_drm_blob_end - redwood_drm_blob;
-	} else if (pl >= 12 && !strcmp(p + pl - 12, "/msm-vidc.ko")) {
-		blob = redwood_vidc_blob;
-		n = redwood_vidc_blob_end - redwood_vidc_blob;
-	} else if (pl >= 24 && !strcmp(p + pl - 24, "/mi_thermal_interface.ko")) {
-		blob = redwood_mithermal_blob;
-		n = redwood_mithermal_blob_end - redwood_mithermal_blob;
-	} else if (pl >= 22 && !strcmp(p + pl - 22, "/goodix_berlin_core.ko")) {
-		blob = redwood_goodix_blob;
-		n = redwood_goodix_blob_end - redwood_goodix_blob;
-	}
-	if (!blob || !n)
+	for (i = 0; i < ARRAY_SIZE(redwood_modules); i++)
+		if (!strcmp(kbasename(p), redwood_modules[i].name))
+			break;
+	if (i == ARRAY_SIZE(redwood_modules))
 		goto out;
+	n = redwood_modules[i].end - redwood_modules[i].start;
 	nb = vmalloc(n);
-	if (!nb)
+	if (!nb) {
+		pr_warn("redwood: no memory for the embedded %s, using the ROM's file\n",
+			redwood_modules[i].name);
 		goto out;
-	memcpy(nb, blob, n);
+	}
+	memcpy(nb, redwood_modules[i].start, n);
 	vfree(*buf);
 	*buf = nb;
 	*len = n;
@@ -3772,27 +3791,41 @@ static void redwood_kgsl_swap(struct file *f, void **buf, int *len)
 out:
 	kfree(pbuf);
 }
+#else
+static inline void redwood_module_swap(struct file *f, void **buf, int *len) { }
+#endif
 
 static int init_module_from_file(struct file *f, const char __user * uargs, int flags)
 {
+	bool compressed = !!(flags & MODULE_INIT_COMPRESSED_FILE);
 	struct load_info info = { };
 	void *buf = NULL;
 	int len;
+	int err;
 
-	len = kernel_read_file(f, 0, &buf, INT_MAX, NULL, READING_MODULE);
+	len = kernel_read_file(f, 0, &buf, INT_MAX, NULL,
+			       compressed ? READING_MODULE_COMPRESSED :
+					    READING_MODULE);
 	if (len < 0) {
 		mod_stat_inc(&failed_kreads);
 		return len;
 	}
 	if (!(flags & MODULE_INIT_COMPRESSED_FILE))
-		redwood_kgsl_swap(f, &buf, &len);
+		redwood_module_swap(f, &buf, &len);
 
-	if (flags & MODULE_INIT_COMPRESSED_FILE) {
-		int err = module_decompress(&info, buf, len);
+	if (compressed) {
+		err = module_decompress(&info, buf, len);
 		vfree(buf); /* compressed data is no longer needed */
 		if (err) {
 			mod_stat_inc(&failed_decompress);
 			mod_stat_add_long(len, &invalid_decompress_bytes);
+			return err;
+		}
+		err = security_kernel_post_read_file(f, (char *)info.hdr, info.len,
+						     READING_MODULE);
+		if (err) {
+			mod_stat_inc(&failed_kreads);
+			free_copy(&info, flags);
 			return err;
 		}
 	} else {

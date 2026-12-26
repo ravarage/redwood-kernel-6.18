@@ -47,6 +47,7 @@
 #include <linux/uprobes.h>
 #include <linux/userfaultfd_k.h>
 #include <linux/ptshare.h>
+#include <linux/ptshare_desc.h>
 
 #include <asm/current.h>
 #include <asm/tlb.h>
