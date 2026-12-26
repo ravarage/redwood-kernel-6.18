@@ -2344,9 +2344,10 @@ int mm_take_all_locks(struct mm_struct *mm)
 
 	mmap_assert_write_locked(mm);
 
-	mutex_lock(&mm_all_locks_mutex);
-
 	/*
+	 * Without mm_all_locks_mutex: a reader of a VMA can sleep for as long
+	 * as a FUSE server likes, and must not block every other mm.
+	 *
 	 * vma_start_write() does not have a complement in mm_drop_all_locks()
 	 * because vma_start_write() is always asymmetrical; it marks a VMA as
 	 * being written to until mmap_write_unlock() or mmap_write_downgrade()
@@ -2354,9 +2355,11 @@ int mm_take_all_locks(struct mm_struct *mm)
 	 */
 	for_each_vma(vmi, vma) {
 		if (signal_pending(current))
-			goto out_unlock;
+			return -EINTR;
 		vma_start_write(vma);
 	}
+
+	mutex_lock(&mm_all_locks_mutex);
 
 	vma_iter_init(&vmi, mm, 0);
 	for_each_vma(vmi, vma) {
@@ -3104,6 +3107,10 @@ unsigned long unmapped_area_topdown(struct vm_unmapped_area_info *info)
 		low_limit = mmap_min_addr;
 	high_limit = info->high_limit;
 retry:
+	/* 0 would mean the end of the address space below */
+	if (low_limit >= high_limit)
+		return -ENOMEM;
+
 	if (vma_iter_area_highest(&vmi, low_limit, high_limit, length))
 		return -ENOMEM;
 
