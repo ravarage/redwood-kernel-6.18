@@ -202,10 +202,15 @@ err_unassign:
 			.vmid = QCOM_SCM_VMID_HLOS,
 			.perm = QCOM_SCM_PERM_RW,
 		};
-		u64 src = BIT(QCOM_SCM_VMID_HLOS);
+		u64 src = BIT(QCOM_SCM_VMID_HLOS) | BIT(QCOM_SCM_VMID_MSS_MSA);
 
-		qcom_scm_assign_mem(shared_mem_physical, shared_mem_size,
-				    &src, &src_perm, 1);
+		if (vm_nav_path)
+			src |= BIT(QCOM_SCM_VMID_NAV);
+
+		/* still shared: leak it, the page allocator must not get it back */
+		if (qcom_scm_assign_mem(shared_mem_physical, shared_mem_size,
+					&src, &src_perm, 1))
+			return ret;
 	}
 err_free:
 	if (shared_mem)

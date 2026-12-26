@@ -23,12 +23,12 @@
 unsigned int ath11k_debug_mask;
 EXPORT_SYMBOL(ath11k_debug_mask);
 module_param_named(debug_mask, ath11k_debug_mask, uint, 0644);
+MODULE_PARM_DESC(debug_mask, "Debugging mask");
 
 /* redwood 6.18: factory MAC "xx:xx:xx:xx:xx:xx", used only when DT and firmware give none (mac.c) */
 char *ath11k_redwood_mac;
 module_param_named(redwood_mac, ath11k_redwood_mac, charp, 0644);
 MODULE_PARM_DESC(redwood_mac, "Wi-Fi MAC when DT and firmware give none (redwood)");
-MODULE_PARM_DESC(debug_mask, "Debugging mask");
 
 /* Redwood 2026-11-20: WCN6750 low-power mode when all radios are down (port of the idea in
  * "ath11k: Enable low power mode when WLAN is not active", v4 3/3, Feb 2023). On the last
