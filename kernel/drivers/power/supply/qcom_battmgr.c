@@ -16,6 +16,7 @@
 #include <linux/nvmem-consumer.h>
 #include <linux/of.h>
 #include <linux/of_device.h>
+#include <linux/pm_wakeup.h>
 #include <linux/power_supply.h>
 #include <linux/thermal.h>
 #include <linux/property.h>
@@ -856,6 +857,24 @@ static void xm_fc_trip_check(struct qcom_battmgr *battmgr, const struct xm_sampl
 		battmgr->xm_fc_tripped = true;	/* reason kept, retry on the next poll */
 }
 
+/*
+ * The monitor and its time limit stand still while the system is suspended: stay
+ * awake as long as fast charge runs or a pause has to be ended. Called with
+ * xm_fc_lock held after a change of the state.
+ */
+static void xm_fc_update_wake(struct qcom_battmgr *battmgr)
+{
+	bool resume = battmgr->xm_fc_tripped && battmgr->xm_fc_resumable &&
+		      (battmgr->xm_fc_insusp ||
+		       (battmgr->xm_fc_verified && READ_ONCE(xm_fastchg_enable)));
+
+	if (battmgr->xm_fc_active || battmgr->xm_fc_watch_until ||
+	    battmgr->xm_fc_unsent || resume)
+		pm_stay_awake(battmgr->dev);
+	else
+		pm_relax(battmgr->dev);
+}
+
 static void xm_fc_worker(struct work_struct *work)
 {
 	struct qcom_battmgr *battmgr = container_of(to_delayed_work(work),
@@ -953,6 +972,7 @@ static void xm_fc_worker(struct work_struct *work)
 	if (battmgr->xm_fc_active || battmgr->xm_fc_watch_until || battmgr->xm_fc_tripped)
 		schedule_delayed_work(&battmgr->xm_fc_work, msecs_to_jiffies(poll));
 out:
+	xm_fc_update_wake(battmgr);
 	mutex_unlock(&battmgr->xm_fc_lock);
 }
 
@@ -1054,6 +1074,7 @@ static int xm_rearm_set(const char *val, const struct kernel_param *kp)
 		/* only the trip check releases a suspended input: leave that trip to it */
 		if (!battmgr->xm_fc_insusp)
 			battmgr->xm_fc_tripped = false;
+		xm_fc_update_wake(battmgr);
 		mutex_unlock(&battmgr->xm_fc_lock);
 		if (!xm_fastchg_enable)
 			mod_delayed_work(system_wq, &battmgr->xm_fc_work, 0);
@@ -1253,6 +1274,7 @@ static ssize_t pd_verifed_store(const struct class *c,
 		battmgr->xm_fc_verified = true;
 		ret = xm_fc_start(battmgr, true);
 	}
+	xm_fc_update_wake(battmgr);
 	mutex_unlock(&battmgr->xm_fc_lock);
 	return ret ? ret : count;
 }
@@ -1455,6 +1477,7 @@ static ssize_t request_vdm_cmd_store(const struct class *c,
 			ret = xm_fc_start(battmgr, false);
 			if (!ret)
 				ret = xm_set(battmgr, prop, val);
+			xm_fc_update_wake(battmgr);
 			mutex_unlock(&battmgr->xm_fc_lock);
 			break;
 		}
@@ -1717,6 +1740,7 @@ static void qcom_battmgr_xm_teardown(void *data)
 	battmgr->xm_fc_active = false;
 	if (was_active)
 		xm_set(battmgr, XM_PD_VERIFIED, 0);
+	pm_relax(battmgr->dev);
 	mutex_unlock(&battmgr->xm_fc_lock);
 }
 
@@ -1726,6 +1750,9 @@ static int qcom_battmgr_xm_init(struct qcom_battmgr *battmgr)
 	int ret;
 
 	dev_set_drvdata(dev, battmgr);
+	ret = devm_device_init_wakeup(dev);
+	if (ret)
+		return ret;
 	ret = devm_device_add_group(dev, &qcom_battmgr_xm_group);
 	if (ret)
 		dev_warn(dev, "failed to register Xiaomi charging status: %d\n", ret);

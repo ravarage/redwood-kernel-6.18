@@ -33,10 +33,22 @@ static int log_count(const char *t)
 	return c;
 }
 
+/* 1 = the driver keeps the system from suspending */
+static int awake(void)
+{
+	char p[80], b[64];
+	int i;
+
+	for (i = 0; i < 64; i++) {
+		snprintf(p, 80, "/sys/class/wakeup/wakeup%d/name", i);
+		if (get(p, b, 64) > 0 && !strncmp(b, "pmic_glink.power-supply", 23)) { snprintf(p, 80, "/sys/class/wakeup/wakeup%d/active_time_ms", i); return num(p) > 0; }
+	}
+	return -1;
+}
 static int load(const char *p, const char *arg) { int f = open(p, O_RDONLY | O_CLOEXEC), r = syscall(__NR_finit_module, f, arg, 0); close(f); return r < 0 ? -errno : 0; }
 
-static void plug(void) { fw("online", 1); msleep(50); want("fast charge", put(C "pd_verifed", "1"), 0); want("on", val("pd"), 1); want("supervised", active(), 1); }
-static void unplug(void) { fw("tbat", 250); fw("tconn", 300); fw("vbus", 0); fw("ibus", 0); fw("stubborn", 0); fw("online", 0); msleep(1500); want("trip ends with the plug", tripped(), 0); want("not active", active(), 0); want("input free", val("suspend"), 0); want("off", val("pd"), 0); }
+static void plug(void) { fw("online", 1); msleep(50); want("fast charge", put(C "pd_verifed", "1"), 0); want("on", val("pd"), 1); want("supervised", active(), 1); msleep(5); want("awake", awake(), 1); }
+static void unplug(void) { fw("tbat", 250); fw("tconn", 300); fw("vbus", 0); fw("ibus", 0); fw("stubborn", 0); fw("online", 0); msleep(1500); want("trip ends with the plug", tripped(), 0); want("not active", active(), 0); want("input free", val("suspend"), 0); want("off", val("pd"), 0); want("may sleep", awake(), 0); }
 
 static void files(void)
 {
@@ -73,7 +85,7 @@ static void heat(void)
 	say("ST heat\n"); plug(); msleep(1500); want("stays on", val("pd"), 1);
 	fw("tbat", 420); until("off at 42 C", "pd", 0, 1500); want("input stays", val("suspend"), 0);
 	fw("tbat", 395); msleep(1500); want("still off at 39.5 C", val("pd"), 0); fw("tbat", 390); until("on at 39 C", "pd", 1, 1500);
-	fw("tbat", 455); until("input off at 45 C", "suspend", 1, 1500); want("and pd", val("pd"), 0);
+	fw("tbat", 455); until("input off at 45 C", "suspend", 1, 1500); want("and pd", val("pd"), 0); msleep(50); want("awake in the pause", awake(), 1);
 	fw("tbat", 380); until("on again", "pd", 1, 1500); want("input on again", val("suspend"), 0);
 	fw("tconn", 500); until("connector 50 C", "pd", 0, 1500); fw("tconn", 460); until("connector cool", "pd", 1, 1500);
 
@@ -83,7 +95,7 @@ static void heat(void)
 	say("ST other charger in a heat pause\n"); plug(); fw("tbat", 455); until("hot", "suspend", 1, 1500);
 	fw("online", 0); msleep(300); fw("online", 1); msleep(700); want("hot: input stays off", val("suspend"), 1);
 	want("batterysecret withdraws", put(C "pd_verifed", "0"), 0); n = log_count("back in range"); fw("tbat", 300); until("input free", "suspend", 0, 1500);
-	msleep(3000); want("not verified, no fast charge", val("pd"), 0); i = log_count("back in range") - n; if (i > 1) { nbad++; say("ST BAD %d times \"back in range\" in the log\n", i); }
+	msleep(3000); want("not verified, no fast charge", val("pd"), 0); want("normal charging: may sleep", awake(), 0); i = log_count("back in range") - n; if (i > 1) { nbad++; say("ST BAD %d times \"back in range\" in the log\n", i); }
 	unplug();
 
 	say("ST quick swap\n"); plug(); msleep(700); put(P "xm_poll_ms", "5000"); msleep(1000); n = val("pd1");
