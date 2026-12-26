@@ -689,9 +689,12 @@ static int rtp_stream_upload(struct aw_haptic *aw_haptic, struct ff_effect *effe
 	mutex_lock(&aw_haptic->rtp_lock);
 	old_rtp = aw_haptic->aw_rtp;
 	aw_haptic->aw_rtp = aw_rtp;
-	/* The FIFO interrupt may still be feeding the previous effect. */
+	/*
+	 * The FIFO interrupt may still be feeding the previous effect. Stop it:
+	 * the new data must wait for rtp_work, which starts it from the beginning.
+	 */
 	aw_haptic->rtp_cnt = 0;
-	aw_haptic->rtp_init = true;
+	aw_haptic->rtp_init = false;
 	aw_haptic->rtp_from_user = true;
 	mutex_unlock(&aw_haptic->rtp_lock);
 	vfree(old_rtp);
@@ -1098,7 +1101,9 @@ static irqreturn_t irq_handle(int irq, void *data)
 		if (irq_state == AW_IRQ_ALMOST_EMPTY) {
 			if (aw_haptic->rtp_init) {
 				mutex_lock(&aw_haptic->rtp_lock);
-				rtp_play(aw_haptic);
+				/* the effect can end or change while we wait for the lock */
+				if (aw_haptic->rtp_init)
+					rtp_play(aw_haptic);
 				mutex_unlock(&aw_haptic->rtp_lock);
 			} else {
 				aw_info("rtp_init: %d", aw_haptic->rtp_init);
@@ -2504,7 +2509,7 @@ static int aw_i2c_probe(struct i2c_client *i2c)
 		ret = parse_dt(&i2c->dev, aw_haptic, np);
 		if (ret) {
 			aw_err("failed to parse gpio");
-			goto err_parse_dt;
+			return ret;
 		}
 	} else {
 		aw_haptic->reset_gpio = -1;
@@ -2513,7 +2518,7 @@ static int aw_i2c_probe(struct i2c_client *i2c)
 
 	ret = input_framework_init(aw_haptic);
 	if (ret < 0)
-		goto err_parse_dt;
+		return ret;
 
 	aw_haptic->pinctrl = devm_pinctrl_get(&i2c->dev);
 	if (IS_ERR(aw_haptic->pinctrl)) {
@@ -2522,7 +2527,7 @@ static int aw_i2c_probe(struct i2c_client *i2c)
 			aw_err("target doesnt use pinctrl");
 			aw_haptic->pinctrl = NULL;
 		}
-		goto err_reset_gpio_request;
+		return ret;
 	}
 
 	for (i = 0; i < ARRAY_SIZE(aw_haptic->pinctrl_state); i++) {
@@ -2534,33 +2539,33 @@ static int aw_i2c_probe(struct i2c_client *i2c)
 			continue;
 		}
 		aw_info("pinctrl: %s not found", n);
-		goto err_reset_gpio_request;
+		return PTR_ERR(state);
 	}
 
 	ret = select_pin_state(aw_haptic, "awinic_interrupt_active");
 	if (ret) {
 		aw_info("Interrupt pinctrl state change failed!");
-		goto err_reset_gpio_request; // error probe not decided yet
+		return ret;
 	}
 
 	/* aw func ptr init */
 	ret = ctrl_init(aw_haptic);
 	if (ret < 0) {
 		aw_err("ctrl_init failed ret=%d", ret);
-		goto err_ctrl_init;
+		return ret;
 	}
 
 	ret = aw_haptic->func->check_qualify(aw_haptic);
 	if (ret < 0) {
 		aw_err("qualify check failed ret=%d", ret);
-		goto err_ctrl_init;
+		return ret;
 	}
 
 	/* aw_haptic chip id */
 	ret = parse_chipid(aw_haptic);
 	if (ret < 0) {
 		aw_err("parse chipid failed ret=%d", ret);
-		goto err_id;
+		return ret;
 	}
 
 	sw_reset(aw_haptic);
@@ -2574,7 +2579,7 @@ static int aw_i2c_probe(struct i2c_client *i2c)
 	ret = irq_config(&i2c->dev, aw_haptic);
 	if (ret != 0) {
 		aw_err("irq_config failed ret=%d", ret);
-		goto err_irq_config;
+		return ret;
 	}
 
 	vibrator_init(aw_haptic);
@@ -2582,23 +2587,13 @@ static int aw_i2c_probe(struct i2c_client *i2c)
 	aw_haptic->work_queue = create_singlethread_workqueue("aw_haptic_vibrator_work_queue");
 	if (!aw_haptic->work_queue) {
 		aw_err("Error creating aw_haptic_vibrator_work_queue");
-		goto err_irq_config;
+		return -ENOMEM;
 	}
 	aw_haptic->func->creat_node(aw_haptic);
 	ram_work_init(aw_haptic);
 	aw_info("probe completed successfully!");
 
 	return 0;
-
-err_id:
-err_ctrl_init:
-err_irq_config:
-
-err_parse_dt:
-err_reset_gpio_request:
-	devm_kfree(&i2c->dev, aw_haptic);
-	aw_haptic = NULL;
-	return ret;
 }
 
 static void aw_remove(struct i2c_client *i2c)
