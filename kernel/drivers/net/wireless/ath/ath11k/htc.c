@@ -90,7 +90,7 @@ int ath11k_htc_send(struct ath11k_htc *htc,
 	 * leaves it may send.
 	 */
 	if (READ_ONCE(ab->lowpower_off) && READ_ONCE(ab->lp_owner) != current) {
-		ath11k_warn(ab, "redwood: htc send refused while low power (eid %d)\n", eid);
+		ath11k_warn(ab, "htc send refused while low power (eid %d)\n", eid);
 		return -ESHUTDOWN;
 	}
 

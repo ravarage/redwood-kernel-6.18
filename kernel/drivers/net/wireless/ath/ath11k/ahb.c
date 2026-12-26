@@ -437,7 +437,7 @@ static void ath11k_ahb_rails_off(struct ath11k_base *ab)
 		regulator_set_voltage(rw_reg[i], 0, rw_rails[i].max_uv);
 	}
 	rw_rails_on = false;
-	ath11k_warn(ab, "redwood: WLAN rails released\n");
+	ath11k_dbg(ab, ATH11K_DBG_AHB, "WLAN rails released\n");
 }
 
 static void ath11k_ahb_rails_on(struct ath11k_base *ab)
@@ -450,7 +450,7 @@ static void ath11k_ahb_rails_on(struct ath11k_base *ab)
 		if (!rw_reg[i]) {
 			rw_reg[i] = devm_regulator_get_optional(ab->dev, rw_rails[i].name);
 			if (IS_ERR(rw_reg[i]))
-				ath11k_warn(ab, "redwood: no %s-supply: %ld\n", rw_rails[i].name, PTR_ERR(rw_reg[i]));
+				ath11k_warn(ab, "no %s-supply: %ld\n", rw_rails[i].name, PTR_ERR(rw_reg[i]));
 		}
 		if (IS_ERR(rw_reg[i]))
 			continue;
@@ -458,7 +458,7 @@ static void ath11k_ahb_rails_on(struct ath11k_base *ab)
 		if (!ret)
 			ret = regulator_enable(rw_reg[i]);
 		if (ret) {
-			ath11k_warn(ab, "redwood: %s vote failed: %d\n", rw_rails[i].name, ret);
+			ath11k_warn(ab, "%s vote failed: %d\n", rw_rails[i].name, ret);
 			regulator_set_voltage(rw_reg[i], 0, rw_rails[i].max_uv);
 			rw_reg[i] = ERR_PTR(ret);	/* skip it (also in rails_off) */
 			continue;
@@ -466,7 +466,7 @@ static void ath11k_ahb_rails_on(struct ath11k_base *ab)
 		n++;
 	}
 	rw_rails_on = true;
-	ath11k_warn(ab, "redwood: WLAN rails voted (%d of %zu)\n", n, ARRAY_SIZE(rw_rails));
+	ath11k_dbg(ab, ATH11K_DBG_AHB, "WLAN rails voted (%d of %zu)\n", n, ARRAY_SIZE(rw_rails));
 }
 
 static void ath11k_ahb_lp_rails(struct ath11k_base *ab, bool on)

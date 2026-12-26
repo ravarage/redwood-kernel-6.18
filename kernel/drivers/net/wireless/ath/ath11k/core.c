@@ -2427,7 +2427,6 @@ void ath11k_core_lowpower_enter(struct ath11k_base *ab)
 
 	ath11k_dp_free(ab);
 	ath11k_hal_srng_clear(ab);
-	ab->lowpower_off = true;
 	ab->lowpower_server_gone = false;
 	ab->lowpower_mode_used = ath11k_lowpower_mode == 2 ? 2 : 1;
 	if (ab->lowpower_mode_used == 2) {
