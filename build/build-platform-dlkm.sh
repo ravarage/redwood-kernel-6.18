@@ -5,6 +5,7 @@
 # the drivers/kernelsu link. Symbol CRCs come from the modules that the phone already loads.
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd); R=$(dirname "$H"); mkdir -p "$1"; OUT=$(realpath "$1"); ROM=$(realpath "$2")
+[ -z "$(ls -A "$OUT")" ] || { echo "$OUT is not empty" >&2; exit 1; }
 E=$R/kernel/kernel/module/redwood; A=$OUT/audio-6.18
 K=(make -C "$R/kernel" O="$OUT/kernel" ARCH=arm64 LLVM=1 KERNELVERSION=6.18.39 LOCALVERSION= -j"$(nproc)")
 mkdir -p "$OUT/kernel"; cp "$H/config-6.18-redwood" "$OUT/kernel/.config"

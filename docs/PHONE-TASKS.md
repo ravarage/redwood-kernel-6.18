@@ -64,7 +64,7 @@ Nothing newer than #119's source has ever run on the phone. Do this before any t
 | 10 | Video: H.264, HEVC and VP9 at 1080p and 4K, seek often, record a 4K clip and play it, a video call | no green or torn blocks, no stall; `dmesg \| grep -i "partial cmo"` prints nothing (#136 changed the cache sync of codec buffers) |
 | 11 | Night on battery, screen off, Wi-Fi on; `/sys/power/suspend_stats/*`, `dumpsys batterystats` before and after | the phone suspends; drain is not worse than with the installed kernel |
 | 12 | `grep . /sys/devices/system/cpu/bus_dcvs/*/cur_freq` idle and during a game, then the same after one suspend | the memory clocks still go up under load after suspend (#137 changed the counters behind them) |
-| 13 | Sound paths changed in #139: a normal call, a WhatsApp or Signal call, a call recording, "Hey Google" with the screen off, the equalizer and bass boost in a music app, voice recorder, USB-C to HDMI sound if there is an adapter | all work, `dmesg \| grep -iE "lsm\|adsp\|q6asm\|afe\|hpcm"` shows no new error compared with the installed kernel |
+| 13 | Sound paths changed in #139 and #140: music with the screen off to the end of an album, a normal call, a WhatsApp or Signal call, a call recording, "Hey Google" with the screen off, the equalizer and bass boost in a music app, voice recorder, USB-C to HDMI sound if there is an adapter | all work, `dmesg \| grep -iE "lsm\|adsp\|q6asm\|afe\|hpcm"` shows no new error compared with the installed kernel |
 | 14 | 3 restarts, then a day of normal use | no reboot, no freeze |
 
 Watch check 8 in person the first time. Unplug if `temp` passes 450 or the current does not drop by then: the fast charge rules were only run on a
