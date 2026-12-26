@@ -740,6 +740,7 @@ void elevator_set_default(struct request_queue *q)
 	if (q->tag_set->flags & BLK_MQ_F_NO_SCHED_BY_DEFAULT)
 		return;
 
+	/* redwood: the UFS disks run without an I/O scheduler */
 	if (q->disk && !strncmp(q->disk->disk_name, "sd", 2))
 		return;
 
@@ -806,6 +807,7 @@ ssize_t elv_iosched_store(struct gendisk *disk, const char *buf,
 	 */
 	strscpy(elevator_name, buf, sizeof(elevator_name));
 	ctx.name = strstrip(elevator_name);
+	/* redwood: also when userspace asks for bfq on them */
 	if (!strcmp(ctx.name, "bfq") && !strncmp(disk->disk_name, "sd", 2)) {
 		strscpy(elevator_name, "none", sizeof(elevator_name));
 		ctx.name = elevator_name;
