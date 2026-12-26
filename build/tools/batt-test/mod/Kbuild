@@ -1,0 +1,1 @@
+obj-m += batt_fake.o qcom_battmgr.o

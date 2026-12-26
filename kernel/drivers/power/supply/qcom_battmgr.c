@@ -358,8 +358,9 @@ struct qcom_battmgr {
 	unsigned long xm_fc_watch_until;
 	char xm_fc_reason[64];
 	bool xm_fc_verified;	/* userspace vouches for the plugged adapter */
-	bool xm_fc_resumable;	/* trip was thermal/telemetry: resume once cool */
+	bool xm_fc_resumable;	/* the trip may end by itself, once cool */
 	bool xm_fc_insusp;	/* we set input_suspend=1 */
+	bool xm_fc_unsent;	/* the firmware did not take the stop yet: send it again */
 	struct mutex xm_cool_lock;	/* xm_thermal_level, taken before @lock */
 	unsigned long xm_thermal_level;
 
@@ -761,6 +762,17 @@ static int xm_lim(int v, int def, int max)
 	return min(v, max);
 }
 
+/* pd_verifed=0 and input_suspend=1. Called with xm_fc_lock held. */
+static void xm_fc_stop_input(struct qcom_battmgr *battmgr)
+{
+	int pd = xm_set(battmgr, XM_PD_VERIFIED, 0);
+	int input = xm_set(battmgr, XM_INPUT_SUSPEND, 1);
+
+	battmgr->xm_fc_insusp = true;
+	battmgr->xm_fc_unsent = pd || input;
+	battmgr->xm_fc_watch_until = 0;
+}
+
 /* called with xm_fc_lock held */
 static void xm_fc_revoke(struct qcom_battmgr *battmgr, const char *why,
 			 bool suspend)
@@ -773,10 +785,7 @@ static void xm_fc_revoke(struct qcom_battmgr *battmgr, const char *why,
 	ret = xm_set(battmgr, XM_PD_VERIFIED, 0);
 	dev_warn(battmgr->dev, "xm-fc: revoked (%s), pd_verifed=0 rc=%d\n", why, ret);
 	if (ret || suspend) {
-		ret = xm_set(battmgr, XM_INPUT_SUSPEND, 1);
-		dev_warn(battmgr->dev, "xm-fc: input_suspend=1 rc=%d\n", ret);
-		battmgr->xm_fc_insusp = true;
-		battmgr->xm_fc_watch_until = 0;
+		xm_fc_stop_input(battmgr);
 	} else {
 		/* keep sampling: if the ADSP does not drop the power, suspend input */
 		battmgr->xm_fc_watch_until = jiffies + 6 * HZ;
@@ -793,6 +802,8 @@ static int xm_fc_release_input(struct qcom_battmgr *battmgr)
 
 	if (!battmgr->xm_fc_insusp)
 		return 0;
+	if (battmgr->xm_fc_unsent)
+		return -EAGAIN;
 	ret = xm_set(battmgr, XM_INPUT_SUSPEND, 0);
 	dev_info(battmgr->dev, "xm-fc: input_suspend=0 rc=%d\n", ret);
 	if (!ret)
@@ -803,7 +814,8 @@ static int xm_fc_release_input(struct qcom_battmgr *battmgr)
 /*
  * Called with xm_fc_lock held while tripped and not active. An unplug ends the
  * trip: the next adapter is a new session. A temperature or telemetry trip also
- * resumes by itself, 3 C below its limit, while the same adapter stays plugged in.
+ * ends by itself, 3 C below its limit: the input comes back, and fast charge too
+ * while the same adapter stays plugged in.
  */
 static void xm_fc_trip_check(struct qcom_battmgr *battmgr, const struct xm_sample *s,
 			     int tbat_max, int tconn_max)
@@ -828,19 +840,17 @@ static void xm_fc_trip_check(struct qcom_battmgr *battmgr, const struct xm_sampl
 		dev_info(battmgr->dev, "xm-fc: unplugged, trip cleared\n");
 		return;
 	}
-	if (!battmgr->xm_fc_resumable || battmgr->xm_fc_watch_until ||
-	    !READ_ONCE(xm_fastchg_enable))
+	if (!battmgr->xm_fc_resumable || battmgr->xm_fc_watch_until || !cool)
 		return;
-	if (!cool || s->tbat_dc < XM_TBAT_START_DC)
-		return;
-	dev_info(battmgr->dev, "xm-fc: back in range (tbat=%d tconn=%d), resuming\n",
-		 s->tbat_dc, s->tconn_dc);
-	/* a failed pd_verifed=0 also suspends the input: resuming with it on never charges */
+	/* normal charging goes on whether or not fast charge may start again */
 	if (xm_fc_release_input(battmgr))
 		return;
 	/* the adapter was withdrawn or swapped meanwhile: it has to be verified first */
-	if (!battmgr->xm_fc_verified)
+	if (!battmgr->xm_fc_verified || !READ_ONCE(xm_fastchg_enable) ||
+	    s->tbat_dc < XM_TBAT_START_DC)
 		return;
+	dev_info(battmgr->dev, "xm-fc: back in range (tbat=%d tconn=%d), resuming\n",
+		 s->tbat_dc, s->tconn_dc);
 	battmgr->xm_fc_tripped = false;
 	if (xm_fc_start(battmgr, true))
 		battmgr->xm_fc_tripped = true;	/* reason kept, retry on the next poll */
@@ -874,17 +884,16 @@ static void xm_fc_worker(struct work_struct *work)
 	ret = xm_take_sample(battmgr, &s);
 
 	if (!battmgr->xm_fc_active) {
+		if (battmgr->xm_fc_unsent)
+			xm_fc_stop_input(battmgr);
 		/* post-revoke watch */
 		if (!ret && s.online && s.pin_mw > READ_ONCE(xm_pin_fallback_mw) &&
 		    battmgr->xm_fc_watch_until &&
 		    time_after(jiffies, battmgr->xm_fc_watch_until)) {
-			ret = xm_set(battmgr, XM_INPUT_SUSPEND, 1);
-			dev_warn(battmgr->dev,
-				 "xm-fc: %d mW still flowing after revoke, input_suspend=1 rc=%d\n",
-				 s.pin_mw, ret);
-			battmgr->xm_fc_insusp = true;
+			dev_warn(battmgr->dev, "xm-fc: %d mW still flowing after revoke\n",
+				 s.pin_mw);
+			xm_fc_stop_input(battmgr);
 			battmgr->xm_fc_resumable = false;
-			battmgr->xm_fc_watch_until = 0;
 		} else if (ret || !s.online || s.pin_mw <= READ_ONCE(xm_pin_fallback_mw)) {
 			battmgr->xm_fc_watch_until = 0;
 		}
@@ -909,6 +918,7 @@ static void xm_fc_worker(struct work_struct *work)
 		goto out;
 	} else if (!READ_ONCE(xm_fastchg_enable)) {
 		xm_fc_revoke(battmgr, "xm_fastchg_enable cleared", false);
+		battmgr->xm_fc_resumable = true;
 	} else if (s.tbat_dc >= tbat_susp) {
 		snprintf(why, sizeof(why), "tbat %d >= %d", s.tbat_dc, tbat_susp);
 		xm_fc_revoke(battmgr, why, true);
@@ -1011,6 +1021,12 @@ static int xm_fc_start(struct qcom_battmgr *battmgr, bool commit_pd)
 
 	if (commit_pd) {
 		ret = xm_set(battmgr, XM_PD_VERIFIED, 1);
+		if (ret == -ETIMEDOUT) {
+			/* it may have started all the same: stop it, and try again from the worker */
+			xm_fc_revoke(battmgr, "no answer to pd_verifed=1", false);
+			battmgr->xm_fc_resumable = true;
+			schedule_delayed_work(&battmgr->xm_fc_work, msecs_to_jiffies(500));
+		}
 		if (ret)
 			return ret;
 	}
@@ -1229,7 +1245,9 @@ static ssize_t pd_verifed_store(const struct class *c,
 	mutex_lock(&battmgr->xm_fc_lock);
 	if (!val) {
 		ret = xm_set(battmgr, XM_PD_VERIFIED, 0);
-		battmgr->xm_fc_active = false;
+		/* not taken: keep watching */
+		if (!ret)
+			battmgr->xm_fc_active = false;
 		battmgr->xm_fc_verified = false;
 	} else {
 		battmgr->xm_fc_verified = true;
@@ -2644,8 +2662,8 @@ static void qcom_battmgr_notification(struct qcom_battmgr *battmgr,
 		power_supply_changed(battmgr->usb_psy);
 		if (battmgr->xiaomi_bat_ids && READ_ONCE(xm_usb_uevent))
 			schedule_work(&battmgr->xm_uevent_work);
-		/* see an unplug at once, a trip ends with it */
-		if (READ_ONCE(battmgr->xm_fc_tripped))
+		/* see an unplug at once: it ends a trip and the session of this adapter */
+		if (READ_ONCE(battmgr->xm_fc_tripped) || READ_ONCE(battmgr->xm_fc_active))
 			mod_delayed_work(system_wq, &battmgr->xm_fc_work, 0);
 		break;
 	case NOTIF_XM_PROPERTY:
