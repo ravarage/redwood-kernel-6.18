@@ -173,6 +173,13 @@ script in `build/tools/`, one module per image, and compare its imports with `ch
 |---|---|---|
 | `msm-vidc.ko` | An output buffer that the codec returns as read only kept a reference for ever; a buffer above 4 GiB of codec address space was reported as allocated after it was freed. Both only happen after another error | check 10 of part 1, Netflix HD |
 | `qseecom_dlkm.ko` (in the ROM, not in the image) | After a command with a very fragmented buffer, the next failing command freed the same memory twice | fingerprint, screen lock, Netflix HD |
+| `camera.ko` | A camera buffer that the IOMMU refused to map was used as if it was mapped; the clean-up after a failed mapping freed the wrong address range and would stop the kernel; a failed copy from user space was returned as a positive number. All only happen after another error | photo with each lens, 4K and 1080p60 video, front camera, one video call |
+
+Seen while comparing the shipped modules with a build of their source: `msm_kgsl.ko` (image), `qseecom_dlkm.ko`,
+`qti_qmi_cdev.ko` and `qti_qmi_sensor.ko` (ROM) were compiled for `CONFIG_HZ=250`, but this kernel has always used 300.
+Their fixed timeouts are therefore one sixth shorter than written (5 s GPU waits last 4.2 s, the TrustZone
+wait of 30 s is 25 s). Nothing seen on the phone points to a problem. A rebuild of these modules corrects it; do not
+change `CONFIG_HZ` for it, because `goodix`, `camera.ko` and the kernel itself are built and tested with 300.
 
 ## Reporting back
 

@@ -805,7 +805,6 @@ static void rtc6226_update_af_list(struct rtc6226_device *radio)
 	u32 tuned_freq_khz;
 	struct kfifo *buff;
 	struct af_list_ev ev;
-	spinlock_t lock = radio->buf_lock[RTC6226_FM_BUF_AF_LIST];
 
 	rtc6226_get_freq(radio, &tuned_freq_khz);
 
@@ -884,7 +883,7 @@ static void rtc6226_update_af_list(struct rtc6226_device *radio)
 				kfifo_in_locked(buff,
 						(u8 *)&ev,
 						GET_AF_EVT_LEN(ev.af_size),
-						&lock);
+						&radio->buf_lock[RTC6226_FM_BUF_AF_LIST]);
 
 				FMDBG("%s: posting AF list evt,currfreq %u\n",
 						__func__, ev.tune_freq_khz);

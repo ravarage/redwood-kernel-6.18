@@ -1234,6 +1234,9 @@ static void cam_smmu_clean_user_buffer_list(int idx)
 {
 	int ret;
 	struct cam_dma_buff_info *mapping_info, *temp;
+	unsigned long i_ino;
+	dma_addr_t paddr;
+	int ion_fd;
 
 	list_for_each_entry_safe(mapping_info, temp,
 			&iommu_cb_set.cb_info[idx].smmu_buf_list, list) {
@@ -1241,6 +1244,11 @@ static void cam_smmu_clean_user_buffer_list(int idx)
 			(void *)mapping_info->paddr, idx,
 			mapping_info->ion_fd,
 			mapping_info->i_ino);
+
+		/* the entry can be gone after an error too */
+		paddr = mapping_info->paddr;
+		ion_fd = mapping_info->ion_fd;
+		i_ino = mapping_info->i_ino;
 
 		if (mapping_info->ion_fd == 0xDEADBEEF)
 			/* Clean up scratch buffers */
@@ -1257,9 +1265,7 @@ static void cam_smmu_clean_user_buffer_list(int idx)
 				idx);
 			CAM_ERR(CAM_SMMU,
 				"Buffer delete failed: addr = %lx, fd = %d, i_ino = %lu",
-				(unsigned long)mapping_info->paddr,
-				mapping_info->ion_fd,
-				mapping_info->i_ino);
+				(unsigned long)paddr, ion_fd, i_ino);
 			/*
 			 * Ignore this error and continue to delete other
 			 * buffers in the list
@@ -1781,7 +1787,7 @@ static int cam_smmu_map_to_pool(struct iommu_domain *domain,
 {
 	struct scatterlist *sg;
 	size_t buffer_size;
-	size_t mapped_size;
+	ssize_t mapped_size;
 	int i;
 
 	if (!pool)
@@ -1808,8 +1814,10 @@ static int cam_smmu_map_to_pool(struct iommu_domain *domain,
 		return -ENOMEM;
 
 	mapped_size = iommu_map_sgtable(domain, *iova, table, prot);
-	if (mapped_size < *size) {
-		CAM_ERR(CAM_SMMU, "iommu_map_sgtable() failed");
+	if (mapped_size < 0 || (size_t)mapped_size < *size) {
+		CAM_ERR(CAM_SMMU, "iommu_map_sgtable() failed: %zd", mapped_size);
+		if (mapped_size > 0)
+			iommu_unmap(domain, *iova, mapped_size);
 		goto err_free_iova;
 	}
 	*size = mapped_size;
@@ -2023,7 +2031,7 @@ static int cam_smmu_map_buffer_validate(struct dma_buf *buf,
 	long microsec = 0;
 
 	if (IS_ERR_OR_NULL(buf)) {
-		rc = PTR_ERR(buf);
+		rc = buf ? PTR_ERR(buf) : -EINVAL;
 		CAM_ERR(CAM_SMMU,
 			"Error: dma get buf failed. rc = %d", rc);
 		goto err_out;
@@ -2040,14 +2048,14 @@ static int cam_smmu_map_buffer_validate(struct dma_buf *buf,
 
 	attach = dma_buf_attach(buf, cb->dev);
 	if (IS_ERR_OR_NULL(attach)) {
-		rc = PTR_ERR(attach);
+		rc = attach ? PTR_ERR(attach) : -ENOMEM;
 		CAM_ERR(CAM_SMMU, "Error: dma buf attach failed");
 		goto err_out;
 	}
 
 	table = cam_compat_dmabuf_map_attach(attach, dma_dir);
 	if (IS_ERR_OR_NULL(table)) {
-		rc = PTR_ERR(table);
+		rc = table ? PTR_ERR(table) : -ENOMEM;
 		CAM_ERR(CAM_SMMU, "Error: dma map attachment failed");
 		goto err_buf_detach;
 	}
@@ -2136,7 +2144,7 @@ static int cam_smmu_map_buffer_validate(struct dma_buf *buf,
 	return 0;
 
 err_free_iova:
-	cam_smmu_unmap_from_pool(cb->domain, pool, *len_ptr, *paddr_ptr);
+	cam_smmu_unmap_from_pool(cb->domain, pool, *paddr_ptr, *len_ptr);
 err_buf_unmap_attach:
 	cam_compat_dmabuf_unmap_attach(attach, table, dma_dir);
 err_buf_detach:

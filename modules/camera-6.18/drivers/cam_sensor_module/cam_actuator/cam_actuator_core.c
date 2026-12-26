@@ -863,7 +863,8 @@ int32_t cam_actuator_driver_cmd(struct cam_actuator_ctrl_t *a_ctrl,
 		rc = copy_from_user(&actuator_acq_dev,
 			u64_to_user_ptr(cmd->handle),
 			sizeof(actuator_acq_dev));
-		if (rc < 0) {
+		if (rc) {
+			rc = -EFAULT;
 			CAM_ERR(CAM_ACTUATOR, "Failed Copying from user\n");
 			goto release_mutex;
 		}
