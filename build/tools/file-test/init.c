@@ -19,7 +19,8 @@ static int thread(void(*f)(u),u a){	/* shares memory and files, SIGCHLD at exit 
 	register long x0 asm("x0")=0x100|0x200|0x400|17, x1 asm("x1")=(long)sp, x2 asm("x2")=0, x3 asm("x3")=0, x4 asm("x4")=0, x8 asm("x8")=220;
 	asm volatile("svc 0\n cbnz x0,1f\n ldp x1,x0,[sp]\n blr x1\n mov x0,#0\n mov x8,#93\n svc 0\n1:":"+r"(x0),"+r"(x1),"+r"(x2),"+r"(x3),"+r"(x4),"+r"(x8)::"memory","cc","x30","x5","x6","x7","x9","x10","x11","x12","x13","x14","x15","x16","x17","x18");
 	if(x0<0) bad("clone",x0,0); return x0; }
-static long vmstat(const char*w){ static char b[16384]; int f=open("/proc/vmstat",O_RDONLY),n=0,r; while((r=read(f,b+n,sizeof b-1-n))>0) n+=r; close(f); b[n]=0; char*p=strstr(b,w); return p?atol(p+strlen(w)):-1; }
+/* the counters are kept per CPU, stat_refresh adds them up */
+static long vmstat(const char*w){ static char b[16384]; int f=open("/proc/sys/vm/stat_refresh",O_RDONLY),n=0,r; if(f<0||read(f,b,1)<0) bad("stat_refresh",errno,0); close(f); f=open("/proc/vmstat",O_RDONLY); while((r=read(f,b+n,sizeof b-1-n))>0) n+=r; close(f); b[n]=0; char*p=strstr(b,w); return p?atol(p+strlen(w)):-1; }
 
 /* A direct read whose last segment gets cut across a page boundary must not leave a page pinned. */
 static void pins(void){ static u q[2*HP/8]; for(u i=0;i<2*HP/8;i++) q[i]=i*0x9e3779b97f4a7c15UL; int e=open("/t/disk",O_CREAT|O_RDWR,0600); write(e,q,sizeof q); mknod("/dev/loop0",S_IFBLK|0600,makedev(7,0));
