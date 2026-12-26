@@ -172,6 +172,7 @@ script in `build/tools/`, one module per image, and compare its imports with `ch
 | Module | Fixed in source | Test |
 |---|---|---|
 | `msm-vidc.ko` | An output buffer that the codec returns as read only kept a reference for ever; a buffer above 4 GiB of codec address space was reported as allocated after it was freed. Both only happen after another error | check 10 of part 1, Netflix HD |
+| `qseecom_dlkm.ko` (in the ROM, not in the image) | After a command with a very fragmented buffer, the next failing command freed the same memory twice | fingerprint, screen lock, Netflix HD |
 
 ## Reporting back
 

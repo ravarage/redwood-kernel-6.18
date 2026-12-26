@@ -4451,7 +4451,7 @@ static int __qseecom_update_cmd_buf_64(void *msg, bool cleanup,
 	struct qseecom_send_modfd_listener_resp *lstnr_resp = NULL;
 	struct qseecom_registered_listener_list *this_lstnr = NULL;
 	uint32_t offset;
-	struct sg_table *sg_ptr;
+	struct sg_table *sg_ptr = NULL;
 	int ion_fd = -1;
 	struct dma_buf *dmabuf = NULL;
 	struct dma_buf_attachment *attach = NULL;
@@ -4510,6 +4510,8 @@ static int __qseecom_update_cmd_buf_64(void *msg, bool cleanup,
 					data->client.sec_buf_fd[i].size,
 					data->client.sec_buf_fd[i].vbase,
 					data->client.sec_buf_fd[i].pbase);
+				memset(&data->client.sec_buf_fd[i], 0,
+					sizeof(data->client.sec_buf_fd[i]));
 			} else {
 				ret = __qseecom_allocate_sg_list_buffer(data,
 						field, i, sg_ptr);
@@ -4598,13 +4600,16 @@ cleanup:
 	}
 	return ret;
 err:
-	for (i = 0; i < MAX_ION_FD; i++)
+	for (i = 0; i < MAX_ION_FD; i++) {
 		if (data->client.sec_buf_fd[i].is_sec_buf_fd &&
 			data->client.sec_buf_fd[i].vbase)
 			dma_free_coherent(qseecom.dev,
 				data->client.sec_buf_fd[i].size,
 				data->client.sec_buf_fd[i].vbase,
 				data->client.sec_buf_fd[i].pbase);
+		memset(&data->client.sec_buf_fd[i], 0,
+			sizeof(data->client.sec_buf_fd[i]));
+	}
 	if (!IS_ERR_OR_NULL(sg_ptr)) {
 		qseecom_dmabuf_unmap(sg_ptr, attach, dmabuf);
 		MAKE_NULL(sg_ptr, attach, dmabuf);
