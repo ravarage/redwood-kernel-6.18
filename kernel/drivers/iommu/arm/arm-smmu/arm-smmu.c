@@ -416,13 +416,6 @@ void arm_smmu_read_context_fault_info(struct arm_smmu_device *smmu, int idx,
 	cfi->fsr = arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_FSR);
 	cfi->fsynr = arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_FSYNR0);
 	cfi->cbfrsynra = arm_smmu_gr1_read(smmu, ARM_SMMU_GR1_CBFRSYNRA(idx));
-
-	/* Preserve the syndrome before a client callback can terminate the fault. */
-	if (smmu->cbs[idx].cfg && smmu->cbs[idx].cfg->stall_on_fault &&
-	    (cfi->fsr & ARM_SMMU_CB_FSR_FAULT)) {
-		dev_emerg(smmu->dev, "CP fault diagnostic: cb=%d\n", idx);
-		arm_smmu_print_context_fault_info(smmu, idx, cfi);
-	}
 }
 
 void arm_smmu_print_context_fault_info(struct arm_smmu_device *smmu, int idx,
@@ -660,8 +653,6 @@ void arm_smmu_write_context_bank(struct arm_smmu_device *smmu, int idx)
 	      ARM_SMMU_SCTLR_TRE | ARM_SMMU_SCTLR_M;
 	if (stage1)
 		reg |= ARM_SMMU_SCTLR_S1_ASIDPNE;
-	if (cfg->stall_on_fault)
-		reg |= ARM_SMMU_SCTLR_CFCFG;
 	if (IS_ENABLED(CONFIG_CPU_BIG_ENDIAN))
 		reg |= ARM_SMMU_SCTLR_E;
 
@@ -669,12 +660,6 @@ void arm_smmu_write_context_bank(struct arm_smmu_device *smmu, int idx)
 		smmu->impl->write_sctlr(smmu, idx, reg);
 	else
 		arm_smmu_cb_write(smmu, idx, ARM_SMMU_CB_SCTLR, reg);
-
-	if (cfg->stall_on_fault) {
-		reg = arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_SCTLR);
-		dev_info(smmu->dev, "CP fault diagnostic: cb=%d SCTLR=%#x (CFCFG=%u)\n",
-			 idx, reg, !!(reg & ARM_SMMU_SCTLR_CFCFG));
-	}
 }
 
 static int arm_smmu_alloc_context_bank(struct arm_smmu_domain *smmu_domain,

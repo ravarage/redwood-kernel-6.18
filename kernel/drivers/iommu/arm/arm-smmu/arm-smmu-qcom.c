@@ -6,22 +6,16 @@
 #include <linux/acpi.h>
 #include <linux/adreno-smmu-priv.h>
 #include <linux/delay.h>
-#include <linux/workqueue.h>
 #include <linux/of_device.h>
 #include <linux/firmware/qcom/qcom_scm.h>
-#include <linux/moduleparam.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+#include <linux/workqueue.h>
 
 #include "arm-smmu.h"
 #include "arm-smmu-qcom.h"
 
 #define QCOM_DUMMY_VAL	-1
-
-static bool cp_fault_stall;
-module_param(cp_fault_stall, bool, 0444);
-MODULE_PARM_DESC(cp_fault_stall,
-	"Stall protected video context-bank faults before returning an abort (diagnostic)");
 
 /*
  * SMMU-500 TRM defines BIT(0) as CMTLB (Enable context caching in the
@@ -567,11 +561,6 @@ static void qcom_smmu_init_secure_vmid(struct arm_smmu_domain *smmu_domain,
 	if (!dev || !dev->of_node ||
 	    of_property_read_u32(dev->of_node, "qcom,iommu-vmid", &vmid) || !vmid || vmid >= 64)
 		return;
-	/* io-pgtable's common allocator performs DMA mapping/sync around custom
-	 * allocations too. Allow explicit cache maintenance for this diagnostic.
-	 */
-	if (of_property_read_bool(dev->of_node, "qcom,redwood-noncoherent-pgtables"))
-		pgtbl_cfg->coherent_walk = false;
 	pool = qcom_vmid_pool_get(vmid);
 	while (pool && READ_ONCE(pool->count) < 2 * QCOM_VMID_POOL_CHUNK &&
 	       !qcom_vmid_pool_grow(pool))
@@ -596,16 +585,6 @@ static int qcom_smmu_init_context(struct arm_smmu_domain *smmu_domain,
 	int cbndx = smmu_domain->cfg.cbndx;
 
 	smmu_domain->cfg.flush_walk_prefer_tlbiasid = true;
-
-	/* Qualcomm kernels stall faults unless the client requests stall-disable. */
-	if (cp_fault_stall && dev && dev->of_node &&
-	    of_device_is_compatible(dev->of_node, "qcom,msm-vidc,context-bank") &&
-	    of_property_read_bool(dev->of_node, "qcom,secure-context-bank") &&
-	    of_property_match_string(dev->of_node, "qcom,iommu-faults",
-				     "stall-disable") < 0) {
-		smmu_domain->cfg.stall_on_fault = true;
-		dev_info(dev, "CP fault diagnostic armed: cb=%d\n", cbndx);
-	}
 
 	client_match = qsmmu->data->client_match;
 
