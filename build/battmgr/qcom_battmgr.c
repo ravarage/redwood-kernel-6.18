@@ -10,7 +10,6 @@
 #include <linux/unaligned.h>
 #include <linux/workqueue.h>
 #include <linux/device.h>
-#include <linux/devm-helpers.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/nvmem-consumer.h>
@@ -286,7 +285,7 @@ struct qcom_battmgr_status {
 	int power_now;
 	unsigned int voltage_now;
 	unsigned int voltage_ocv;
-	unsigned int temperature;
+	int temperature;
 	unsigned int resistance;
 	unsigned int soh_percent;
 
@@ -378,6 +377,9 @@ struct qcom_battmgr {
 	 * firmware, as it then stops responding.
 	 */
 	struct mutex lock;
+
+	/* Set under @lock once @client is about to be released */
+	bool client_gone;
 };
 
 /*
@@ -504,6 +506,14 @@ static bool xm_legacy_usb_name;
 module_param(xm_legacy_usb_name, bool, 0444);
 MODULE_PARM_DESC(xm_legacy_usb_name, "Register the USB supply as \"usb\" (stock name, batterysecret reads usb/online) (default 0)");
 
+/*
+ * No fast charge on a freezing battery (lithium plating). Not a parameter on
+ * purpose. Fast charge ends below XM_TBAT_MIN_DC and may start again from
+ * XM_TBAT_START_DC (both 0.1 C).
+ */
+#define XM_TBAT_MIN_DC		0
+#define XM_TBAT_START_DC	20
+
 static int xm_tbat_max_dc = 420;
 module_param(xm_tbat_max_dc, int, 0644);
 MODULE_PARM_DESC(xm_tbat_max_dc, "Battery temperature (0.1 C) that revokes fast charge (default 420, max 450)");
@@ -557,6 +567,10 @@ static int qcom_battmgr_xm_transfer(struct qcom_battmgr *battmgr, void *req,
 	int ret;
 
 	mutex_lock(&battmgr->lock);
+	if (battmgr->client_gone) {
+		ret = -ENODEV;
+		goto unlock;
+	}
 	if (!READ_ONCE(battmgr->service_up)) {
 		ret = -ENOTCONN;
 		goto unlock;
@@ -819,9 +833,9 @@ static void xm_fc_trip_check(struct qcom_battmgr *battmgr, const struct xm_sampl
 	if (!battmgr->xm_fc_resumable || battmgr->xm_fc_watch_until ||
 	    !READ_ONCE(xm_fastchg_enable))
 		return;
-	if (!cool)
+	if (!cool || s->tbat_dc < XM_TBAT_START_DC)
 		return;
-	dev_info(battmgr->dev, "xm-fc: cooled down (tbat=%d tconn=%d), resuming\n",
+	dev_info(battmgr->dev, "xm-fc: back in range (tbat=%d tconn=%d), resuming\n",
 		 s->tbat_dc, s->tconn_dc);
 	/* a failed pd_verifed=0 also suspends the input: resuming with it on never charges */
 	if (xm_fc_release_input(battmgr))
@@ -903,6 +917,10 @@ static void xm_fc_worker(struct work_struct *work)
 		snprintf(why, sizeof(why), "tbat %d >= %d", s.tbat_dc, tbat_max);
 		xm_fc_revoke(battmgr, why, false);
 		battmgr->xm_fc_resumable = true;
+	} else if (s.tbat_dc < XM_TBAT_MIN_DC) {
+		snprintf(why, sizeof(why), "tbat %d < %d", s.tbat_dc, XM_TBAT_MIN_DC);
+		xm_fc_revoke(battmgr, why, false);
+		battmgr->xm_fc_resumable = true;
 	} else if (tconn_max && s.tconn_dc >= tconn_max) {
 		snprintf(why, sizeof(why), "tconn %d >= %d", s.tconn_dc, tconn_max);
 		xm_fc_revoke(battmgr, why, false);
@@ -978,6 +996,11 @@ static int xm_fc_start(struct qcom_battmgr *battmgr, bool commit_pd)
 	if (s.tbat_dc >= tbat_max - 20) {
 		dev_warn(battmgr->dev, "xm-fc: refused, tbat %d too close to %d\n",
 			 s.tbat_dc, tbat_max);
+		return -EBUSY;
+	}
+	if (s.tbat_dc < XM_TBAT_START_DC) {
+		dev_warn(battmgr->dev, "xm-fc: refused, battery too cold (tbat %d)\n",
+			 s.tbat_dc);
 		return -EBUSY;
 	}
 	if (tconn_max > 0 && s.tconn_dc >= min(tconn_max, 700) - 20) {
@@ -1657,8 +1680,9 @@ static void qcom_battmgr_xm_teardown(void *data)
 		battmgr->xm_class_registered = false;
 	}
 	WRITE_ONCE(xm_bm, NULL);
-	cancel_work_sync(&battmgr->xm_uevent_work);
-	cancel_delayed_work_sync(&battmgr->xm_fc_work);
+	/* disable, not cancel: a firmware notification could queue them again */
+	disable_work_sync(&battmgr->xm_uevent_work);
+	disable_delayed_work_sync(&battmgr->xm_fc_work);
 
 	mutex_lock(&battmgr->xm_fc_lock);
 	was_active = battmgr->xm_fc_active;
@@ -1703,6 +1727,11 @@ static int qcom_battmgr_request(struct qcom_battmgr *battmgr, void *data, size_t
 {
 	unsigned long left;
 	int ret;
+
+	lockdep_assert_held(&battmgr->lock);
+
+	if (battmgr->client_gone)
+		return -ENODEV;
 
 	reinit_completion(&battmgr->ack);
 
@@ -2092,7 +2121,7 @@ static int qcom_battmgr_set_charge_start_threshold(struct qcom_battmgr *battmgr,
 		battmgr->info.charge_ctrl_end = target_soc;
 	}
 
-	return 0;
+	return ret;
 }
 
 static int qcom_battmgr_set_charge_end_threshold(struct qcom_battmgr *battmgr, int end_soc)
@@ -2114,7 +2143,7 @@ static int qcom_battmgr_set_charge_end_threshold(struct qcom_battmgr *battmgr, i
 		battmgr->info.charge_ctrl_end = end_soc;
 	}
 
-	return 0;
+	return ret;
 }
 
 static int qcom_battmgr_charge_control_thresholds_init(struct qcom_battmgr *battmgr)
@@ -2647,7 +2676,7 @@ static unsigned int qcom_battmgr_sc8280xp_parse_technology(const char *chemistry
 	return POWER_SUPPLY_TECHNOLOGY_UNKNOWN;
 }
 
-static unsigned int qcom_battmgr_sc8280xp_convert_temp(unsigned int temperature)
+static int qcom_battmgr_sc8280xp_convert_temp(int temperature)
 {
 	return DIV_ROUND_CLOSEST(temperature, 10);
 }
@@ -2664,7 +2693,8 @@ static void qcom_battmgr_sc8280xp_callback(struct qcom_battmgr *battmgr,
 	if (payload_len < sizeof(__le32)) {
 		dev_warn(battmgr->dev, "invalid payload length for %#x: %zd\n",
 			 opcode, len);
-		return;
+		battmgr->error = -ENODATA;
+		goto out_complete;
 	}
 
 	switch (opcode) {
@@ -2679,7 +2709,7 @@ static void qcom_battmgr_sc8280xp_callback(struct qcom_battmgr *battmgr,
 				 "invalid payload length for battery information request: %zd\n",
 				 payload_len);
 			battmgr->error = -ENODATA;
-			return;
+			goto out_complete;
 		}
 
 		battmgr->unit = le32_to_cpu(resp->info.power_unit);
@@ -2704,7 +2734,7 @@ static void qcom_battmgr_sc8280xp_callback(struct qcom_battmgr *battmgr,
 				 "invalid payload length for battery status request: %zd\n",
 				 payload_len);
 			battmgr->error = -ENODATA;
-			return;
+			goto out_complete;
 		}
 
 		state = le32_to_cpu(resp->status.battery_state);
@@ -2759,6 +2789,7 @@ static void qcom_battmgr_sc8280xp_callback(struct qcom_battmgr *battmgr,
 		break;
 	}
 
+out_complete:
 	complete(&battmgr->ack);
 }
 
@@ -2774,7 +2805,8 @@ static void qcom_battmgr_sm8350_callback(struct qcom_battmgr *battmgr,
 	if (payload_len < sizeof(__le32)) {
 		dev_warn(battmgr->dev, "invalid payload length for %#x: %zd\n",
 			 opcode, len);
-		return;
+		battmgr->error = -ENODATA;
+		goto out_complete;
 	}
 
 	switch (opcode) {
@@ -2791,7 +2823,7 @@ static void qcom_battmgr_sm8350_callback(struct qcom_battmgr *battmgr,
 					 "invalid payload length for BATT_MODEL_NAME request: %zd\n",
 					 payload_len);
 				battmgr->error = -ENODATA;
-				return;
+				goto out_complete;
 			}
 		} else {
 			if (payload_len != sizeof(resp->intval)) {
@@ -2799,7 +2831,7 @@ static void qcom_battmgr_sm8350_callback(struct qcom_battmgr *battmgr,
 					 "invalid payload length for %#x request: %zd\n",
 					 property, payload_len);
 				battmgr->error = -ENODATA;
-				return;
+				goto out_complete;
 			}
 
 			battmgr->error = le32_to_cpu(resp->intval.result);
@@ -2840,7 +2872,7 @@ static void qcom_battmgr_sm8350_callback(struct qcom_battmgr *battmgr,
 			break;
 		case BATT_TEMP:
 			val = le32_to_cpu(resp->intval.value);
-			battmgr->status.temperature = DIV_ROUND_CLOSEST(val, 10);
+			battmgr->status.temperature = DIV_ROUND_CLOSEST((s32)val, 10);
 			break;
 		case BATT_TECHNOLOGY:
 			battmgr->info.technology = le32_to_cpu(resp->intval.value);
@@ -2890,7 +2922,7 @@ static void qcom_battmgr_sm8350_callback(struct qcom_battmgr *battmgr,
 				 "invalid payload length for %#x request: %zd\n",
 				 property, payload_len);
 			battmgr->error = -ENODATA;
-			return;
+			goto out_complete;
 		}
 
 		battmgr->error = le32_to_cpu(resp->intval.result);
@@ -2931,7 +2963,7 @@ static void qcom_battmgr_sm8350_callback(struct qcom_battmgr *battmgr,
 				 "invalid payload length for %#x request: %zd\n",
 				 property, payload_len);
 			battmgr->error = -ENODATA;
-			return;
+			goto out_complete;
 		}
 
 		battmgr->error = le32_to_cpu(resp->intval.result);
@@ -3012,6 +3044,17 @@ static void qcom_battmgr_enable_worker(struct work_struct *work)
 		dev_err(battmgr->dev, "failed to request power notifications\n");
 }
 
+static void qcom_battmgr_release_client(void *data)
+{
+	struct qcom_battmgr *battmgr = data;
+
+	disable_work_sync(&battmgr->enable_work);
+
+	mutex_lock(&battmgr->lock);
+	battmgr->client_gone = true;
+	mutex_unlock(&battmgr->lock);
+}
+
 static void qcom_battmgr_pdr_notify(void *priv, int state)
 {
 	struct qcom_battmgr *battmgr = priv;
@@ -3061,6 +3104,7 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
 	psy_cfg_supply.supplied_to = qcom_battmgr_battery;
 	psy_cfg_supply.num_supplicants = 1;
 
+	INIT_WORK(&battmgr->enable_work, qcom_battmgr_enable_worker);
 	mutex_init(&battmgr->lock);
 	init_completion(&battmgr->ack);
 	init_completion(&battmgr->xm_ack);
@@ -3158,17 +3202,23 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
 					     "failed to register wireless charing power supply\n");
 	}
 
-	ret = devm_work_autocancel(dev, &battmgr->enable_work,
-				   qcom_battmgr_enable_worker);
-	if (ret)
-		return ret;
-
 	battmgr->client = devm_pmic_glink_client_alloc(dev, PMIC_GLINK_OWNER_BATTMGR,
 						       qcom_battmgr_callback,
 						       qcom_battmgr_pdr_notify,
 						       battmgr);
 	if (IS_ERR(battmgr->client))
 		return PTR_ERR(battmgr->client);
+
+	/*
+	 * Registered after the client, so that on unbind it runs before the
+	 * client is released. The client callbacks may fire until then, so
+	 * disable rather than cancel enable_work to keep it from being
+	 * requeued, and stop the power supplies, which are unregistered only
+	 * after the client is gone, from using it.
+	 */
+	ret = devm_add_action_or_reset(dev, qcom_battmgr_release_client, battmgr);
+	if (ret)
+		return ret;
 
 	pmic_glink_client_register(battmgr->client);
 
