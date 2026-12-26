@@ -739,6 +739,9 @@ static int bcl_read_lbat(struct thermal_zone_device *tz, int *adc_value)
 	struct bcl_device *bcl_perph = bat_data->dev;
 
 	*adc_value = val;
+	/* No trip may start before bcl_lvl_init() has set up the hysteresis */
+	if (!bat_data->tz_dev)
+		return 0;
 	ret = bcl_read_register(bcl_perph, BCL_IRQ_STATUS, &val);
 	if (ret)
 		goto bcl_read_exit;
@@ -1134,6 +1137,12 @@ static void bcl_probe_ibat(struct platform_device *pdev,
 	}
 }
 
+static int bcl_clear_hyst(struct thermal_trip *trip, void *arg)
+{
+	trip->hysteresis = 0;
+	return 0;
+}
+
 static void bcl_lvl_init(struct platform_device *pdev,
 	enum bcl_dev_type type, int sts_bit_idx, struct bcl_device *bcl_perph)
 {
@@ -1160,6 +1169,11 @@ static void bcl_lvl_init(struct platform_device *pdev,
 		lbat->tz_dev = NULL;
 		return;
 	}
+	/*
+	 * The zone reads 0 or its status bit. The trips of the device tree are at 1 with a hysteresis
+	 * of 1, and the thermal core ends a trip only below 1 - 1: the limits would stay until reboot.
+	 */
+	thermal_zone_for_each_trip(lbat->tz_dev, bcl_clear_hyst, NULL);
 	thermal_zone_device_update(lbat->tz_dev, THERMAL_DEVICE_UP);
 }
 
