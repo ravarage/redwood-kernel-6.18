@@ -2097,7 +2097,14 @@ static bool try_to_unmap_one(struct folio *folio, struct vm_area_struct *vma,
 			 * transition on a cached TLB entry is written through
 			 * and traps if the PTE is unmapped.
 			 */
-			if (should_defer_flush(mm, flags)) {
+			/*
+			 * Never defer the flush for lazyfree folios: if we
+			 * discard them, the PTE will be none, and a page fault
+			 * could map a new folio while stale TLB entries still
+			 * exist.
+			 */
+			if (!(folio_test_anon(folio) && !folio_test_swapbacked(folio)) &&
+			    should_defer_flush(mm, flags)) {
 				if (!ptshare_set_tlb_ubc_flush_pending(vma, pteval,
 								       address, end_addr))
 					set_tlb_ubc_flush_pending(mm, pteval, address, end_addr);
