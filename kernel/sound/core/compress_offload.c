@@ -915,9 +915,27 @@ int snd_compr_stop_error(struct snd_compr_stream *stream,
 }
 EXPORT_SYMBOL_GPL(snd_compr_stop_error);
 
-static int snd_compress_wait_for_drain(struct snd_compr_stream *stream)
+static int snd_compress_drain(struct snd_compr_stream *stream, int cmd)
 {
+	snd_pcm_state_t old_state = stream->runtime->state;
 	int ret;
+
+	/*
+	 * Set the state first: the driver may call snd_compr_drain_notify()
+	 * before the trigger returns.
+	 */
+	stream->runtime->state = SNDRV_PCM_STATE_DRAINING;
+	ret = stream->ops->trigger(stream, cmd);
+	if (ret) {
+		pr_debug("drain trigger %d failed %d\n", cmd, ret);
+		stream->partial_drain = false;
+		if (stream->runtime->state == SNDRV_PCM_STATE_DRAINING)
+			stream->runtime->state = old_state;
+		wake_up(&stream->runtime->sleep);
+		return ret;
+	}
+	if (cmd == SND_COMPR_TRIGGER_PARTIAL_DRAIN)
+		stream->next_track = false;
 
 	/*
 	 * We are called with lock held. So drop the lock while we wait for
@@ -927,7 +945,6 @@ static int snd_compress_wait_for_drain(struct snd_compr_stream *stream)
 	 * stream will be moved to SETUP state, even if draining resulted in an
 	 * error. We can trigger next track after this.
 	 */
-	stream->runtime->state = SNDRV_PCM_STATE_DRAINING;
 	mutex_unlock(&stream->device->lock);
 
 	/* we wait for drain to complete here, drain can return when
@@ -952,8 +969,6 @@ static int snd_compress_wait_for_drain(struct snd_compr_stream *stream)
 
 static int snd_compr_drain(struct snd_compr_stream *stream)
 {
-	int retval;
-
 	switch (stream->runtime->state) {
 	case SNDRV_PCM_STATE_OPEN:
 	case SNDRV_PCM_STATE_SETUP:
@@ -966,14 +981,7 @@ static int snd_compr_drain(struct snd_compr_stream *stream)
 		break;
 	}
 
-	retval = stream->ops->trigger(stream, SND_COMPR_TRIGGER_DRAIN);
-	if (retval) {
-		pr_debug("SND_COMPR_TRIGGER_DRAIN failed %d\n", retval);
-		wake_up(&stream->runtime->sleep);
-		return retval;
-	}
-
-	return snd_compress_wait_for_drain(stream);
+	return snd_compress_drain(stream, SND_COMPR_TRIGGER_DRAIN);
 }
 
 static int snd_compr_next_track(struct snd_compr_stream *stream)
@@ -1004,8 +1012,6 @@ static int snd_compr_next_track(struct snd_compr_stream *stream)
 
 static int snd_compr_partial_drain(struct snd_compr_stream *stream)
 {
-	int retval;
-
 	switch (stream->runtime->state) {
 	case SNDRV_PCM_STATE_OPEN:
 	case SNDRV_PCM_STATE_SETUP:
@@ -1027,15 +1033,7 @@ static int snd_compr_partial_drain(struct snd_compr_stream *stream)
 		return -EPERM;
 
 	stream->partial_drain = true;
-	retval = stream->ops->trigger(stream, SND_COMPR_TRIGGER_PARTIAL_DRAIN);
-	if (retval) {
-		pr_debug("Partial drain returned failure\n");
-		wake_up(&stream->runtime->sleep);
-		return retval;
-	}
-
-	stream->next_track = false;
-	return snd_compress_wait_for_drain(stream);
+	return snd_compress_drain(stream, SND_COMPR_TRIGGER_PARTIAL_DRAIN);
 }
 
 #if IS_ENABLED(CONFIG_SND_COMPRESS_ACCEL)
