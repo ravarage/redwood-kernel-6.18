@@ -57,12 +57,13 @@ Nothing newer than #119's source has ever run on the phone. Do this before any t
 | 3 | `dmesg \| grep "exceeds max lookup limit"` | nothing (limit is 128 since #133; many missing Qualcomm services mean no modem, no Wi-Fi) |
 | 4 | Touch for 10 minutes: typing, edges, 4 fingers, while charging, after 20 screen off/on | as good as with module #128 |
 | 5 | Sound: MP3, FLAC and **WMA** files, 10 minutes each, screen off too; video; Bluetooth; a call | no skip, right position, WMA plays |
-| 6 | Calls, mobile data on both SIMs, Wi-Fi, VPN, hotspot, GPS, both cameras, fingerprint, Netflix HD | work |
-| 7 | Battery module: `grep . /sys/class/power_supply/*/{status,temp,current_now,voltage_now}` every 10 s from 20 % to 80 % | fast charge starts, ends at 42 C and starts again after cooling; input is cut at 45 C (`xm_tbat_max_dc`, `xm_tbat_suspend_dc` in `build/battmgr/qcom_battmgr.c`). `temp` is in 0.1 C |
-| 8 | Night on battery, screen off, Wi-Fi on; `/sys/power/suspend_stats/*`, `dumpsys batterystats` before and after | the phone suspends; drain is not worse than with the installed kernel |
-| 9 | 3 restarts, then a day of normal use | no reboot, no freeze |
+| 6 | During a call: power key does nothing, **volume down works**; after it, both keys work. Start a call with the power key held too | no key stays pressed |
+| 7 | Calls, mobile data on both SIMs, Wi-Fi, VPN, hotspot, GPS, both cameras, fingerprint, Netflix HD | work |
+| 8 | Battery module: `grep . /sys/class/power_supply/*/{status,temp,current_now,voltage_now}` every 10 s from 20 % to 80 % | fast charge starts, ends at 42 C and starts again after cooling; input is cut at 45 C (`xm_tbat_max_dc`, `xm_tbat_suspend_dc` in `build/battmgr/qcom_battmgr.c`). `temp` is in 0.1 C |
+| 9 | Night on battery, screen off, Wi-Fi on; `/sys/power/suspend_stats/*`, `dumpsys batterystats` before and after | the phone suspends; drain is not worse than with the installed kernel |
+| 10 | 3 restarts, then a day of normal use | no reboot, no freeze |
 
-Watch check 7 in person the first time. Unplug if `temp` passes 450 or the current does not drop by then: the fast charge rules were only run on a
+Watch check 8 in person the first time. Unplug if `temp` passes 450 or the current does not drop by then: the fast charge rules were only run on a
 PC with simulated temperatures. Never leave a first charge on a new battery module unattended.
 
 If check 5 shows skips again, set `audio.offload.disable=1` (as #128 does) and test once more: that tells whether the
