@@ -1,0 +1,154 @@
+# Work order for Claude Code: the fixes that need the phone
+
+For Claude Code CLI on the owner's PC, with the phone on USB. Everything that could be checked without the phone is
+already in `kernel/`. What is left here can stop the phone from booting, cost data, or only shows on real hardware.
+Start with part 1; do part 2 one task at a time.
+
+## Rules
+
+1. **RAM boot only.** Test every image with `fastboot boot <image>`. It writes nothing; holding the power button
+   brings the installed kernel back.
+2. **Never write a partition without the owner's yes in that session**, for that image and that partition. A yes for
+   one image is not a yes for the next. Only `boot` of the running slot is ever a candidate.
+3. Never write `abl`, `xbl`, `modem`, `persist`, `fsg`, `modemst*`, `tz`, `hyp`, `keymaster`, `devcfg`, `dsp`,
+   `bluetooth` or `frp`. Never wipe data, never relock the bootloader.
+4. **One risky change per image.** If something breaks, the cause is then known.
+5. Before the first RAM boot: the owner has a backup of the photos and files that matter, the battery is above 50 %,
+   and a copy of the installed boot image is on the PC with its sha256 noted. RAM boots still use the real `/data`,
+   so a storage bug can damage it.
+6. A change goes in for good only after its own test below **and** a day of normal use. Report what was not tested.
+7. The phone's vendor modules are not rebuilt. `build/tools/check-modules.py` must print `0 would be refused`, and
+   `uname -r` must stay `6.18.39-4k-g0ad52ee4b5df`, or display, sound and touch are gone after boot.
+8. Do not power the phone off with a charger connected (known grey-screen loop of the 6.18 port). Use restart.
+
+## Part 0: before the first boot
+
+```
+adb shell getprop ro.build.version.incremental      # must print 1797095764
+adb shell getprop ro.boot.slot_suffix
+adb shell su -c 'dd if=/dev/block/by-name/boot$(getprop ro.boot.slot_suffix) of=/sdcard/Download/boot-installed.img'
+adb pull /sdcard/Download/boot-installed.img && sha256sum boot-installed.img
+```
+
+Disable the KernelSU module **#128** in the KernelSU app and restart once. #129 and newer have its touch fixes built
+in, and the module would replace that driver with an older build. It also sets `audio.offload.disable=1`; keep that
+property in mind for the sound tests, because without the module compressed offload playback is on again.
+
+Build as in `build/BUILD.md` (clang/LLD 23.1.5 exactly), pack with `build/tools/pack-boot.py`, then:
+
+```
+adb reboot bootloader
+fastboot boot boot-<image>.img
+adb wait-for-device shell 'uname -a; cat /proc/uptime'      # build number must be the new one
+```
+
+If it does not come up in 3 minutes: hold power, let the installed kernel start, then save
+`adb shell su -c 'ls /sys/fs/pstore; cat /sys/fs/pstore/*'` before anything else.
+
+## Part 1: check the current image (no code change)
+
+Nothing newer than #119's source has ever run on the phone. Do this before any task in part 2. Save
+`dmesg` and `logcat -b all` right after boot and again at the end, and compare with the installed kernel.
+
+| # | Check | Good |
+|---|---|---|
+| 1 | `lsmod \| wc -l`, `dmesg \| grep -iE "disagrees\|Unknown symbol\|version magic"` | same modules as before, no such line |
+| 2 | `dmesg \| grep -iE "BUG\|WARNING\|Oops\|blocked for\|detected stall"` | nothing new |
+| 3 | `dmesg \| grep "exceeds max lookup limit"` | nothing (limit is 128 since #133; many missing Qualcomm services mean no modem, no Wi-Fi) |
+| 4 | Touch for 10 minutes: typing, edges, 4 fingers, while charging, after 20 screen off/on | as good as with module #128 |
+| 5 | Sound: MP3, FLAC and **WMA** files, 10 minutes each, screen off too; video; Bluetooth; a call | no skip, right position, WMA plays |
+| 6 | Calls, mobile data on both SIMs, Wi-Fi, VPN, hotspot, GPS, both cameras, fingerprint, Netflix HD | work |
+| 7 | Battery module: `grep . /sys/class/power_supply/*/{status,temp,current_now,voltage_now}` every 10 s from 20 % to 80 % | fast charge starts, ends at 42 C and starts again after cooling; input is cut at 45 C (`xm_tbat_max_dc`, `xm_tbat_suspend_dc` in `build/battmgr/qcom_battmgr.c`). `temp` is in 0.1 C |
+| 8 | Night on battery, screen off, Wi-Fi on; `/sys/power/suspend_stats/*`, `dumpsys batterystats` before and after | the phone suspends; drain is not worse than with the installed kernel |
+| 9 | 3 restarts, then a day of normal use | no reboot, no freeze |
+
+Watch check 7 in person the first time. Unplug if `temp` passes 450 or the current does not drop by then: the fast charge rules were only run on a
+PC with simulated temperatures. Never leave a first charge on a new battery module unattended.
+
+If check 5 shows skips again, set `audio.offload.disable=1` (as #128 does) and test once more: that tells whether the
+compressed offload path is the cause.
+
+Installing is the owner's decision after days of this. `build/tools/flash-boot-a.sh` handles slot `_a` only; check
+the slot first.
+
+## Part 2: risky fixes, in this order
+
+Hashes are mainline Linux. Get one with `git fetch --depth=2 <mainline> <full hash>`; adapt it to 6.18 by hand. For
+each: look for follow-ups first (`git log --grep="Fixes: <first 8 digits>"`), build, `check-modules.py`, the QEMU tests
+in `build/tools/`, RAM boot, its own test, part 1 again.
+
+### 2.1 Deferred driver start: `e5e68000caf7`
+
+- **What:** `drivers/base/dd.c`. Two drivers that both wait for something can keep waking each other, so boot takes
+  much longer. Reported on a Qualcomm board with 6.18.63.
+- **Why not done:** it changes when every driver starts. A wrong step means no display or no storage at boot.
+- **Test:** `dmesg` time of the first `init` line and `cat /sys/kernel/debug/devices_deferred` before and after, 5 boots.
+- **Keep if** all 5 boots are complete and not slower. If boot is not slow today, the gain is small; skipping is fine.
+
+### 2.2 Storage command that times out during suspend: `01d5e237b339` together with `3a7e551ae4bc`
+
+- **What:** `ufshcd_eh_timed_out()` in `drivers/ufs/core/ufshcd.c`. When the storage chip does not answer while the phone
+  goes to sleep or wakes, error handling and power management can wait for each other and the phone freezes.
+- **Never take the first without the second:** the first alone releases a command twice.
+- **Watch out:** it removes `system_suspending` from `struct ufs_hba`. Leave the field in place, or the CRCs of the UFS
+  symbols change. Keep the `trace_android_vh_ufs_eh_timed_out()` call. Our UFS has no MCQ, so the non-MCQ branch is
+  the one that runs.
+- **Test:** 200 suspend/resume cycles (`rtcwake` or screen off with adb over Wi-Fi) while copying a 2 GB file and
+  comparing its sha256. `dmesg | grep -i ufs` must show no new error.
+- **Stop at once** on any F2FS or UFS error; go back to the installed kernel and run `fsck` through recovery, not by hand.
+
+### 2.3 Remoteproc stop errors: `9db31edf92dd`
+
+- **What:** `qcom_pas_stop()` in `drivers/remoteproc/qcom_q6v5_pas.c`: the result of the second shutdown hides an error of
+  the first, and Linux may then touch memory that is still locked (that resets the phone).
+- **Not** `0ea50486978f`: our `qcom_q6v5_request_stop()` already stops a live firmware (our own version).
+- **Test:** restart Wi-Fi firmware and modem once each, the way `patches/0169` and `0178` were tested. The phone must not
+  reset, and calls and Wi-Fi must come back within 30 s.
+
+### 2.4 Direct I/O checks: `14b007e17881`, `4b358aaac366`, `40d070cbb190`, `b0d8d56b7c93` as one set
+
+- **What:** `block/bio.c`, `lib/iov_iter.c`: memory that is not aligned for the storage chip is refused early instead of
+  going wrong later.
+- **Why not done:** an app or service that works today by luck would get an error, and encryption and dm layers are
+  involved.
+- **Test:** first `build/tools/file-test` and `f2fs-test` in QEMU. On the phone: install and update 3 apps, take 50
+  photos and a 4K video, play them, run a backup, compare checksums. Then `logcat | grep -iE "EINVAL|Invalid argument"`
+  against a log from before.
+
+### 2.5 Processor hotplug and scheduler: `c1fd8d5070db`, `bd3c45dd0128`, `0965587d00b8`, `5ff52502f88b`
+
+- **What:** races when a core is switched off, wrong I/O wait accounting, wrong choice of idle state.
+- **Why not done:** effects are speed and battery life, which QEMU cannot show. One image for each.
+- **Test:** 1000 times `echo 0 > /sys/devices/system/cpu/cpu7/online; echo 1 > ...` under load for the first two; the
+  overnight drain of part 1 for the other two. **Keep only with a measured gain** or a problem that goes away.
+- `0965587d00b8` changes `struct task_struct`; if `check-modules.py` complains, drop it.
+
+### 2.6 GPU clock: `1681fb3aef16`
+
+- **What:** `clk_gfx3d_determine_rate()` in `drivers/clk/qcom/clk-rcg2.c`. It was found on SDM660.
+- **First check whether it matters at all:** play a game and read `/sys/class/kgsl/kgsl-3d0/gpuclk`. If the clock moves
+  through its steps, our GPU does not use this path: do nothing.
+
+### Look first, take only if the problem is seen
+
+| Fix | Only if |
+|---|---|
+| `7dec5cedf7b2` UFS auto-hibernate register race | `auto_hibern8` is written while running, or UFS errors after a gear change |
+| `42bef6c1e12a` lost poison markers | an app that uses userfaultfd crashes |
+| `75231d615966` tasks missed in a cgroup walk | apps are not frozen or killed as a group |
+| `357af2197e41`, `1e0c57cf5dcd`, `9abc9d917c6e` memory release of remote processors | a crash when a firmware restarts |
+
+### Do not take
+
+- `5106dbab44fb` (USB-C status after notifications): taken back in mainline by `0dc580d4a651`.
+- `82d5c85ec288` (battery lock) and `c7c56b6ec077` (USB-C worker in suspend): already in our tree.
+- `d22343336beb`, `19f018a8a898` (watchdog in suspend): our watchdog driver does not use that code.
+- `7e0167159385`, `691e6bfc2ecd` (Bluetooth `hci_qca`): the ROM drives Bluetooth itself through `btpower.ko`.
+- `e510b597d8af`, `b3da73f09499` (UFS MCQ): this chip has no MCQ.
+- `515197fb5cf9` (conntrack helper bit): needs `b8b09dc2bf35`, which 6.18 does not have.
+
+## Reporting back
+
+For each task write into `docs/PHONE-RESULTS.md`: date, image sha256, the commit, the test with its numbers, kept or
+dropped, and what was not tested. Then commit on a branch. Never include serial numbers, IMEI, phone numbers, account
+names or Wi-Fi names; clean the logs first.

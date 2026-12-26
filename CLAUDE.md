@@ -1,0 +1,10 @@
+# Notes for Claude Code
+
+Linux 6.18 for Xiaomi redwood (SM7325). Layout and status: `README.md`. How to build: `build/BUILD.md`.
+
+- Open work that needs the phone on USB: `docs/PHONE-TASKS.md`. Read its rules before any `adb` or `fastboot` command.
+- Never write a partition without the owner's yes for that image. Test with `fastboot boot`.
+- The vendor modules are prebuilt: `uname -r` must stay `6.18.39-4k-g0ad52ee4b5df` and
+  `build/tools/check-modules.py` must print `0 would be refused`. Do not change structs that modules can see.
+- Tests without a phone, in QEMU: `build/tools/{touch-test,f2fs-test,mm-test,core-test,file-test}`.
+- A mainline fix goes in only if the commit in its `Fixes:` line is in this tree and no later commit takes it back.
