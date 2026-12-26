@@ -25,7 +25,6 @@
 #include <linux/of_fdt.h>
 #include <linux/of_device.h>
 #include <linux/mutex.h>
-#include <linux/cpu.h>
 #include <linux/spinlock.h>
 #include <trace/hooks/sched.h>
 #include <soc/qcom/dcvs.h>
@@ -1985,7 +1984,6 @@ static int memlat_mon_probe(struct platform_device *pdev)
 	struct memlat_group *memlat_grp;
 	struct memlat_mon *mon;
 	struct device_node *of_tbl_node, *of_node = dev->of_node;
-	u32 num_cpus;
 #if IS_ENABLED(CONFIG_QTI_SCMI_VENDOR_PROTOCOL)
 	int cpucp_ret = 0;
 	struct scmi_device *scmi_dev;
@@ -2012,7 +2010,6 @@ static int memlat_mon_probe(struct platform_device *pdev)
 		goto unlock_out_init;
 	}
 
-	num_cpus = cpumask_weight(&mon->cpus);
 
 	mutex_lock(&memlat_lock);
 	if (!memlat_data->sampling_inited) {

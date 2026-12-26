@@ -695,22 +695,6 @@ config REDWOOD_QFPROM
 	  Expose read-only display feature cells through the binary sysfs
 	  interface required by Xiaomi's Redwood display HAL.
 
-config REDWOOD_AUDIO_CAL
-	bool "redwood: /dev/msm_audio_cal stand-in for the QTI audio HAL"
-	help
-	  Phase-1 audio calibration char device: validates the stock
-	  audio_cal_header exactly as the 5.4 audio_calibration.c did and
-	  accepts (ignores) the payloads, so libacdbloader's
-	  acdb_loader_init_v4 completes and audio.service stops SEGV-looping
-	  at boot. Cal blocks never reach the ADSP.
-
-config REDWOOD_RTAC
-	bool "redwood: /dev/msm_rtac stand-in for the QTI audio HAL"
-	help
-	  Real-Time Audio Calibration char device stub: ioctls 'a' 207-218
-	  return 0 and the ADM/voice info ioctls copy out zeroed structs, so
-	  libacdbrtac.so finds the node instead of logging open failures.
-
 source "drivers/misc/c2port/Kconfig"
 source "drivers/misc/eeprom/Kconfig"
 source "drivers/misc/cb710/Kconfig"

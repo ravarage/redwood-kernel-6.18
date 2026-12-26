@@ -199,13 +199,6 @@ config BLK_INLINE_ENCRYPTION
 	  block layer handle encryption, so users can take
 	  advantage of inline encryption hardware if present.
 
-config REDWOOD_HWKM_KEYSLOT_TEST
-	bool "Redwood disposable HWKM keyslot test support"
-	depends on BLK_INLINE_ENCRYPTION && QCOM_REDWOOD_HWKM_V1
-	help
-	  Allow the Redwood RAM test module to exercise native keyslot
-	  programming and eviction without submitting disk I/O.
-
 config BLK_INLINE_ENCRYPTION_FALLBACK
 	bool "Enable crypto API fallback for blk-crypto"
 	depends on BLK_INLINE_ENCRYPTION

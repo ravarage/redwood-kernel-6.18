@@ -193,7 +193,6 @@ static int qti_hwkm_master_transaction(struct ice_mmio_data *mmio_data,
 	int i = 0;
 	int err = 0;
 	u32 val = 0;
-	uint32_t rsp_discard;
 
 	/* Clear CMD FIFO */
 	qti_hwkm_setb(mmio_data_ref, QTI_HWKM_MASTER_RG_BANK2_BANKN_CTL,
@@ -234,7 +233,7 @@ static int qti_hwkm_master_transaction(struct ice_mmio_data *mmio_data,
 			QTI_HWKM_MASTER_RG_BANK2_BANKN_STATUS,
 			RSP_FIFO_AVAILABLE_DATA, RSP_FIFO_AVAILABLE_DATA_MASK,
 			KM_MASTER) > 0) {
-			rsp_discard = qti_hwkm_readl(mmio_data_ref,
+			qti_hwkm_readl(mmio_data_ref,
 				QTI_HWKM_MASTER_RG_BANK2_RSP_0, KM_MASTER);
 		}
 		/* Clear RSP_FIFO_NOT_EMPTY status bit */
@@ -334,7 +333,6 @@ static int qti_hwkm_ice_transaction(struct ice_mmio_data *mmio_data,
 	int i = 0;
 	int err = 0;
 	u32 val = 0;
-	uint32_t rsp_discard;
 
 	/* Clear CMD FIFO */
 	qti_hwkm_setb(mmio_data, QTI_HWKM_ICE_RG_BANK0_BANKN_CTL,
@@ -376,7 +374,7 @@ static int qti_hwkm_ice_transaction(struct ice_mmio_data *mmio_data,
 			QTI_HWKM_ICE_RG_BANK0_BANKN_STATUS,
 			RSP_FIFO_AVAILABLE_DATA, RSP_FIFO_AVAILABLE_DATA_MASK,
 			ICEMEM_SLAVE) > 0) {
-			rsp_discard = qti_hwkm_readl(mmio_data,
+			qti_hwkm_readl(mmio_data,
 				QTI_HWKM_ICE_RG_BANK0_RSP_0, ICEMEM_SLAVE);
 		}
 		/* Clear RSP_FIFO_NOT_EMPTY status bit */

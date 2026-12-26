@@ -31,15 +31,6 @@ CONFIG_AWINIC_VIBRATOR=y
 CONFIG_REDWOOD_SOCINFO=y
 # qfprom fuse stand-in: soc:qfprom@0 for the display HAL frame-rate read
 CONFIG_REDWOOD_QFPROM=y
-# voice mixer control stubs: the QTI audio HAL SEGVs without the stock
-# "CVD Version" / Voice * / Voip * controls (see sound/soc/qcom/redwood-voice-stub.c)
-CONFIG_SND_SOC_REDWOOD_VOICE_STUB=y
-# audio calibration stand-in: /dev/msm_audio_cal for libacdbloader's init
-# (see drivers/misc/redwood-audio-cal.c)
-CONFIG_REDWOOD_AUDIO_CAL=y
-# real-time audio calibration stub: /dev/msm_rtac for libacdbrtac.so
-# (see drivers/misc/redwood-rtac.c)
-CONFIG_REDWOOD_RTAC=y
 # m4-sim item A: UIO sharedmem for the modem NV storage (rmt_storage reads
 # /sys/class/uio/uioN and mmaps /dev/uioN; stock drivers/uio/msm_sharedmem)
 CONFIG_UIO_MSM_SHAREDMEM=y

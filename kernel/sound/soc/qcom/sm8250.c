@@ -16,7 +16,6 @@
 #include "common.h"
 #include "usb_offload_utils.h"
 #include "sdw.h"
-#include "redwood-voice-stub.h"
 
 #define MI2S_BCLK_RATE		1536000
 /* redwood: PRI TDM, 2 slots x 32 bit at 48 kHz (stock lahaina.c halves tdm_max_slots) */
@@ -197,9 +196,6 @@ static int sm8250_platform_probe(struct platform_device *pdev)
 
 	card->driver_name = of_device_get_match_data(dev);
 	sm8250_add_be_ops(card);
-	/* redwood: stock voice/VoIP mixer control stubs for the QTI audio HAL */
-	if (of_device_is_compatible(dev->of_node, "xiaomi,redwood-sndcard"))
-		redwood_voice_stub_install(card);
 	return devm_snd_soc_register_card(dev, card);
 }
 

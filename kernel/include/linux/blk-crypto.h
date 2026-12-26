@@ -163,11 +163,6 @@ bool blk_crypto_config_supported_natively(struct block_device *bdev,
 bool blk_crypto_config_supported(struct block_device *bdev,
 				 const struct blk_crypto_config *cfg);
 
-#ifdef CONFIG_REDWOOD_HWKM_KEYSLOT_TEST
-int blk_crypto_redwood_test_keyslot(struct block_device *bdev,
-				   const struct blk_crypto_key *key);
-#endif
-
 int blk_crypto_derive_sw_secret(struct block_device *bdev,
 				const u8 *eph_key, size_t eph_key_size,
 				u8 sw_secret[BLK_CRYPTO_SW_SECRET_SIZE]);

@@ -1533,16 +1533,6 @@ static int ufs_qcom_icc_init(struct ufs_qcom_host *host)
 	return 0;
 }
 
-/**
- * ufs_qcom_init - bind phy with controller
- * @hba: host controller instance
- *
- * Binds PHY with controller and powers up PHY enabling clocks
- * and regulators.
- *
- * Return: -EPROBE_DEFER if binding fails, returns negative error
- * on phy power up failure and returns zero on success.
- */
 /*
  * redwood 2026-11-25: complete UFS requests in the primary (hard) IRQ handler, as the 5.4 driver did. For SDB
  * (non-MCQ) hosts 6.18 sends every interrupt to an RT IRQ thread: each completion then pays a thread wakeup and
@@ -1575,6 +1565,16 @@ static void ufs_qcom_register_intr_hook(struct ufs_hba *hba)
 		registered = true;
 }
 
+/**
+ * ufs_qcom_init - bind phy with controller
+ * @hba: host controller instance
+ *
+ * Binds PHY with controller and powers up PHY enabling clocks
+ * and regulators.
+ *
+ * Return: -EPROBE_DEFER if binding fails, returns negative error
+ * on phy power up failure and returns zero on success.
+ */
 static int ufs_qcom_init(struct ufs_hba *hba)
 {
 	int err;

@@ -464,27 +464,6 @@ bool blk_crypto_register(struct blk_crypto_profile *profile,
 }
 EXPORT_SYMBOL_GPL(blk_crypto_register);
 
-#ifdef CONFIG_REDWOOD_HWKM_KEYSLOT_TEST
-int blk_crypto_redwood_test_keyslot(struct block_device *bdev,
-				   const struct blk_crypto_key *key)
-{
-	struct blk_crypto_profile *profile = bdev_get_queue(bdev)->crypto_profile;
-	struct blk_crypto_keyslot *slot;
-	blk_status_t status;
-
-	if (!profile || !profile->num_slots ||
-	    !__blk_crypto_cfg_supported(profile, &key->crypto_cfg))
-		return -EOPNOTSUPP;
-
-	status = blk_crypto_get_keyslot(profile, key, &slot);
-	if (status != BLK_STS_OK)
-		return blk_status_to_errno(status);
-	blk_crypto_put_keyslot(slot);
-	return __blk_crypto_evict_key(profile, key);
-}
-EXPORT_SYMBOL_GPL(blk_crypto_redwood_test_keyslot);
-#endif
-
 /**
  * blk_crypto_derive_sw_secret() - Derive software secret from wrapped key
  * @bdev: a block device that supports hardware-wrapped keys

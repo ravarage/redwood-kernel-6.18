@@ -21,7 +21,6 @@
 #include <linux/cpu_pm.h>
 #include <linux/cpu.h>
 #include <linux/mutex.h>
-#include <linux/cpu.h>
 #include <linux/spinlock.h>
 #include <linux/perf_event.h>
 #include <linux/cpuidle.h>
@@ -319,7 +318,7 @@ static int __qcom_pmu_read(int cpu, u32 event_id, u64 *pmu_data, bool local)
 	return 0;
 }
 
-int __qcom_pmu_read_all(int cpu, struct qcom_pmu_data *data, bool local)
+static int __qcom_pmu_read_all(int cpu, struct qcom_pmu_data *data, bool local)
 {
 	struct cpu_data *cpu_data;
 	struct event_data *event;

@@ -77,7 +77,7 @@ int i2c_read(struct nfc_dev *dev, char *buf, size_t count)
 	/* Read data */
 
 	ret = i2c_master_recv(dev->i2c_dev.client, buf, count);
-	NFCLOG_IPC(dev, false, "%s of %d bytes, ret %d", __func__, count,
+	NFCLOG_IPC(dev, false, "%s of %zu bytes, ret %d", __func__, count,
 								ret);
 	if (ret <= 0) {
 		pr_err("%s: i2c_master_recv returned %d\n", __func__, ret);
@@ -108,7 +108,7 @@ int i2c_write(struct nfc_dev *dev, const char *buf, size_t count,
 
 	pr_debug("%s : writing %zu bytes.\n", __func__, count);
 
-	NFCLOG_IPC(dev, false, "%s sending %d B", __func__, count);
+	NFCLOG_IPC(dev, false, "%s sending %zu B", __func__, count);
 
 	for (i = 0; i < disp_len; i++)
 		NFCLOG_IPC(dev, false, " %02x", buf[i]);
@@ -127,7 +127,7 @@ int i2c_write(struct nfc_dev *dev, const char *buf, size_t count,
 	return ret;
 }
 
-ssize_t nfc_i2c_dev_read(struct file *filp, char __user *buf,
+static ssize_t nfc_i2c_dev_read(struct file *filp, char __user *buf,
 			 size_t count, loff_t *offset)
 {
 	int ret;
@@ -224,7 +224,7 @@ err:
 	return ret;
 }
 
-ssize_t nfc_i2c_dev_write(struct file *filp, const char __user *buf,
+static ssize_t nfc_i2c_dev_write(struct file *filp, const char __user *buf,
 			  size_t count, loff_t *offset)
 {
 	int ret;

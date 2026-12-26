@@ -82,6 +82,4 @@ obj-$(CONFIG_REDWOOD_ION)	+= redwood_ion.o
 obj-$(CONFIG_REDWOOD_WLAN_CTRL)	+= redwood_wlan.o
 obj-$(CONFIG_REDWOOD_SOCINFO)	+= redwood_socinfo.o
 obj-$(CONFIG_REDWOOD_QFPROM)	+= redwood_qfprom.o
-obj-$(CONFIG_REDWOOD_AUDIO_CAL)	+= redwood-audio-cal.o
-obj-$(CONFIG_REDWOOD_RTAC)	+= redwood-rtac.o
 obj-$(CONFIG_SPMI)		+= redwood_ponlog.o

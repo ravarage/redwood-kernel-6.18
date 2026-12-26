@@ -259,11 +259,6 @@ static void initcall_debug_report(struct device *dev, ktime_t calltime,
 		 (unsigned long long)ktime_us_delta(rettime, calltime));
 }
 
-/**
- * dpm_wait - Wait for a PM operation to complete.
- * @dev: Device to wait for.
- * @async: If unset, wait only if the device's power.async_suspend flag is set.
- */
 static inline bool pmring_dev_relevant(const struct device *dev)
 {
 	const struct dev_pm_ops *dpm = dev->driver ? dev->driver->pm : NULL;
@@ -280,6 +275,11 @@ static inline bool pmring_dev_relevant(const struct device *dev)
 	return !is_plat;
 }
 
+/**
+ * dpm_wait - Wait for a PM operation to complete.
+ * @dev: Device to wait for.
+ * @async: If unset, wait only if the device's power.async_suspend flag is set.
+ */
 static void dpm_wait(struct device *dev, bool async)
 {
 	if (!dev)
