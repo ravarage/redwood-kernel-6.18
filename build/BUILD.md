@@ -36,3 +36,7 @@ unchanged #118 source this way gives the same `.text` and `__versions` as the #1
 the KernelSU manager (Modules > Install, or its AnyKernel3 option). It checks phone, ROM build and the installed image,
 writes the running slot's boot, reads it back, and restores the old image if that fails. It cannot undo a kernel that
 does not start: that needs fastboot from a second device.
+
+`tools/ksu-zip/make-patch.sh` packs only the audio module: on the phone, `bootpatch` finds the old module inside whatever
+6.18.39 build is installed, swaps it, and recomputes the boot id. It stops if the audio or q6 module is a different one,
+and saves the installed kernel to Download first. Use this for builds newer than #118.
