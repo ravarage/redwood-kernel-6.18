@@ -21,6 +21,10 @@ Built from `../kernel` itself: `goodix_berlin_core.ko` and `goodix_berlin_spi.ko
 `qcom_battmgr.ko` (`drivers/power/supply/`). After a change to one of them, copy it from the out dir to
 `kernel/module/redwood/` with `llvm-objcopy --strip-debug` and build the Image again.
 
+The audio module `platform_dlkm.ko` comes from `../modules/audio-6.18`: `build-platform-dlkm.sh <out dir> <dir with the
+ROM's .ko files>`, copy the result to `kernel/module/redwood/`, build the Image again. Only the files listed under
+`platform_dlkm-y` in `modules/audio-6.18/Kbuild` go into it; the other audio modules are the ROM's.
+
 Boot image: `tools/pack-boot.py <boot image with the right ramdisk and DTB> <Image> <out.img>` changes the kernel only.
 Given the #118 kernel it reproduces the released #118 image exactly. `../kernel`'s own redwood `.dtb` is only the bring-up
 one; the full device tree is in the boot image.
@@ -30,7 +34,7 @@ one; the full device tree is in the boot image.
 inotify and guard page checks and `tools/dcvs-test/` the memory speed votes, all in QEMU. Given another Image as the last
 argument the last four also run on an older kernel to compare.
 
-Mainline fixes: #138 has 201, each listed with its mainline hash in the commit that adds it. Take a fix only if the
+Mainline fixes: #139 has 201, each listed with its mainline hash in the commit that adds it. Take a fix only if the
 commit in its `Fixes:` line is in this tree, look for later fixes or a revert of it in mainline, and run
 `check-modules.py` afterwards. Drivers that the phone loads as modules (display, GPU, sound, i2c/spi, touch, Bluetooth) do
 not change with the Image.
