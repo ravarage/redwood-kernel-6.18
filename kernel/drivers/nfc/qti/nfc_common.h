@@ -23,7 +23,6 @@
 #include <linux/uaccess.h>
 #include <linux/slab.h>
 #include <linux/regulator/consumer.h>
-/* nfcinfo.h / ipc_logging.h are QTI out-of-tree headers */
 #include "nfc_qti_compat.h"
 #include "nfc_i2c_drv.h"
 
@@ -100,23 +99,6 @@
 #define NFC_VDDIO_MIN		1650000 //in uV
 #define NFC_VDDIO_MAX		1950000 //in uV
 #define NFC_CURRENT_MAX		157000 //in uA
-
-
-#define NUM_OF_IPC_LOG_PAGES	(2)
-#define PKT_MAX_LEN		(4) // no of max bytes to print for cmd/resp
-
-#define GET_IPCLOG_MAX_PKT_LEN(c)	((c > PKT_MAX_LEN) ? PKT_MAX_LEN : c)
-
-#define NFCLOG_IPC(nfc_dev, log_to_dmesg, x...)	\
-do { \
-	ipc_log_string(nfc_dev->ipcl, x); \
-	if (log_to_dmesg) { \
-		if (nfc_dev->nfc_device) \
-			dev_err((nfc_dev->nfc_device), x); \
-		else \
-			pr_err(x); \
-	} \
-} while (0)
 
 enum ese_ioctl_request {
 	/* eSE POWER ON */
@@ -221,8 +203,6 @@ struct nfc_dev {
 	u8 *kbuf;
 
 	union nqx_uinfo nqx_info;
-
-	void *ipcl;
 
 	int (*nfc_read)(struct nfc_dev *dev,
 					char *buf, size_t count);

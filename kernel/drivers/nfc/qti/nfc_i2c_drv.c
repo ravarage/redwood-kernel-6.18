@@ -3,10 +3,6 @@
  * Copyright (c) 2015-2021, The Linux Foundation. All rights reserved.
  */
 
-#ifdef CONFIG_MACH_XIAOMI_REDWOOD
-/* dropped <linux/hwid.h>; its only use is the CONFIG_MACH_XIAOMI_REDWOOD
- * India guard below, which this kernel does not define (no hwid infrastructure here) */
-#endif
 #include "nfc_common.h"
 
 /**
@@ -70,15 +66,11 @@ static irqreturn_t i2c_irq_handler(int irq, void *dev_id)
 int i2c_read(struct nfc_dev *dev, char *buf, size_t count)
 {
 	int ret;
-	uint16_t i = 0;
-	uint16_t disp_len = GET_IPCLOG_MAX_PKT_LEN(count);
 
 	pr_debug("%s : reading %zu bytes.\n", __func__, count);
 	/* Read data */
 
 	ret = i2c_master_recv(dev->i2c_dev.client, buf, count);
-	NFCLOG_IPC(dev, false, "%s of %zu bytes, ret %d", __func__, count,
-								ret);
 	if (ret <= 0) {
 		pr_err("%s: i2c_master_recv returned %d\n", __func__, ret);
 		goto i2c_read_err;
@@ -88,9 +80,6 @@ int i2c_read(struct nfc_dev *dev, char *buf, size_t count)
 		       __func__, ret);
 		ret = -EIO;
 	}
-
-	for (i = 0; i < disp_len; i++)
-		NFCLOG_IPC(dev, false, " %02x", buf[i]);
 
 	/* delay for the slow nfc devices between susequent read  operation */
 	usleep_range(1000, 1100);
@@ -103,20 +92,11 @@ int i2c_write(struct nfc_dev *dev, const char *buf, size_t count,
 {
 	int ret = -EINVAL;
 	int retry_cnt;
-	uint16_t i = 0;
-	uint16_t disp_len = GET_IPCLOG_MAX_PKT_LEN(count);
 
 	pr_debug("%s : writing %zu bytes.\n", __func__, count);
 
-	NFCLOG_IPC(dev, false, "%s sending %zu B", __func__, count);
-
-	for (i = 0; i < disp_len; i++)
-		NFCLOG_IPC(dev, false, " %02x", buf[i]);
-
 	for (retry_cnt = 1; retry_cnt <= max_retry_cnt; retry_cnt++) {
-
 		ret = i2c_master_send(dev->i2c_dev.client, buf, count);
-		NFCLOG_IPC(dev, false, "%s ret %d", __func__, ret);
 		if (ret <= 0) {
 			pr_warn("%s: write failed, Maybe in Standby Mode - Retry(%d)\n",
 				__func__, retry_cnt);
@@ -153,10 +133,7 @@ static ssize_t nfc_i2c_dev_read(struct file *filp, char __user *buf,
 		}
 		while (1) {
 			ret = 0;
-			if (!i2c_dev->irq_enabled) {
-				i2c_dev->irq_enabled = true;
-				enable_irq(i2c_dev->client->irq);
-			}
+			i2c_enable_irq(nfc_dev);
 			if (!gpio_get_value(nfc_dev->gpio.irq)) {
 				ret = wait_event_interruptible(nfc_dev->read_wq,
 						       !i2c_dev->irq_enabled);
@@ -264,7 +241,6 @@ out:
 
 static const struct file_operations nfc_i2c_dev_fops = {
 	.owner = THIS_MODULE,
-	/* 6.18 dropped no_llseek; a NULL .llseek is not seekable */
 	.read = nfc_i2c_dev_read,
 	.write = nfc_i2c_dev_write,
 	.open = nfc_dev_open,
@@ -272,7 +248,6 @@ static const struct file_operations nfc_i2c_dev_fops = {
 	.unlocked_ioctl = nfc_dev_ioctl,
 };
 
-/* 6.18 i2c probe drops the i2c_device_id argument */
 int nfc_i2c_dev_probe(struct i2c_client *client)
 {
 	int ret = 0;
@@ -280,13 +255,6 @@ int nfc_i2c_dev_probe(struct i2c_client *client)
 	struct i2c_dev *i2c_dev = NULL;
 	struct platform_gpio nfc_gpio;
 	struct platform_ldo nfc_ldo;
-
-#ifdef CONFIG_MACH_XIAOMI_REDWOOD
-	if (get_hw_country_version() == (uint32_t)CountryIndia) {
-		pr_info("%s: NFC is unsupported on redwoodin!", __func__);
-		return -ENODEV;
-	}
-#endif
 
 	pr_debug("%s: enter\n", __func__);
 
@@ -416,7 +384,6 @@ err:
 	return ret;
 }
 
-/* 6.18 i2c remove is void */
 void nfc_i2c_dev_remove(struct i2c_client *client)
 {
 	struct nfc_dev *nfc_dev = NULL;
@@ -470,9 +437,6 @@ int nfc_i2c_dev_suspend(struct device *device)
 
 	i2c_dev = &nfc_dev->i2c_dev;
 
-	NFCLOG_IPC(nfc_dev, false, "%s: irq_enabled = %d", __func__,
-							i2c_dev->irq_enabled);
-
 	if (device_may_wakeup(&client->dev) && i2c_dev->irq_enabled) {
 		if (!enable_irq_wake(client->irq))
 			i2c_dev->irq_wake_up = true;
@@ -492,9 +456,6 @@ int nfc_i2c_dev_resume(struct device *device)
 	}
 
 	i2c_dev = &nfc_dev->i2c_dev;
-
-	NFCLOG_IPC(nfc_dev, false, "%s: irq_wake_up = %d", __func__,
-							i2c_dev->irq_wake_up);
 
 	if (device_may_wakeup(&client->dev) && i2c_dev->irq_wake_up) {
 		if (!disable_irq_wake(client->irq))

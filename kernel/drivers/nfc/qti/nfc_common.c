@@ -246,8 +246,6 @@ void nfc_misc_remove(struct nfc_dev *nfc_dev, int count)
 	cdev_del(&nfc_dev->c_dev);
 	class_destroy(nfc_dev->nfc_class);
 	unregister_chrdev_region(nfc_dev->devno, count);
-	if (nfc_dev->ipcl)
-		ipc_log_context_destroy(nfc_dev->ipcl);
 }
 
 int nfc_misc_probe(struct nfc_dev *nfc_dev,
@@ -262,7 +260,6 @@ int nfc_misc_probe(struct nfc_dev *nfc_dev,
 			__func__, ret);
 		return ret;
 	}
-	/* 6.18 class_create() drops the owner argument */
 	nfc_dev->nfc_class = class_create(classname);
 	if (IS_ERR(nfc_dev->nfc_class)) {
 		ret = PTR_ERR(nfc_dev->nfc_class);
@@ -290,9 +287,6 @@ int nfc_misc_probe(struct nfc_dev *nfc_dev,
 		unregister_chrdev_region(nfc_dev->devno, count);
 		return ret;
 	}
-
-	nfc_dev->ipcl = ipc_log_context_create(NUM_OF_IPC_LOG_PAGES,
-						dev_name(nfc_dev->nfc_device), 0);
 
 	nfc_dev->kbuflen = MAX_BUFFER_SIZE;
 	nfc_dev->kbuf = kzalloc(MAX_BUFFER_SIZE, GFP_KERNEL | GFP_DMA);
@@ -438,13 +432,15 @@ static int nfc_ese_pwr(struct nfc_dev *nfc_dev, unsigned long arg)
 		// set default value for status as failure
 		nfc_dev->cold_reset.status = -EIO;
 
+		/* The response can arrive before the send returns */
+		nfc_dev->cold_reset.rsp_pending = true;
+
 		ret = send_cold_reset_cmd(nfc_dev);
 		if (ret <= 0) {
 			pr_err("failed to send cold reset command\n");
+			nfc_dev->cold_reset.rsp_pending = false;
 			return nfc_dev->cold_reset.status;
 		}
-
-		nfc_dev->cold_reset.rsp_pending = true;
 
 		// check if NFC is enabled
 		if (nfc_dev->cold_reset.is_nfc_enabled) {
@@ -732,8 +728,6 @@ int nfcc_hw_check(struct nfc_dev *nfc_dev)
 	char *nci_reset_ntf = NULL;
 	char *nci_get_version_cmd = NULL;
 	char *nci_get_version_rsp = NULL;
-
-	NFCLOG_IPC(nfc_dev, false, "%s", __func__);
 
 	nci_reset_cmd = kzalloc(NCI_RESET_CMD_LEN + 1, GFP_DMA | GFP_KERNEL);
 	if (!nci_reset_cmd)
