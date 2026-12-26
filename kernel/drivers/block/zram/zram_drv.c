@@ -2003,6 +2003,10 @@ static int __comp_algorithm_store(struct zram *zram, u32 prio, const char *buf)
 	if (sz > 0 && compressor[sz - 1] == '\n')
 		compressor[sz - 1] = 0x00;
 
+	/*
+	 * redwood: lz4 stays the primary algorithm even when userspace selects
+	 * zstd. Recompression can still use zstd.
+	 */
 	if (IS_ENABLED(CONFIG_ZRAM_DEF_COMP_LZ4) &&
 	    prio == ZRAM_PRIMARY_COMP && !strcmp(compressor, "zstd")) {
 		kfree(compressor);
