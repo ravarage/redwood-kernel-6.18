@@ -1333,6 +1333,7 @@ static int ath11k_ahb_probe(struct platform_device *pdev)
 
 	ab->hif.ops = hif_ops;
 	ab->lp_rails = ath11k_ahb_lp_rails;
+	memset(rw_reg, 0, sizeof(rw_reg));	/* devm handles of an earlier bind */
 	ab->pdev = pdev;
 	ab->hw_rev = hw_rev;
 	ab->fw_mode = ATH11K_FIRMWARE_MODE_NORMAL;

@@ -905,8 +905,10 @@ int ath11k_reg_handle_chan_list(struct ath11k_base *ab,
 		/* Redwood: the planned WPSS cold boot of the low-power mode keeps the
 		 * default regd; the country code is sent again after the restart.
 		 */
-		if (ab->lowpower_restarting)
+		if (ab->lowpower_restarting) {
+			ath11k_reg_reset_info(reg_info);
 			return 0;
+		}
 		goto retfail;
 	}
 	spin_unlock_bh(&ab->base_lock);
