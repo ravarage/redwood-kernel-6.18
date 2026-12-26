@@ -651,6 +651,19 @@ static void erofs_set_sysfs_name(struct super_block *sb)
 		super_set_sysfs_name_id(sb);
 }
 
+static struct inode *erofs_iget_internal(struct super_block *sb, erofs_nid_t nid)
+{
+	struct inode *inode = erofs_iget(sb, nid);
+
+	if (!IS_ERR_OR_NULL(inode) && !S_ISREG(inode->i_mode)) {
+		erofs_err(sb, "invalid internal inode mode %o @ nid %llu",
+			  inode->i_mode, nid);
+		iput(inode);
+		return ERR_PTR(-EFSCORRUPTED);
+	}
+	return inode;
+}
+
 static int erofs_fc_fill_super(struct super_block *sb, struct fs_context *fc)
 {
 	struct inode *inode;
@@ -746,13 +759,13 @@ static int erofs_fc_fill_super(struct super_block *sb, struct fs_context *fc)
 		return err;
 
 	if (erofs_sb_has_fragments(sbi) && sbi->packed_nid) {
-		inode = erofs_iget(sb, sbi->packed_nid);
+		inode = erofs_iget_internal(sb, sbi->packed_nid);
 		if (IS_ERR(inode))
 			return PTR_ERR(inode);
 		sbi->packed_inode = inode;
 	}
 	if (erofs_sb_has_metabox(sbi)) {
-		inode = erofs_iget(sb, sbi->metabox_nid);
+		inode = erofs_iget_internal(sb, sbi->metabox_nid);
 		if (IS_ERR(inode))
 			return PTR_ERR(inode);
 		sbi->metabox_inode = inode;

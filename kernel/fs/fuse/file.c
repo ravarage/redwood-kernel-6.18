@@ -997,6 +997,13 @@ static void fuse_send_readpages(struct fuse_io_args *ia, struct file *file,
 	fuse_readpages_end(fm, &ap->args, err);
 }
 
+/* Is @index in the async part, the last ra->async_size pages, of the window? */
+static bool fuse_ra_is_async(const struct file_ra_state *ra, pgoff_t index)
+{
+	return ra->async_size && index < ra->start + ra->size &&
+		index >= ra->start + ra->size - ra->async_size;
+}
+
 static void fuse_readahead(struct readahead_control *rac)
 {
 	struct inode *inode = rac->mapping->host;
@@ -1048,7 +1055,7 @@ static void fuse_readahead(struct readahead_control *rac)
 			break;
 
 		if (fc->num_background >= fc->congestion_threshold &&
-		    rac->ra->async_size >= readahead_count(rac))
+		    fuse_ra_is_async(rac->ra, readahead_index(rac)))
 			/*
 			 * Congested and only async pages left, so skip the
 			 * rest.
@@ -2072,6 +2079,16 @@ static void fuse_writepage_end(struct fuse_mount *fm, struct fuse_args *args,
 	struct fuse_inode *fi = get_fuse_inode(inode);
 	struct fuse_conn *fc = get_fuse_conn(inode);
 
+	/*
+	 * A short write cannot be reported to the caller here: the write(2)
+	 * that dirtied these folios has already returned and nothing will
+	 * resend the tail.  Record the error on the mapping instead, so that
+	 * fsync(2) reports the loss.  Compare against the size actually sent,
+	 * which fuse_send_writepage() may have cropped to i_size.
+	 */
+	if (!error && wpa->ia.write.out.size != wpa->ia.write.in.size)
+		error = -EIO;
+
 	mapping_set_error(inode->i_mapping, error);
 	/*
 	 * A writeback finished and this might have updated mtime/ctime on
@@ -2440,6 +2457,9 @@ static vm_fault_t fuse_page_mkwrite(struct vm_fault *vmf)
 {
 	struct folio *folio = page_folio(vmf->page);
 	struct inode *inode = file_inode(vmf->vma->vm_file);
+
+	if (fuse_is_bad(inode))
+		return VM_FAULT_SIGBUS;
 
 	file_update_time(vmf->vma->vm_file);
 	folio_lock(folio);
