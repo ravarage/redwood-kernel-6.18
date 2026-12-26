@@ -1,5 +1,18 @@
 #!/bin/bash
+# build-old.sh <110|111|113|115|117|118>: how the Images before #119 were built on the original machine (its paths).
+# These builds differ only in the touch module they embed. For the current kernel use build-image.sh.
 set -euo pipefail
+NO=${1:-}
+case "$NO" in
+110) GOODIX_KO=touch-edge-20261215/goodix-edge2-s.ko ;;
+111) GOODIX_KO=touch-edge-20261215/goodix-jump-s.ko ;;
+113) GOODIX_KO=touch-reset-20261215/goodix-burst-s.ko ;;
+115) GOODIX_KO=touch-cfg-20261215/goodix-cfg-s.ko ;;
+117) GOODIX_KO=touch117-20261216/goodix-117.ko ;;
+118) GOODIX_KO=touch117-20261216/goodix-118.ko ;;
+*) sed -n '2,3s/^# //p' "$0"; exit 1 ;;
+esac
+GOODIX_KO=/home/rava/kernal/out/$GOODIX_KO
 . /home/rava/kernal/tools/toolchain-clang-23.1.5/env.sh
 
 R=/home/rava/kernal/out/ufs-active-phy-20261201/recovery-src
@@ -117,7 +130,7 @@ cp "$GSIM_KO" kernel/module/redwood_gsim.ko
 cp "$PLAT_KO" kernel/module/redwood_platform_dlkm.ko
 cp "$Q6_KO" kernel/module/redwood_q6_dlkm.ko
 
-cp "/home/rava/kernal/out/touch-edge-20261215/goodix-jump-s.ko" kernel/module/redwood_goodix_berlin_core.ko
+cp "$GOODIX_KO" kernel/module/redwood_goodix_berlin_core.ko
 cp "/home/rava/kernal/out/goodix-powercycle-20261209/goodix-spi-embedded.ko" kernel/module/redwood_goodix_berlin_spi.ko
 python3 - <<'PATCH'
 from pathlib import Path
@@ -210,17 +223,17 @@ with Path('kernel/module/redwood_kgsl_blob.S').open('a') as f:
     f.write('\n\t.balign 8\n\t.globl redwood_camera_blob\nredwood_camera_blob:\n\t.incbin "redwood_camera.ko"\n\t.globl redwood_camera_blob_end\nredwood_camera_blob_end:\n')
 CAM
 
-KBUILD_BUILD_VERSION=111 make ARCH=arm64 LLVM=1 BINDGEN=/home/rava/aosp/out/host/linux-x86/bin/bindgen LOCALVERSION="" \
+KBUILD_BUILD_VERSION=$NO make ARCH=arm64 LLVM=1 BINDGEN=/home/rava/aosp/out/host/linux-x86/bin/bindgen LOCALVERSION="" \
     -C . O="$W/build" -j16 Image > "/home/rava/kernal/out/resume-fixes-20261211/build-image.log" 2>&1
 
-cp "$W/build/arch/arm64/boot/Image" "/home/rava/kernal/out/resume-fixes-20261211/Image-111"
+cp "$W/build/arch/arm64/boot/Image" "/home/rava/kernal/out/resume-fixes-20261211/Image-$NO"
 
 H=/home/rava/kernal/out/track123-20261203/hz300-audit
 echo "release=$(cat "$W/build/include/config/kernel.release")"
 echo "config_diff=$(diff -q <(grep -v '^#' "$H/.config") <(grep -v '^#' "$W/build/.config") >/dev/null && echo same || echo DIFF)"
 python3 - <<PY
 from pathlib import Path
-img = Path("/home/rava/kernal/out/resume-fixes-20261211/Image-111").read_bytes()
+img = Path("/home/rava/kernal/out/resume-fixes-20261211/Image-$NO").read_bytes()
 assert b"msm_venc_clamp_rate_q16" in img, "vidc without the encoder clamp (lost in #53-#85)"
 blobs = [
     ("qcedev", "$QCE_KO"),
