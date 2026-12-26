@@ -5,6 +5,7 @@
  * module, the clock with its alarm, the temperature alarm, the power and volume down keys and the battery current limiter, whose limits go to a cooling device here).
  * /proc/periph shows what the chips saw. "nfc mute=<0|1>" written to it makes the NFC chip stop answering,
  * "flash <n> <on ms> <off ms>" acts as the camera on flash switch 0: n=2 sets the times, 1 fires, 0 switches off,
+ * "adc <ms>" sets how long the voltage converter takes; channel n of PMIC s reads as 0x400 * s + 0x40 * n,
  * "temp <state>" sets the state of the temperature alarm (0 to 7),
  * "keys <n>" sets the keys that are held (128 power, 64 volume down), "bcl <levels>" sets the levels the battery has crossed (bit 0 to 2).
  */
@@ -24,7 +25,7 @@
 #include <linux/thermal.h>
 #include <linux/unaligned.h>
 
-enum { HAP_IRQ, NFC_IRQ, NFC_VEN, NFC_FIRM, NFC_CLK, BCL_IRQ, PWR_IRQ = 9, RESIN_IRQ, TEMP_IRQ, RTC_IRQ, NR_LINES = 16 };
+enum { HAP_IRQ, NFC_IRQ, NFC_VEN, NFC_FIRM, NFC_CLK, BCL_IRQ, PWR_IRQ = 9, RESIN_IRQ, TEMP_IRQ, RTC_IRQ, ADC_IRQ, NR_LINES = 16 };
 
 static DEFINE_RAW_SPINLOCK(lock);	/* everything below */
 static unsigned long level, enabled, latched, high_level, falling, rising;
@@ -180,8 +181,10 @@ static u32 starts, stops, last_ms, rtp_bytes, rtp_sum;
 static struct hrtimer hap_timer;
 static u8 pmic[65536];
 static u64 rtc_start;
-static unsigned int alarms;
+static unsigned int alarms, adc_ms;
+static ktime_t adc_end;
 static void rtc_run(void);
+static void adc_run(void);
 
 static u8 hap_line(void)
 {
@@ -233,6 +236,7 @@ static enum hrtimer_restart hap_tick(struct hrtimer *t)
 	raw_spin_lock_irqsave(&lock, flags);
 	hap_run();
 	rtc_run();
+	adc_run();
 	raw_spin_unlock_irqrestore(&lock, flags);
 	hrtimer_forward_now(t, ms_to_ktime(2));
 	return HRTIMER_RESTART;
@@ -328,6 +332,18 @@ static void rtc_run(void)
 	}
 }
 
+/* The result register keeps the last value until the next conversion is done. */
+static void adc_run(void)
+{
+	if (!adc_end || ktime_before(ktime_get(), adc_end))
+		return;
+	adc_end = 0;
+	put_unaligned_le16(0x400 * (pmic[0x3140] & 7) + 0x40 * pmic[0x3144], pmic + 0x3150);
+	pmic[0x3108] = 1;
+	line_set(ADC_IRQ, 1);
+	line_set(ADC_IRQ, 0);
+}
+
 static int pmic_read(struct spmi_controller *c, u8 op, u8 sid, u16 a, u8 *b, size_t n)
 {
 	guard(raw_spinlock_irqsave)(&lock);
@@ -344,6 +360,10 @@ static int pmic_write(struct spmi_controller *c, u8 op, u8 sid, u16 a, const u8 
 		if (*b & 1)
 			line_set(RTC_IRQ, 0);
 		pmic[a] = 0;
+	}
+	if (a == 0x3147 && (*b & 0x80)) {
+		pmic[0x3108] = 2;
+		adc_end = ktime_add_us(ktime_get(), adc_ms * 1000 + 300);
 	}
 	return 0;
 }
@@ -395,6 +415,8 @@ static ssize_t periph_write(struct file *file, const char __user *u, size_t n, l
 		raw_spin_unlock_irq(&lock);
 		return n;
 	}
+	if (sscanf(b, "adc %u", &adc_ms) == 1)
+		return n;
 	if (sscanf(b, "temp %d", &v) == 1) {
 		raw_spin_lock_irq(&lock);
 		pmic[0xa08] = v << 4;

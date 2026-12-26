@@ -271,6 +271,24 @@ static void rebind(void)
 	}
 }
 
+/* A slow conversion gives the right value or an error, never the value of the channel before it. */
+static void adc(void)
+{
+	static const char *n[] = { "in_voltage_vref_input", "in_temp_quiet_input", "in_temp_skin_input", "in_temp_gpio_input" };
+	static const char *speed[] = { "adc 0", "adc 9", "adc 15", "adc 100", "adc 900", "adc 0" };
+	char p[80], b[64]; int i, j, r, ok[4];
+
+	for (j = 0; j < 6; j++) {
+		want("adc", put("/proc/periph", speed[j]), 0);
+		for (i = 0; i < 4; i++) {
+			snprintf(p, 80, "/sys/bus/iio/devices/iio:device0/%s", n[i]); r = get(p, b, 64);
+			if (!j) { ok[i] = atoi(b); say("ST %s %d %s\n", n[i], r, b); range("adc read", r, 1, 64); if (i) range("adc channels differ", ok[i] != ok[i - 1], 1, 1); }
+			else if (j == 4) { if (r > 0) want("adc without an answer", atoi(b), -1); msleep(1000); }
+			else { range(speed[j], r, 1, 64); want(speed[j], atoi(b), ok[i]); }
+		}
+	}
+}
+
 int main(void)
 {
 	int f;
@@ -279,7 +297,7 @@ int main(void)
 	k = open("/dev/kmsg", O_WRONLY); if (k < 0) k = 1;
 	f = open("/periph_fake.ko", O_RDONLY); want("module", syscall(__NR_finit_module, f, "", 0) < 0 ? -errno : 0, 0); close(f);
 	msleep(3000);
-	say("ST keys\n"); power_key(); say("ST clock\n"); rtc(); say("ST temperature\n"); hot(); say("ST battery\n"); battery(); say("ST flash\n"); flash(); say("ST nfc\n"); nfc(); say("ST haptics\n"); haptics(); close(ev);
+	say("ST keys\n"); power_key(); say("ST clock\n"); rtc(); say("ST temperature\n"); hot(); say("ST voltages\n"); adc(); say("ST battery\n"); battery(); say("ST flash\n"); flash(); say("ST nfc\n"); nfc(); say("ST haptics\n"); haptics(); close(ev);
 	say("ST rebind\n"); rebind(); nfc(); haptics(); look(); say("ST %s\n", st);
 	say("ST END bad=%d\n", nbad); sleep(1); reboot(LINUX_REBOOT_CMD_POWER_OFF); return 0;
 }

@@ -167,6 +167,21 @@
 					interrupts = <12 1>;
 				};
 
+				adc@3100 {
+					compatible = "qcom,spmi-adc7";
+					reg = <0x3100>;
+					#address-cells = <1>;
+					#size-cells = <0>;
+					#io-channel-cells = <1>;
+					interrupt-parent = <&fgpio>;
+					interrupts = <13 1>;
+
+					channel@101 { reg = <0x101>; label = "vref"; qcom,pre-scaling = <1 1>; };
+					channel@144 { reg = <0x144>; label = "quiet"; qcom,ratiometric; qcom,hw-settle-time = <200>; qcom,pre-scaling = <1 1>; };
+					channel@146 { reg = <0x146>; label = "skin"; qcom,ratiometric; qcom,hw-settle-time = <200>; qcom,pre-scaling = <1 1>; };
+					channel@34b { reg = <0x34b>; label = "gpio"; qcom,ratiometric; qcom,hw-settle-time = <200>; qcom,pre-scaling = <1 1>; };
+				};
+
 				ptemp: temp-alarm@a00 {
 					compatible = "qcom,spmi-temp-alarm";
 					reg = <0xa00>;

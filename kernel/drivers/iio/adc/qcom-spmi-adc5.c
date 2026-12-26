@@ -87,7 +87,7 @@
 /* For PMIC7 */
 #define ADC_APP_SID				0x40
 #define ADC_APP_SID_MASK			GENMASK(3, 0)
-#define ADC7_CONV_TIMEOUT			msecs_to_jiffies(10)
+#define ADC7_CONV_TIMEOUT			msecs_to_jiffies(500)
 
 enum adc5_cal_method {
 	ADC5_NO_CAL = 0,
@@ -369,7 +369,11 @@ static int adc7_do_conversion(struct adc5_chip *adc,
 	}
 
 	/* No support for polling mode at present */
-	wait_for_completion_timeout(&adc->complete, ADC7_CONV_TIMEOUT);
+	if (!wait_for_completion_timeout(&adc->complete, ADC7_CONV_TIMEOUT)) {
+		/* the data registers still hold the result of another channel */
+		ret = -ETIMEDOUT;
+		goto unlock;
+	}
 
 	ret = adc5_read(adc, ADC5_USR_STATUS1, &status, 1);
 	if (ret)
