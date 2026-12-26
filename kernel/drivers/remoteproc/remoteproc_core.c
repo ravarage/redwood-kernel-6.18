@@ -1928,6 +1928,7 @@ int rproc_boot(struct rproc *rproc)
 {
 	const struct firmware *firmware_p;
 	struct device *dev;
+	bool held;
 	int ret;
 
 	if (!rproc) {
@@ -1949,8 +1950,12 @@ int rproc_boot(struct rproc *rproc)
 		goto unlock_mutex;
 	}
 
-	/* skip the boot or attach process if rproc is already powered up */
-	if (atomic_inc_return(&rproc->power) > 1) {
+	/*
+	 * Skip the boot or attach process if rproc is already powered up. It
+	 * can be off with references held if a recovery failed: start it again.
+	 */
+	held = atomic_inc_return(&rproc->power) > 1;
+	if (held && rproc->state != RPROC_OFFLINE) {
 		ret = 0;
 		goto unlock_mutex;
 	}
@@ -1969,7 +1974,11 @@ int rproc_boot(struct rproc *rproc)
 			goto downref_rproc;
 		}
 
-		ret = rproc_fw_boot(rproc, firmware_p);
+		/* the resources of the first boot are still there if it is held */
+		if (held)
+			ret = rproc_start(rproc, firmware_p);
+		else
+			ret = rproc_fw_boot(rproc, firmware_p);
 
 		release_firmware(firmware_p);
 	}
@@ -1986,16 +1995,19 @@ EXPORT_SYMBOL(rproc_boot);
 static int __rproc_shutdown(struct rproc *rproc, bool force)
 {
 	struct device *dev = &rproc->dev;
-	bool crashed;
-	int ret;
+	bool crashed, offline;
+	int ret = 0;
 
-	ret = mutex_lock_interruptible(&rproc->lock);
-	if (ret) {
-		dev_err(dev, "can't lock rproc %s: %d\n", rproc->name, ret);
-		return ret;
-	}
+	/*
+	 * Not interruptible: this also runs when a file is closed or a driver
+	 * is removed, where nobody can call it again to drop the reference.
+	 */
+	mutex_lock(&rproc->lock);
 
-	if (rproc->state != RPROC_RUNNING &&
+	/* a recovery that failed leaves it off, with the references still held */
+	offline = rproc->state == RPROC_OFFLINE && atomic_read(&rproc->power) > 0;
+	if (!offline &&
+	    rproc->state != RPROC_RUNNING &&
 	    rproc->state != RPROC_ATTACHED &&
 	    rproc->state != RPROC_CRASHED) {
 		ret = -EINVAL;
@@ -2008,10 +2020,12 @@ static int __rproc_shutdown(struct rproc *rproc, bool force)
 		goto out;
 	}
 
-	ret = rproc_stop(rproc, crashed);
-	if (ret) {
-		atomic_inc(&rproc->power);
-		goto out;
+	if (!offline) {
+		ret = rproc_stop(rproc, crashed);
+		if (ret) {
+			atomic_inc(&rproc->power);
+			goto out;
+		}
 	}
 
 	/* clean up all acquired resources */

@@ -1,0 +1,2 @@
+obj-m := rproc_fake.o qcom_msm_subsys.o
+ccflags-y := -I$(srctree)/drivers/remoteproc
