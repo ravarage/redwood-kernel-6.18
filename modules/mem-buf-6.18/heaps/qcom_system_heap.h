@@ -9,6 +9,7 @@
 
 #include <linux/dma-heap.h>
 #include <linux/err.h>
+#include <linux/mm.h>
 #include "qcom_sg_ops.h"
 #include "qcom_dynamic_page_pool.h"
 
@@ -16,6 +17,15 @@ struct qcom_system_heap {
 	int uncached;
 	struct dynamic_page_pool **pool_list;
 };
+
+/*
+ * No buffer is that large. Without the limit, which ION had too, one wrong
+ * length takes all memory and the OOM killer ends every process for it.
+ */
+static inline bool qcom_system_heap_too_big(unsigned long len)
+{
+	return len >> PAGE_SHIFT > totalram_pages() / 2;
+}
 
 void qcom_system_heap_create(const char *name, const char *system_alias, bool uncached);
 void qcom_system_heap_free(struct qcom_sg_buffer *buffer);

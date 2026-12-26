@@ -297,6 +297,9 @@ static struct dma_buf *system_heap_allocate(struct dma_heap *heap,
 	int nents;
 	bool alloc_reclaim = false;
 
+	if (qcom_system_heap_too_big(len))
+		return ERR_PTR(-ENOMEM);
+
 	buffer = kzalloc(sizeof(*buffer), GFP_KERNEL);
 	if (!buffer)
 		return ERR_PTR(-ENOMEM);
