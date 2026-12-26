@@ -280,7 +280,6 @@ bool scsi_cmd_allowed(unsigned char *cmd, bool open_for_write)
 	if (redwood_block_scsi_passthrough)
 		return false;
 
-
 	/* root can do any command. */
 	if (capable(CAP_SYS_RAWIO))
 		return true;

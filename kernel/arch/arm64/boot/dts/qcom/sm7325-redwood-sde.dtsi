@@ -385,12 +385,12 @@
 			qcom,mdss-dsi-panel-peak-brightness = <0x401640>;
 			qcom,mdss-dsi-panel-blackness-level = <0xc9e>;
 			/*
-			 * 2026-11-07 (boot59-63): the 120 -> 60 Hz dynamic-fps switch (immediate VFP porch update) floods
+			 * the 120 -> 60 Hz dynamic-fps switch (immediate VFP porch update) floods
 			 * DSI FIFO overflow/underflow on 6.18 and the owner sees glitches; boot59 (no switch) had 0 errors.
 			 * Offer 120 Hz only until the DFPS path of the SDE port is fixed. Stock: <0x78 0x3c>.
 			 */
 #ifdef REDWOOD_DFPS
-			/* DFPS=1 (2026-11-15): dynamic fps as stock/Neo. Still floods DSI FIFO overflow on the automatic
+			/* DFPS=1: dynamic fps as stock/Neo. Still floods DSI FIFO overflow on the automatic
 			 * 120->60 switch (boot167 5031 lines at 122-133 s, boot172 3187) even with the dfps-commands below. */
 			qcom,mdss-dsi-pan-enable-dynamic-fps;
 			qcom,mdss-dsi-pan-fps-update = "dfps_immediate_porch_mode_vfp";
@@ -445,7 +445,7 @@
 					qcom,mdss-dsc-bit-per-component = <0x0a>;
 					qcom,mdss-dsc-bit-per-pixel = <0x08>;
 					qcom,mdss-dsc-block-prediction-enable;
-					/* 2026-11-15: ABL drives the 10 bpc DSC link as RGB888; without this the kernel resizes it for
+					/* ABL drives the 10 bpc DSC link as RGB888; without this the kernel resizes it for
 					 * RGB101010 on the first fps change and the DSI FIFO overflows (Neo 7aecb6ce5df8, same in suvojeet) */
 					qcom,mdss-dsc-rgb888-link;
 					mi,mdss-dsc-panel-id = <0x4d3230 0x360200>;
@@ -470,7 +470,7 @@
 					qcom,mdss-dsi-panel-phy-timings = [00 1d 07 07 17 16 07 07 08 02 04 00 19 0c];
 					qcom,display-topology = <0x01 0x01 0x01>;
 					qcom,default-topology-index = <0x00>;
-					/* 2026-11-15: CLO form of the mi,mdss-dsi-fps-*-gamma-command above (only Xiaomi 5.4 code reads
+					/* CLO form of the mi,mdss-dsi-fps-*-gamma-command above (only Xiaomi 5.4 code reads
 					 * those): the panel needs its 0x2F mode command on a 120<->60 switch, else the porch-only DFPS
 					 * update glitches (boot59-63). From Neo dsi-panel-m20-*-dsc-vid.dtsi (same in the suvojeet 6.18 DT). */
 					qcom,mdss-dsi-dfps-commands {
@@ -528,12 +528,12 @@
 			qcom,mdss-dsi-panel-peak-brightness = <0x401640>;
 			qcom,mdss-dsi-panel-blackness-level = <0xc9e>;
 			/*
-			 * 2026-11-07 (boot59-63): the 120 -> 60 Hz dynamic-fps switch (immediate VFP porch update) floods
+			 * the 120 -> 60 Hz dynamic-fps switch (immediate VFP porch update) floods
 			 * DSI FIFO overflow/underflow on 6.18 and the owner sees glitches; boot59 (no switch) had 0 errors.
 			 * Offer 120 Hz only until the DFPS path of the SDE port is fixed. Stock: <0x78 0x3c>.
 			 */
 #ifdef REDWOOD_DFPS
-			/* DFPS=1 (2026-11-15): dynamic fps as stock/Neo. Still floods DSI FIFO overflow on the automatic
+			/* DFPS=1: dynamic fps as stock/Neo. Still floods DSI FIFO overflow on the automatic
 			 * 120->60 switch (boot167 5031 lines at 122-133 s, boot172 3187) even with the dfps-commands below. */
 			qcom,mdss-dsi-pan-enable-dynamic-fps;
 			qcom,mdss-dsi-pan-fps-update = "dfps_immediate_porch_mode_vfp";
@@ -587,7 +587,7 @@
 					qcom,mdss-dsc-bit-per-component = <0x0a>;
 					qcom,mdss-dsc-bit-per-pixel = <0x08>;
 					qcom,mdss-dsc-block-prediction-enable;
-					/* 2026-11-15: ABL drives the 10 bpc DSC link as RGB888; without this the kernel resizes it for
+					/* ABL drives the 10 bpc DSC link as RGB888; without this the kernel resizes it for
 					 * RGB101010 on the first fps change and the DSI FIFO overflows (Neo 7aecb6ce5df8, same in suvojeet) */
 					qcom,mdss-dsc-rgb888-link;
 					mi,mdss-dsc-panel-id = "", "M20", "B\r";
@@ -610,7 +610,7 @@
 					qcom,mdss-dsi-panel-phy-timings = [00 1d 07 07 17 16 07 07 08 02 04 00 19 0c];
 					qcom,display-topology = <0x01 0x01 0x01>;
 					qcom,default-topology-index = <0x00>;
-					/* 2026-11-15: CLO form of the mi,mdss-dsi-fps-*-gamma-command above (only Xiaomi 5.4 code reads
+					/* CLO form of the mi,mdss-dsi-fps-*-gamma-command above (only Xiaomi 5.4 code reads
 					 * those): the panel needs its 0x6C mode command on a 120<->60 switch, else the porch-only DFPS
 					 * update glitches (boot59-63). From Neo dsi-panel-m20-*-dsc-vid.dtsi (same in the suvojeet 6.18 DT). */
 					qcom,mdss-dsi-dfps-commands {

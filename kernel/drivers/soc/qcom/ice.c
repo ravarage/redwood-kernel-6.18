@@ -22,9 +22,9 @@
 
 #include <soc/qcom/ice.h>
 
-#define AES_256_XTS_KEY_SIZE			64   /* for raw keys only */
 #include "hwkm_v1.h"
 
+#define AES_256_XTS_KEY_SIZE			64   /* for raw keys only */
 #define QCOM_ICE_HWKM_WRAPPED_KEY_SIZE		100  /* assuming HWKM v2 */
 
 /* QCOM ICE registers */

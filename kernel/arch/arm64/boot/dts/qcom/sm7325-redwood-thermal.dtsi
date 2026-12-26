@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 /*
- * redwood 6.18 (2026-11-13, THERMAL=1 in tools/build-redwood-m4.sh; not runtime-tested):
+ * redwood 6.18:
  * PMIC ADC (qcom,spmi-adc7), ADC thermal monitor and the three PMIC temp alarms. The board dts has kept
  * pmk8350_vadc and the temp alarms disabled since milestone 1 ("unneeded subsystems") and the ADC drivers
  * were never configured, so none of the board thermistors existed on 6.18 (only TSENS + battery).

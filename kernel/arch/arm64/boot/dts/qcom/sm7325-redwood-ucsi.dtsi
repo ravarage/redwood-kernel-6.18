@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 /*
- * redwood 6.18 (2026-11-13, UCSI=1 in tools/build-redwood-m4.sh; not runtime-tested):
+ * redwood 6.18:
  * USB-C connector on pmic-glink + dwc3 role switch, as sm7325-nothing-spacewar (same SoC, USB 2.0 only).
  * Since m1 the port was dr_mode = "peripheral" with no connector and CONFIG_UCSI_PMIC_GLINK off ("could
  * switch the USB role and drop adb"), so the kernel cannot see a cable unplug: VBUS-valid stays forced,
@@ -34,7 +34,7 @@
 &usb_1 {
 	dr_mode = "otg";
 	usb-role-switch;
-	/* 2026-11-15 boot181: with UCSI loaded (insmod ucsi_glink.ko at 8.9 s) USB vanished from the PC (no adb, no
+	/* with UCSI loaded (insmod ucsi_glink.ko at 8.9 s) USB vanished from the PC (no adb, no
 	 * fastboot) until the 360 s restart. Start in device mode so the test harness keeps adb while UCSI settles. */
 	role-switch-default-mode = "peripheral";
 };

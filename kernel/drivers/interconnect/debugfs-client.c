@@ -13,8 +13,8 @@
  * configuration option for this feature.
  * People who want to use this will need to modify the source code directly.
  *
- * redwood: off, as upstream. ACK defines it, but debugfs strings are read-only
- * since 6.18.x, so src_node/dst_node only gave two warnings on every boot.
+ * The Android tree turns it on, but debugfs strings are read-only now, so
+ * src_node and dst_node would only warn on every boot. Keep it off as upstream.
  */
 #undef INTERCONNECT_ALLOW_WRITE_DEBUGFS
 

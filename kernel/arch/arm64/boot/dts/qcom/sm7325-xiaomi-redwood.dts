@@ -89,7 +89,7 @@
 		status = "okay";
 	};
 
-	/* daily (2026-11-23): reboot reasons for ABL (bootloader/recovery) in PMK8350 SDAM 0x7100+0x48, as on stock 5.4;
+	/* reboot reasons for ABL (bootloader/recovery) in PMK8350 SDAM 0x7100+0x48, as on stock 5.4;
 	 * was disabled for milestone 1 (no PMIC writes). `adb reboot bootloader` booted Android instead of fastboot. */
 	reboot-mode {
 		status = "okay";
@@ -111,18 +111,18 @@
 		/* ABL adds the production boot image command line. */
 		bootargs = "";
 #elif defined(REDWOOD_SMMU_FAULT) && defined(REDWOOD_PD_STRICT) && defined(REDWOOD_CLK_STRICT)
-		/* CLK_STRICT=1 (2026-11-17): also no clk_ignore_unused (unused clocks off at late init, as the other
+		/* CLK_STRICT=1: also no clk_ignore_unused (unused clocks off at late init, as the other
 		 * developer's daily 6.18); candidate blocker for CX/AOSS collapse (boot108) */
 		bootargs = "panic=10 loglevel=8 ignore_loglevel reboot=warm printk.devkmsg=on";
 #elif defined(REDWOOD_SMMU_FAULT) && defined(REDWOOD_PD_STRICT)
 		/* SMMU_FAULT=1 + PD_STRICT=1: no SMMU bypass, unused power domains switched off at late init */
 		bootargs = "panic=10 loglevel=8 ignore_loglevel reboot=warm clk_ignore_unused printk.devkmsg=on";
 #elif defined(REDWOOD_PD_STRICT)
-		/* PD_STRICT=1 (2026-11-15): drop the m1 pd_ignore_unused (boot172: "genpd: Not disabling unused power
+		/* PD_STRICT=1: drop the m1 pd_ignore_unused (boot172: "genpd: Not disabling unused power
 		 * domains"), a candidate blocker for CX collapse (reports/audit-20261113-early-workarounds.md §2) */
 		bootargs = "panic=10 loglevel=8 ignore_loglevel reboot=warm clk_ignore_unused printk.devkmsg=on arm-smmu.disable_bypass=0";
 #elif defined(REDWOOD_SMMU_FAULT)
-		/* SMMU_FAULT=1 (2026-11-15): unmatched stream IDs fault as on stock 5.4 (no disable_bypass in its
+		/* SMMU_FAULT=1: unmatched stream IDs fault as on stock 5.4 (no disable_bypass in its
 		 * bootargs, GKI default) and the suvojeet 6.18 port (ARM_SMMU_DISABLE_BYPASS_BY_DEFAULT=y) */
 		bootargs = "panic=10 loglevel=8 ignore_loglevel reboot=warm clk_ignore_unused pd_ignore_unused printk.devkmsg=on";
 #else
@@ -300,7 +300,7 @@
 			regulator-max-microvolt = <1120000>;
 		};
 
-		/* Redwood 2026-11-20: WCN6750 vdd-1.3-rfa (stock pm7325_s8, icnss2 votes 1.256-1.5 V) */
+		/* WCN6750 vdd-1.3-rfa (stock pm7325_s8, icnss2 votes 1.256-1.5 V) */
 		vreg_s8b_1p256: smps8 {
 			regulator-name = "vreg_s8b_1p256";
 			regulator-min-microvolt = <1256000>;
@@ -438,7 +438,7 @@
 
 /* m3h: WCN6750 Wi-Fi (ath11k_ahb) on top of WPSS; board data from the initramfs. */
 &wifi {
-	/* Redwood 2026-11-20: stock icnss2 host-voted rails (ref/stock-dtb/dtb0.dts:1324-1329), used if ath11k.wlan_rails=1 */
+	/* stock icnss2 host-voted rails (ref/stock-dtb/dtb0.dts:1324-1329), used if ath11k.wlan_rails=1 */
 	vdd-cx-mx-supply = <&vreg_s7b_0p952>;
 	vdd-1.8-xo-supply = <&vreg_s1b_1p856>;
 	vdd-1.3-rfa-supply = <&vreg_s8b_1p256>;
@@ -603,7 +603,7 @@
 /delete-node/ &domain_idle_states;
 #else
 /*
- * 2026-11-15, LPM=1: the idle-state layout of the working suvojeet 6.18 port (its qcom/yupik.dtsi, a daily
+ * LPM=1: the idle-state layout of the working suvojeet 6.18 port (its qcom/yupik.dtsi, a daily
  * driver with TEO + PSCI cluster domains reaching AOSS/CX/DDR sleep): the per-CPU states hang off the CPU nodes
  * (cpu-idle-states) and the per-CPU PSCI domains carry no states; only cluster_pd keeps its three domain
  * states. Same PSCI params/latencies as mainline sc7280, which instead puts the CPU states in
@@ -811,12 +811,12 @@
 };
 
 &pm7325_temp_alarm {
-	/* daily 2026-11-23: PMIC over-temperature protection (stock 5.4 has it); was a milestone-1 disable */
+	/* PMIC over-temperature protection (stock 5.4 has it) */
 	status = "okay";
 };
 
 &pm8350b_temp_alarm {
-	/* daily 2026-11-23: PMIC over-temperature protection (stock 5.4 has it); was a milestone-1 disable */
+	/* PMIC over-temperature protection (stock 5.4 has it) */
 	status = "okay";
 };
 
@@ -834,7 +834,7 @@
 };
 
 &pm8350c_temp_alarm {
-	/* daily 2026-11-23: PMIC over-temperature protection (stock 5.4 has it); was a milestone-1 disable */
+	/* PMIC over-temperature protection (stock 5.4 has it) */
 	status = "okay";
 };
 
@@ -925,7 +925,7 @@
 };
 
 &rng {
-	/* daily 2026-11-23: hardware RNG; was a milestone-1 disable */
+	/* hardware RNG */
 	status = "okay";
 };
 
@@ -993,12 +993,12 @@
 	};
 
 	pmu@9091000 {
-		/* daily 2026-11-23: bandwidth monitor -> DDR/LLCC scaling by memory traffic (5.4: bw_hwmon devfreq) */
+		/* bandwidth monitor -> DDR/LLCC scaling by memory traffic (5.4: bw_hwmon devfreq) */
 		status = "okay";
 	};
 
 	pmu@90b6400 {
-		/* daily 2026-11-23: bandwidth monitor -> DDR/LLCC scaling by memory traffic (5.4: bw_hwmon devfreq) */
+		/* bandwidth monitor -> DDR/LLCC scaling by memory traffic (5.4: bw_hwmon devfreq) */
 		status = "okay";
 	};
 
@@ -1132,13 +1132,13 @@
 	status = "okay";
 
 	/*
-	 * 2026-11-17: redwood ships with either a Goodix (gt9916, brl-d) or a FocalTech FT3680 panel.
+	 * redwood ships with either a Goodix (gt9916, brl-d) or a FocalTech FT3680 panel.
 	 * Stock 5.4 uses one node with both compatibles ("goodix,brl-d", "focaltech,3680-spi");
 	 * whichever driver can talk to the chip binds. goodix_berlin fails its ID read on FT3680
 	 * hardware and focaltech_touch.ko (src/touch-6.18) binds instead. FT3680 values are stock
 	 * (ref/audio/rom-live.dts xiaomi_m20_touch@0). No focaltech,avdd-gpio: tlmm 107 belongs to
 	 * ts_avdd, which the FTS driver gets as its "avdd" regulator. qcom,display-panels is
-	 * required: msm_drm sends blank/unblank with its drm_panel (2026-12-12, kprobe on the phone).
+	 * required: msm_drm sends blank/unblank with its drm_panel (kprobe on the phone).
 	 */
 	touchscreen@0 {
 		compatible = "goodix,gt9916", "focaltech,3680-spi";
@@ -1382,7 +1382,7 @@
 		qcom,vm-nav-path;
 	};
 
-	/* 2026-12-02 Track 1: Qualcomm mem-buf & DMA heaps (replaces mainline system heap) */
+	/* Qualcomm mem-buf & DMA heaps (replaces mainline system heap) */
 	qcom_mem_buf: qcom-mem-buf {
 		compatible = "qcom,mem-buf";
 		qcom,mem-buf-capabilities = "supplier";
@@ -1623,7 +1623,7 @@
 			"TX SWR_ADC3", "ADC4_OUTPUT",
 			/*
 			 * top mic (AMIC5 -> ADC4, WCD port 2) does not record yet: master ports 2/3 give zeros
-			 * or garbage, only master port 1 works (FINDINGS 2026-10-29). ADC3/ADC4 = SWR_MIC4/5.
+			 * or garbage, only master port 1 works. ADC3/ADC4 = SWR_MIC4/5.
 			 */
 			"TX SWR_DMIC0", "ADC3_OUTPUT",
 			"TX SWR_DMIC1", "ADC4_OUTPUT";
@@ -1735,7 +1735,7 @@
 #include "sm7325-redwood-kgsl.dtsi"
 #include "sm7325-redwood-sde.dtsi"
 
-/* boot152: the SDE SID 0xd00 (apps_smmu 0x900/0x402) gets an empty DMA domain at SMMU probe (~5 s), so the
+/* the SDE SID 0xd00 (apps_smmu 0x900/0x402) gets an empty DMA domain at SMMU probe (~5 s), so the
  * bootloader splash scanout faults (iova 0xe107fb00, cb 7) and the screen is black until SDE probes (~25 s).
  * Direct-map the splash region in that domain from the start; SDE's own 1:1 splash map accepts it. */
 &sde_smmu_unsec {

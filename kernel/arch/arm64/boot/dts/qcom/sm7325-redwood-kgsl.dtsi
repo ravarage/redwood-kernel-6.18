@@ -30,7 +30,7 @@
 				 <&gpucc GPU_CC_CX_GMU_CLK>, <&gpucc GPU_CC_HUB_AON_CLK>, <&gpucc GPU_CC_HUB_CX_INT_CLK>;
 			clock-names = "gcc_gpu_memnoc_gfx", "gcc_gpu_snoc_dvm_gfx", "gpu_cc_ahb", "apb_pclk",
 				      "gpu_cc_hlos1_vote_gpu_smmu", "gpu_cc_cx_gmu", "gpu_cc_hub_aon", "gpu_cc_hub_cx_int";
-			/* redwood 2026-11-24: gaming_bin as on 5.4 (yupik-gpu.dtsi); without it KGSL_PROP_GAMING_BIN
+			/* gaming_bin as on 5.4 (yupik-gpu.dtsi); without it KGSL_PROP_GAMING_BIN
 			 * returned -EINVAL to the userspace GPU drivers (5.4 reports 1 on this phone) */
 			nvmem-cells = <&gpu_speed_bin>, <&gpu_gaming_bin>;
 			nvmem-cell-names = "speed_bin", "gaming_bin";
@@ -530,7 +530,7 @@
 	cooling-device = <&kgsl_gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 };
 
-/* redwood 2026-11-24: GPU gaming-SKU fuse, same offset/bit as 5.4 yupik.dtsi gpu_gaming_bin@1f5 */
+/* GPU gaming-SKU fuse, same offset/bit as 5.4 yupik.dtsi gpu_gaming_bin@1f5 */
 &qfprom {
 	gpu_gaming_bin: gpu-gaming-bin@1f5 {
 		reg = <0x1f5 0x1>;

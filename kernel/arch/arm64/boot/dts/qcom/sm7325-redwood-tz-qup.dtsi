@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 /*
- * redwood 6.18 (2026-11-23): keep the Linux-side votes for QUPv3_1 SE14 (spi@a98000), which TrustZone drives for the
+ * redwood 6.18: keep the Linux-side votes for QUPv3_1 SE14 (spi@a98000), which TrustZone drives for the
  * Goodix fingerprint sensor (gfred TA: qsee_spi_open(14)). Same resources as the disabled &spi14 node; the
  * redwood_tz_qup driver (src/tzqup-6.18) enables them once and never touches SE14. Without it, sync_state (~42-45 s)
  * drops the boot votes and the TZ SPI access can hit an unvoted bus -> silent SoC reset (pureason 0x80110,

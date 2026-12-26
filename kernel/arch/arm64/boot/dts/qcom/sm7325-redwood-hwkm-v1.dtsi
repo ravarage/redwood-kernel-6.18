@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * 2026-11-20: the HWKM v1 ICE setup of sm7325-xiaomi-redwood-hwkm-v1.dts as an include, so the full (DL) profile can
+ * the HWKM v1 ICE setup of sm7325-xiaomi-redwood-hwkm-v1.dts as an include, so the full (DL) profile can
  * have it too (first writable /data boot needs display + TEE + HWKM in one image). Same nodes, same values.
  */
 #include "sm7325-redwood-hwkm-probe.dtsi"

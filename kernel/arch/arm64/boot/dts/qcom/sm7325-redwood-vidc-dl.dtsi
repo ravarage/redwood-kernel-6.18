@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 /*
- * redwood 6.18 (2026-11-13, VIDEO_DL=1 in tools/build-redwood-m4.sh):
+ * redwood 6.18:
  * downstream msm-vidc (src/video-6.18 = Vajra-Neo techpack/video) on the iris2 block.
  * From Neo arch/arm64/boot/dts/vendor/qcom/yupik-vidc.dtsi and the stock node
  * (ref/audio/rom-live.dts:13548). Differences: the video GDSCs come from mainline videocc
@@ -54,7 +54,7 @@
 
 		vidc,firmware-name = "vpu20_1v";
 		/* firmware via SCM PAS: image ID 9 in the venus carveout 0x8b200000.
-		 * 2026-11-15 fix: stock's "video@8ad00000" node is pil_camera_mem (camera ICP firmware);
+		 * stock's "video@8ad00000" node is pil_camera_mem (camera ICP firmware);
 		 * venus PIL (pas-id 9) uses "cvp@8b200000" = pil_video_mem (ref/audio/rom-live.dts:1284,
 		 * :21149-21150), as do mainline sc7280 video_mem, Neo yupik and the working
 		 * suvojeet 6.18 port (pil_venus_mem). Until boot163 venus ran in the camera carveout.
@@ -94,7 +94,7 @@
 		};
 
 		/*
-		 * 2026-11-14: the encoder's persist buffer is content-protected "non-pixel" memory even in a
+		 * the encoder's persist buffer is content-protected "non-pixel" memory even in a
 		 * normal session (stock msm_smem.c). The codec reads it through this bank (stock node, SID
 		 * 0x2184, VMID_CP_NON_PIXEL = 0xb) and faults on it anywhere else (boot137: NOC error, VCODEC
 		 * access fault at the persist address, phone reset). IOVAs are kept inside the non-pixel
@@ -118,13 +118,13 @@
 		};
 
 		/*
-		 * boot155+: the other two stock protected banks (rom-live.dts:13591-13612). Without them their
+		 * the other two stock protected banks (rom-live.dts:13591-13612). Without them their
 		 * SIDs (0x2181/0x2185, 0x2183) have no SMR and bypass the SMMU (arm-smmu.disable_bypass=0), so a
 		 * firmware access on them would hit the raw IOVA as a physical address: a silent bus error
 		 * (encoder SFR cause 0xd, no HLOS fault). Stock layout, buffers are only mapped here for
 		 * secure sessions.
 		 */
-		/* boot161: same IOVA window as the non-pixel bank, so a persist buffer moved here by
+		/* same IOVA window as the non-pixel bank, so a persist buffer moved here by
 		 * msm_vidc.cp_persist_vmid=9 keeps its usual address and only the SID/VMID changes */
 		video_sec_bs_partition: iommu-region-partition-sec-bs {
 			iommu-addresses = <&secure_bitstream_cb 0x0 0x01000000>,

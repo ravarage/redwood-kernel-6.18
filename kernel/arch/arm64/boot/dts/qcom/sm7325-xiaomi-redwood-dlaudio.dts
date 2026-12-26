@@ -33,7 +33,7 @@
 	qcom,intents = <0x200 0x14>;
 };
 
-/* 6.12 bindings the stock (5.4) DT does not have (boot35):
+/* 6.12 bindings the stock (5.4) DT does not have:
  * - apr_tal_rpmsg reads the glink edge's mbox-names to tell ADSP from MPSS (mainline glink uses index 0)
  * - audio_notifier's platform driver bridges mainline remoteproc SSR/PDR to the APR clients */
 &remoteproc_adsp_glink {
@@ -47,7 +47,7 @@
 	};
 };
 
-/* boot38: downstream soundwire numbers its masters from swrN aliases (stock rom-live.dts:261-263);
+/* downstream soundwire numbers its masters from swrN aliases (stock rom-live.dts:261-263);
  * without them rx and tx both ask for bus 0 and tx fails with -ENOSPC */
 / {
 	aliases {
@@ -57,7 +57,7 @@
 	};
 };
 
-/* boot38: mainline RPMh BOB has 32 mV steps from 3.0 V (3.288, 3.320 V): an exact 3.296 V request has no
+/* mainline RPMh BOB has 32 mV steps from 3.0 V (3.288, 3.320 V): an exact 3.296 V request has no
  * selector (-EINVAL, wcd938x "Cannot init wcd supplies"). Stock's downstream regulator rounded; give a range. */
 &{/soc/qcom,msm-audio-apr/qcom,q6core-audio/bolero-cdc/wcd938x-codec} {
 	qcom,cdc-vdd-mic-bias-voltage = <3296000 3320000>;
@@ -93,12 +93,12 @@
 	status = "disabled";
 };
 
-/* boot42: codec bound but no card: the card's multi-codec links include swr-haptics, whose driver
+/* codec bound but no card: the card's multi-codec links include swr-haptics, whose driver
  * (swr_haptics_dlkm) we do not build; an enabled node without a driver keeps the card deferred.
  * Redwood's vibrator is the Awinic haptic_hv (separate, works). */
 &{/soc/qcom,msm-audio-apr/qcom,q6core-audio/bolero-cdc/rx-macro@3200000/rx_swr_master/swr_haptics@f0170220} {
 	status = "disabled";
 };
 
-/* boot46/47: DAI 226 node + asoc-cpu entry now come from tools/dt/gen_dl_audio.py */
+/* DAI 226 node + asoc-cpu entry now come from tools/dt/gen_dl_audio.py */
 

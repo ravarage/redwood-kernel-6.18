@@ -4,7 +4,7 @@
  * through the SPMI arbiter. The stock yupik DT never enables qcom,pmic-pon-log, and Gen3 PON
  * has no PON/POFF reason registers, so this FIFO is the only PMIC record of resets.
  * Only spmi_ext_register_readl() is used: no writes, no MMIO. Built in, dumps once ~15 s after
- * boot. Decode with tools/ponlog-decode.py.
+ * boot.
  */
 #include <linux/module.h>
 #include <linux/of.h>
@@ -17,8 +17,6 @@
 #define SDAM_BASE		0x7400
 #define SDAM_LEN		0x100
 
-static const char *pmic_path = PONLOG_PMIC_PATH;
-
 static int redwood_ponlog_dump(void)
 {
 	struct device_node *np;
@@ -26,15 +24,15 @@ static int redwood_ponlog_dump(void)
 	u8 *buf;
 	int off, ret = 0;
 
-	np = of_find_node_by_path(pmic_path);
+	np = of_find_node_by_path(PONLOG_PMIC_PATH);
 	if (!np) {
-		pr_err("redwood_ponlog: %s not found\n", pmic_path);
+		pr_err("redwood_ponlog: %s not found\n", PONLOG_PMIC_PATH);
 		return -ENODEV;
 	}
 	sdev = spmi_find_device_by_of_node(np);
 	of_node_put(np);
 	if (IS_ERR_OR_NULL(sdev)) {
-		pr_err("redwood_ponlog: no spmi device for %s\n", pmic_path);
+		pr_err("redwood_ponlog: no spmi device for %s\n", PONLOG_PMIC_PATH);
 		return -ENODEV;
 	}
 
@@ -76,4 +74,3 @@ static int __init redwood_ponlog_init(void)
 	return 0;
 }
 late_initcall_sync(redwood_ponlog_init);
-
