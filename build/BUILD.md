@@ -2,7 +2,7 @@
 
 ## #130 and newer: one step
 
-`build-image.sh <KernelSU-Next checkout> <empty out dir> [build no]`
+`build-image.sh <KernelSU-Next checkout> <empty out dir> [build no] [dir with the ROM's .ko files]`
 
 - Tools in PATH: clang/LLD **23.1.5** (another version changes the module CRCs), rustc **1.96.0**, bindgen **0.72.1**.
 - KernelSU-Next: a full clone at tag `v3.4.2`; its version number (33355) is counted from the git history.
@@ -12,8 +12,9 @@
   `KERNELVERSION`; the real version is in `../kernel/Makefile`.
 
 The vendor modules are not rebuilt. They load as long as the CRC of every symbol they use is unchanged:
-`tools/check-modules.py <out>/Module.symvers <all 65 .ko files the phone loads>` must say `0 would be refused`. For the
-list take the ROM's files (branch `rom-6.18`) and replace those that are embedded. After an update from upstream this
+`tools/check-modules.py <out>/Module.symvers <all 65 .ko files the phone loads>` must say `0 would be refused`. With the
+ROM's files (branch `rom-6.18`) in a directory given as the last argument, `build-image.sh` does this check itself;
+without it, it checks the embedded modules only. After an update from upstream this
 check fails when a struct that modules can reach has changed; compare the types with `KBUILD_SYMTYPES=1`.
 
 Rebuilt for #130: `goodix_berlin_core.ko` and `goodix_berlin_spi.ko` (from the out dir, `drivers/input/touchscreen/`) and
