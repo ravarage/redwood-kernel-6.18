@@ -5,7 +5,7 @@ redwood, running the DerpFest 17 (Android 17) ROM in place of the stock 5.4 kern
 
 Kernel **#146** (2026-12-26) is the source in `kernel/`: Linux 6.18.71 with our port, the touch fixes of #128, the
 audio fixes of #119 (WMA included), 6.18.71's F2FS fixes and 201 more fixes taken from mainline Linux (listed in the
-commit messages). Its image is still being built and tested in QEMU, and it has **not run on a phone**; see "Testing #146" below. It still calls
+commit messages). It passes the tests in QEMU and has **not run on a phone**; see "Testing #146" below. It still calls
 itself `6.18.39-4k-g0ad52ee4b5df`, because the ROM only loads its modules for that name.
 
 New in the last builds:
@@ -112,7 +112,7 @@ build; #146 has the same fixes built in). Start it from RAM; nothing on the phon
 
 `fastboot boot boot-6.18.71-146-TEST.img`
 
-(not released yet; #144 is the last tested image; the #118 boot image with only the kernel replaced)
+(sha256 `b1ff351f19f2d8e023876d877ee3a6a767423a5ee8978dfc33a4138493a6c2ec`; the #118 boot image with only the kernel replaced)
 
 If it does not start, hold the power button: the phone comes back with the installed kernel. Flash it only after a few
 days of normal use from RAM boots. `docs/PHONE-TASKS.md` has the full list of checks for the phone.

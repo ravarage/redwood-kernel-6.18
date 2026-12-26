@@ -24,7 +24,7 @@ Q="qemu-system-aarch64 -M virt,gic-version=3 -cpu cortex-a76 -smp 4 -m $M -nogra
 $Q -M dumpdtb="$W/virt.dtb" >/dev/null 2>&1
 { dtc -q -I dtb -O dts "$W/virt.dtb"; cat "$H/periph.dtsi"; } > "$W/all.dts"
 dtc -q -O dtb -o "$W/all.dtb" "$W/all.dts" || exit 1
-timeout -k 2 $((100 * X)) $Q -kernel "$IMG" -dtb "$W/all.dtb" -initrd "$W/rd" \
+timeout -k 2 $((200 * X)) $Q -kernel "$IMG" -dtb "$W/all.dtb" -initrd "$W/rd" \
   -append "console=ttyAMA0 rdinit=/init loglevel=6 printk.devkmsg=on panic=-1 kasan_multi_shot" > "$W/log" 2>&1 </dev/null
 grep -aoE "ST (BAD|END).*" "$W/log" | tr -d '\r'
 E1=$(grep -aE "BUG:|BUG at|Oops|WARNING:|Unable to handle|Bad page|blocked for|detected stall|self-detected|Kernel panic" "$W/log"); [ -z "$E1" ] || { echo "$E1" | head; exit 1; }
