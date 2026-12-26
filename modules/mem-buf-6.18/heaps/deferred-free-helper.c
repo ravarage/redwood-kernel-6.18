@@ -18,8 +18,7 @@
 
 static LIST_HEAD(free_list);
 static size_t list_nr_pages;
-wait_queue_head_t freelist_waitqueue;
-struct task_struct *freelist_task;
+static DECLARE_WAIT_QUEUE_HEAD(freelist_waitqueue);
 static DEFINE_SPINLOCK(free_list_lock);
 
 void deferred_free(struct deferred_freelist_item *item,
@@ -113,30 +112,29 @@ static int deferred_free_thread(void *data)
 	return 0;
 }
 
-static int deferred_freelist_init(void)
+static int __init deferred_freelist_init(void)
 {
-	list_nr_pages = 0;
-
-	init_waitqueue_head(&freelist_waitqueue);
-	freelist_task = kthread_run(deferred_free_thread, NULL,
-				    "%s", "dmabuf-deferred-free-worker");
-	if (IS_ERR(freelist_task)) {
-		pr_err("Creating thread for deferred free failed\n");
-		return PTR_ERR(freelist_task);
-	}
-	sched_set_normal(freelist_task, 19);
+	struct task_struct *task;
 
 	freelist_shrinker = shrinker_alloc(0, "dmabuf-deferred-free-shrinker");
 	if (!freelist_shrinker) {
 		pr_err("Failed to allocate deferred free shrinker\n");
-		kthread_stop(freelist_task);
 		return -ENOMEM;
 	}
 
+	/* The thread never exits, so start it once nothing else can fail. */
+	task = kthread_run(deferred_free_thread, NULL,
+			   "dmabuf-deferred-free-worker");
+	if (IS_ERR(task)) {
+		pr_err("Creating thread for deferred free failed\n");
+		shrinker_free(freelist_shrinker);
+		return PTR_ERR(task);
+	}
+	sched_set_normal(task, 19);
+
 	freelist_shrinker->count_objects = freelist_shrink_count;
-	freelist_shrinker->scan_objects  = freelist_shrink_scan;
-	freelist_shrinker->seeks	 = DEFAULT_SEEKS;
-	freelist_shrinker->batch	 = 0;
+	freelist_shrinker->scan_objects = freelist_shrink_scan;
+	freelist_shrinker->seeks = DEFAULT_SEEKS;
 
 	shrinker_register(freelist_shrinker);
 

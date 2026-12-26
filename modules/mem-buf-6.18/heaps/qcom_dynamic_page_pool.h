@@ -44,7 +44,8 @@ static const unsigned int orders[] = {9, 4, 0};
 
 enum dynamic_pool_callback_ret {
 	DYNAMIC_POOL_SUCCESS,
-	DYNAMIC_POOL_FAILURE,
+	DYNAMIC_POOL_FAILURE,	/* pages are in an unknown state */
+	DYNAMIC_POOL_NOMEM,	/* pages were not touched */
 };
 
 struct dynamic_page_pool;
@@ -107,13 +108,9 @@ struct dynamic_page_pool **dynamic_page_pool_create_pools(int vmid,
 							  prerelease_callback callback);
 void dynamic_page_pool_release_pools(struct dynamic_page_pool **pool_list);
 
-struct page *dynamic_page_pool_alloc(struct dynamic_page_pool *pool);
 void dynamic_page_pool_free(struct dynamic_page_pool *pool, struct page *page);
 
 int dynamic_page_pool_init_shrinker(void);
-void dynamic_page_pool_shrink_high_and_low(struct dynamic_page_pool **pools_list,
-					   int num_pools, int nr_to_scan);
-int dynamic_page_pool_total(struct dynamic_page_pool *pool, bool high);
 
 struct page *dynamic_page_pool_remove(struct dynamic_page_pool *pool, bool high);
 void dynamic_page_pool_add(struct dynamic_page_pool *pool, struct page *page);

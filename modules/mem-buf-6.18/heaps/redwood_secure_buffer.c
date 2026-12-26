@@ -37,59 +37,42 @@ static int redwood_assign_sg(struct sg_table *table, unsigned int nents, u64 src
 {
 	phys_addr_t addr[REDWOOD_BATCH_MAX_SECTIONS];
 	size_t size[REDWOOD_BATCH_MAX_SECTIONS];
-	unsigned int nsec = 0, batch_ents = 0, i;
-	struct scatterlist *sg;
-	size_t batch_bytes = 0;
-	int ret = 0;
+	struct scatterlist *sg = table->sgl;
+	unsigned int i = 0;
 
 	*done = 0;
-	for_each_sg(table->sgl, sg, nents, i) {
-		phys_addr_t pa = sg_phys(sg);
-		bool merge = nsec && addr[nsec - 1] + size[nsec - 1] == pa;
-
-		if (batch_ents && batch_bytes + sg->length > REDWOOD_BATCH_MAX_SIZE)
-			goto flush;
-		if (!merge && nsec == REDWOOD_BATCH_MAX_SECTIONS)
-			goto flush;
-		goto add;
-flush:
-		{
-			u64 cur = src;
-
-			ret = redwood_scm_assign_mem_regions(addr, size, nsec, &cur,
-							     newvm, dest_nelems);
-			if (ret)
-				goto fail;
-			*done += batch_ents;
-			nsec = batch_ents = 0;
-			batch_bytes = 0;
-			merge = false;
-		}
-add:
-		if (merge) {
-			size[nsec - 1] += sg->length;
-		} else {
-			addr[nsec] = pa;
-			size[nsec] = sg->length;
-			nsec++;
-		}
-		batch_ents++;
-		batch_bytes += sg->length;
-	}
-	if (nsec) {
+	while (i < nents) {
+		unsigned int nsec = 0;
+		size_t bytes = 0;
 		u64 cur = src;
+		int ret;
 
-		ret = redwood_scm_assign_mem_regions(addr, size, nsec, &cur, newvm,
-						     dest_nelems);
-		if (ret)
-			goto fail;
-		*done += batch_ents;
+		for (; i < nents; i++, sg = sg_next(sg)) {
+			phys_addr_t pa = sg_phys(sg);
+
+			if (nsec && bytes + sg->length > REDWOOD_BATCH_MAX_SIZE)
+				break;
+			if (nsec && addr[nsec - 1] + size[nsec - 1] == pa) {
+				size[nsec - 1] += sg->length;
+			} else {
+				if (nsec == REDWOOD_BATCH_MAX_SECTIONS)
+					break;
+				addr[nsec] = pa;
+				size[nsec++] = sg->length;
+			}
+			bytes += sg->length;
+		}
+
+		ret = redwood_scm_assign_mem_regions(addr, size, nsec, &cur,
+						     newvm, dest_nelems);
+		if (ret) {
+			pr_err_ratelimited("redwood-hyp-assign: batch of %u entries (%u sections) after %u src %#llx failed: %d\n",
+					   i - *done, nsec, *done, src, ret);
+			return ret;
+		}
+		*done = i;
 	}
 	return 0;
-fail:
-	pr_err_ratelimited("redwood-hyp-assign: batch of %u entries (%u sections) after %u src %#llx failed: %d\n",
-			   batch_ents, nsec, *done, src, ret);
-	return ret;
 }
 
 int hyp_assign_table(struct sg_table *table,

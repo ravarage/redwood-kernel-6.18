@@ -22,10 +22,8 @@
 
 /*
  * We cache the file ops used by DMA-BUFs so that a user with a struct file
- * pointer can determine if that file is for a DMA-BUF. We can't initialize
- * the pointer here at compile time as ERR_PTR() evaluates to a function.
+ * pointer can determine if that file is for a DMA-BUF.
  */
-#define FOPS_INIT_VAL ERR_PTR(-EINVAL)
 static const struct file_operations *dma_buf_cached_fops;
 
 static int qcom_dma_heap_probe(struct platform_device *pdev)
@@ -89,14 +87,12 @@ static int qcom_dma_heap_probe(struct platform_device *pdev)
 
 	free_pdata(heaps);
 
-	dma_buf_cached_fops = FOPS_INIT_VAL;
-
 	return ret;
 }
 
 void qcom_store_dma_buf_fops(struct file *file)
 {
-	if (dma_buf_cached_fops == FOPS_INIT_VAL)
+	if (!dma_buf_cached_fops)
 		dma_buf_cached_fops = file->f_op;
 }
 EXPORT_SYMBOL(qcom_store_dma_buf_fops);

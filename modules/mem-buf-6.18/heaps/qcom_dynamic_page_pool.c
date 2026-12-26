@@ -75,7 +75,7 @@ void dynamic_page_pool_free(struct dynamic_page_pool *pool, struct page *page)
 	dynamic_page_pool_add(pool, page);
 }
 
-int dynamic_page_pool_total(struct dynamic_page_pool *pool, bool high)
+static int dynamic_page_pool_total(struct dynamic_page_pool *pool, bool high)
 {
 	int count = pool->low_count;
 
@@ -186,6 +186,14 @@ static int dynamic_page_pool_do_shrink(struct dynamic_page_pool *pool, gfp_t gfp
 	if (freed && pool->prerelease_callback)
 		ret = pool->prerelease_callback(pool, &pages, freed >> pool->order);
 
+	if (ret == DYNAMIC_POOL_NOMEM) {
+		list_for_each_entry_safe(page, tmp, &pages, lru) {
+			list_del(&page->lru);
+			dynamic_page_pool_add(pool, page);
+		}
+		return 0;
+	}
+
 	if (ret != DYNAMIC_POOL_SUCCESS) {
 		pr_err("Failed to reclaim secure page pool pages!\n");
 		return 0;
@@ -199,24 +207,6 @@ static int dynamic_page_pool_do_shrink(struct dynamic_page_pool *pool, gfp_t gfp
 	return freed;
 }
 
-void dynamic_page_pool_shrink_high_and_low(struct dynamic_page_pool **pools_list,
-					   int num_pools, int nr_to_scan)
-{
-	int i, remaining = nr_to_scan;
-
-	mutex_lock(&pool_list_lock);
-	for (i = 0; i < num_pools; i++) {
-		remaining -= dynamic_page_pool_do_shrink(pools_list[i], __GFP_HIGHMEM,
-							 remaining);
-
-		if (remaining <= 0) {
-			mutex_unlock(&pool_list_lock);
-			return;
-		}
-	}
-	mutex_unlock(&pool_list_lock);
-}
-
 static int dynamic_page_pool_shrink(gfp_t gfp_mask, int nr_to_scan)
 {
 	struct dynamic_page_pool *pool;
@@ -227,7 +217,14 @@ static int dynamic_page_pool_shrink(gfp_t gfp_mask, int nr_to_scan)
 	if (!nr_to_scan)
 		only_scan = 1;
 
-	mutex_lock(&pool_list_lock);
+	/*
+	 * The prerelease callback allocates memory under this lock. Outside of
+	 * reclaim (drop_caches) that can come back here, and other reclaimers
+	 * should not wait for its secure world calls.
+	 */
+	if (!mutex_trylock(&pool_list_lock))
+		return 0;
+
 	list_for_each_entry(pool, &pool_list, list) {
 		/*
 		 * redwood: a secure pool used in the last minute belongs to a live protected
@@ -320,7 +317,6 @@ void dynamic_page_pool_release_pools(struct dynamic_page_pool **pool_list)
 
 	kfree(pool_list);
 }
-
 
 static struct shrinker *pool_shrinker;
 
