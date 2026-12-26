@@ -17,6 +17,7 @@
 #include <linux/ktime.h>
 #include <linux/cpu_phys_log_map.h>
 #include <soc/qcom/qcom_llcc_pmu.h>
+
 static uint32_t phys_cpu[NR_CPUS];
 
 enum llcc_pmu_version {
@@ -337,10 +338,6 @@ static int qcom_llcc_pmu_probe(struct platform_device *pdev)
 	raw_spin_lock_init(&counter_lock);
 	raw_spin_lock_init(&users_lock);
 
-	ret = perf_pmu_register(&llccpmu->pmu, "llcc-pmu", -1);
-	if (ret < 0)
-		dev_err(&pdev->dev, "Failed to register LLCC PMU (%d)\n", ret);
-
 	if (of_find_property(dev->of_node, IDX_TBL_PROP, &len)) {
 		len /= sizeof(*idx_tbl);
 		idx_tbl = kcalloc(len, sizeof(*idx_tbl), GFP_KERNEL);
@@ -362,6 +359,13 @@ static int qcom_llcc_pmu_probe(struct platform_device *pdev)
 			phys_cpu[cpu] = idx_tbl[pcpu];
 		else
 			phys_cpu[cpu] = pcpu;
+	}
+
+	/* Registered last: an event uses the index table as soon as it exists */
+	ret = perf_pmu_register(&llccpmu->pmu, "llcc-pmu", -1);
+	if (ret < 0) {
+		dev_err(&pdev->dev, "Failed to register LLCC PMU (%d)\n", ret);
+		goto out;
 	}
 
 	dev_info(&pdev->dev, "Registered llcc_pmu, type: %d\n",

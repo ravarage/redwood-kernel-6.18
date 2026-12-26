@@ -28,11 +28,8 @@ struct epss_dev_data {
 	u32		*l3_percpu_offsets;
 };
 
-struct epss_dev_data *epss_data;
+static struct epss_dev_data *epss_data;
 static DEFINE_MUTEX(epss_lock);
-
-#define L3_VOTING_OFFSET	0x90
-#define L3_DOMAIN_OFFSET	0x1000
 
 #define MAX_L3_ENTRIES		40U
 #define INIT_HZ			300000000UL
@@ -96,13 +93,10 @@ int populate_l3_table(struct device *dev, u32 **freq_table)
 	len = idx;
 
 	*freq_table = devm_kzalloc(dev, len * sizeof(**freq_table), GFP_KERNEL);
-	if (!*freq_table) {
-		iounmap(ftbl_base);
-		return -ENOMEM;
-	}
-
-	for (idx = 0; idx < len; idx++)
-		(*freq_table)[idx] = tmp_l3_table[idx];
+	if (*freq_table)
+		memcpy(*freq_table, tmp_l3_table, len * sizeof(**freq_table));
+	else
+		len = -ENOMEM;
 
 	iounmap(ftbl_base);
 	kfree(tmp_l3_table);

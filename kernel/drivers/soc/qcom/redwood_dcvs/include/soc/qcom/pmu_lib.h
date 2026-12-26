@@ -8,32 +8,10 @@
 #define _QCOM_PMU_H
 
 #include <linux/kernel.h>
-#include <linux/scmi_protocol.h>
-#if !IS_ENABLED(CONFIG_QTI_SCMI_VENDOR_PROTOCOL)
-#include <linux/scmi_pmu.h>
-#endif
+#include <linux/list.h>
 
 /* (1) ccntr + (6) evcntr + (1) llcc */
 #define QCOM_PMU_MAX_EVS	8
-#define INVALID_PMU_HW_IDX	0xFF
-
-enum cpucp_ev_idx {
-	CPU_CYC_EVT = 0,
-	CNT_CYC_EVT,
-	INST_RETIRED_EVT,
-	STALL_BACKEND_EVT,
-	L2D_CACHE_REFILL_EVT,
-	L2D_WB_EVT,
-	L3_CACHE_REFILL_EVT,
-	L3_ACCESS_EVT,
-	LLCC_CACHE_REFILL_EVT,
-	MAX_CPUCP_EVT,
-};
-
-struct cpucp_hlos_map {
-	bool			shared;
-	unsigned long		cpus;
-};
 
 struct qcom_pmu_data {
 	u32			event_ids[QCOM_PMU_MAX_EVS];
@@ -57,20 +35,14 @@ enum amu_counters {
 
 #if IS_ENABLED(CONFIG_QCOM_PMU_LIB)
 int qcom_pmu_event_supported(u32 event_id, int cpu);
-int qcom_get_cpucp_id(u32 event_id, int cpu);
 int qcom_pmu_read(int cpu, u32 event_id, u64 *pmu_data);
 int qcom_pmu_read_local(u32 event_id, u64 *pmu_data);
 int qcom_pmu_read_all(int cpu, struct qcom_pmu_data *data);
 int qcom_pmu_read_all_local(struct qcom_pmu_data *data);
 int qcom_pmu_idle_register(struct qcom_pmu_notif_node *idle_node);
 int qcom_pmu_idle_unregister(struct qcom_pmu_notif_node *idle_node);
-int cpucp_pmu_init(struct scmi_device *sdev);
 #else
 static inline int qcom_pmu_event_supported(u32 event_id, int cpu)
-{
-	return -ENODEV;
-}
-static inline int qcom_get_cpucp_id(u32 event_id, int cpu)
 {
 	return -ENODEV;
 }
@@ -96,10 +68,6 @@ static inline int qcom_pmu_idle_register(struct qcom_pmu_notif_node *idle_node)
 }
 static inline int qcom_pmu_idle_unregister(
 					struct qcom_pmu_notif_node *idle_node)
-{
-	return -ENODEV;
-}
-static inline int rimps_pmu_init(struct scmi_device *sdev)
 {
 	return -ENODEV;
 }

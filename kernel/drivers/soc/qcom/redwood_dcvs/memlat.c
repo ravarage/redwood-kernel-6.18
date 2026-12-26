@@ -29,79 +29,10 @@
 #include <trace/hooks/sched.h>
 #include <soc/qcom/dcvs.h>
 #include <soc/qcom/pmu_lib.h>
-#include <linux/scmi_protocol.h>
-#include <linux/sched/clock.h>
-#include <linux/qcom_scmi_vendor.h>
-#include <linux/cpu_phys_log_map.h>
 #include "trace-dcvs.h"
 
 #define MAX_MEMLAT_GRPS	NUM_DCVS_HW_TYPES
 #define FP_NAME		"memlat_fp"
-#define MEMLAT_ALGO_STR 0x4D454D4C4154 /* "MEMLAT" */
-#define SCMI_VENDOR_MSG_START   (3)
-#define SCMI_VENDOR_MSG_MODULE_START   (16)
-#define INVALID_IDX		0xFF
-#define MAX_NAME_LEN		20
-#define MAX_MAP_ENTRIES 14
-
-enum scmi_memlat_protocol_cmd {
-	MEMLAT_SET_LOG_LEVEL = SCMI_VENDOR_MSG_START,
-	MEMLAT_FLUSH_LOGBUF,
-	MEMLAT_SET_MEM_GROUP = SCMI_VENDOR_MSG_MODULE_START,
-	MEMLAT_SET_MONITOR,
-	MEMLAT_SET_COMMON_EV_MAP,
-	MEMLAT_SET_GRP_EV_MAP,
-	MEMLAT_ADAPTIVE_LOW_FREQ,
-	MEMLAT_ADAPTIVE_HIGH_FREQ,
-	MEMLAT_GET_ADAPTIVE_CUR_FREQ,
-	MEMLAT_IPM_CEIL,
-	MEMLAT_FE_STALL_FLOOR,
-	MEMLAT_BE_STALL_FLOOR,
-	MEMLAT_WB_PCT,
-	MEMLAT_IPM_FILTER,
-	MEMLAT_FREQ_SCALE_PCT,
-	MEMLAT_FREQ_SCALE_CEIL_MHZ,
-	MEMLAT_FREQ_SCALE_FLOOR_MHZ,
-	MEMLAT_SAMPLE_MS,
-	MEMLAT_MON_FREQ_MAP,
-	MEMLAT_SET_MIN_FREQ,
-	MEMLAT_SET_MAX_FREQ,
-	MEMLAT_GET_CUR_FREQ,
-	MEMLAT_START_TIMER,
-	MEMLAT_STOP_TIMER,
-	MEMLAT_GET_TIMESTAMP,
-	MEMLAT_SET_EFFECTIVE_FREQ_METHOD,
-	MEMLAT_ADAPTIVE_LEVEL_1,
-	MEMLAT_SET_SUBSAMPLING_ENABLED,
-	MEMLAT_MAX_MSG
-};
-
-struct map_table {
-	uint16_t v1;
-	uint16_t v2;
-};
-
-struct map_param_msg {
-	uint32_t hw_type;
-	uint32_t mon_idx;
-	uint32_t nr_rows;
-	struct map_table tbl[MAX_MAP_ENTRIES];
-} __packed;
-
-struct node_msg {
-	uint32_t cpumask;
-	uint32_t hw_type;
-	uint32_t mon_type;
-	uint32_t mon_idx;
-	char mon_name[MAX_NAME_LEN];
-};
-
-struct scalar_param_msg {
-	uint32_t hw_type;
-	uint32_t mon_idx;
-	uint32_t val;
-};
-
 enum common_ev_idx {
 	INST_IDX,
 	CYC_IDX,
@@ -117,16 +48,9 @@ enum grp_ev_idx {
 	NUM_GRP_EVS
 };
 
-struct ev_map_msg {
-	uint32_t num_evs;
-	uint32_t hw_type;
-	uint8_t cid[NUM_COMMON_EVS];
-};
-
 enum mon_type {
 	SAMPLING_MON	= BIT(0),
 	THREADLAT_MON	= BIT(1),
-	CPUCP_MON	= BIT(2),
 	NUM_MON_TYPES
 };
 
@@ -175,7 +99,6 @@ struct memlat_mon {
 	struct device			*dev;
 	struct memlat_group		*memlat_grp;
 	enum mon_type			type;
-	u32				cpus_mpidr;
 	cpumask_t			cpus;
 	struct cpufreq_memfreq_map	*freq_map;
 	u32				freq_map_len;
@@ -192,7 +115,6 @@ struct memlat_mon {
 	u32				cur_freq;
 	struct kobject			kobj;
 	bool				is_compute;
-	u32				index;
 	struct mutex			sysfs_lock;
 };
 
@@ -202,7 +124,6 @@ struct memlat_group {
 	enum dcvs_hw_type		hw_type;
 	enum dcvs_path_type		sampling_path_type;
 	enum dcvs_path_type		threadlat_path_type;
-	bool				cpucp_enabled;
 	u32				sampling_cur_freq;
 	u32				adaptive_cur_freq;
 	u32				adaptive_high_freq;
@@ -241,11 +162,6 @@ struct memlat_dev_data {
 	bool				sampling_inited;
 	bool				sampling_enabled;
 	bool				inited;
-/* CPUCP related struct fields */
-	const struct qcom_scmi_vendor_ops *ops;
-	struct scmi_protocol_handle	*ph;
-	bool				subsampling_enabled;
-	u32				cpucp_log_level;
 };
 
 static struct memlat_dev_data		*memlat_data;
@@ -286,37 +202,20 @@ static ssize_t show_##name(struct kobject *kobj,			\
 	return ret;							\
 }									\
 
-#define store_attr(name, _min, _max, param_id)					\
+#define store_attr(name, _min, _max)					\
 static ssize_t store_##name(struct kobject *kobj,			\
 			struct attribute *attr, const char *buf,	\
 			size_t count)					\
 {									\
 	int ret;							\
 	unsigned int val;						\
-	struct scalar_param_msg msg;                                            \
 	struct memlat_mon *mon = to_memlat_mon(kobj);			\
-	struct memlat_group *grp = mon->memlat_grp;			\
-	const struct qcom_scmi_vendor_ops *ops = memlat_data->ops;       \
 									\
 	ret = kstrtouint(buf, 10, &val);				\
 	if (ret < 0)							\
 		return ret;						\
-	val = max(val, _min);						\
-	val = min(val, _max);						\
 	mutex_lock(&mon->sysfs_lock);					\
-	if ((mon->type & CPUCP_MON) && ops)  {				\
-		msg.hw_type = grp->hw_type;                                             \
-		msg.mon_idx = mon->index;                                                \
-		msg.val = val;                                          \
-		ret = ops->set_param(memlat_data->ph, &msg, MEMLAT_ALGO_STR,            \
-				param_id, sizeof(msg));                              \
-		if (ret < 0) {						\
-			pr_err("failed to set mon tunable :%d\n", ret);	\
-			mutex_unlock(&mon->sysfs_lock);			\
-			return ret;					\
-		}							\
-	}								\
-	mon->name = val;						\
+	mon->name = clamp(val, _min, _max);				\
 	mutex_unlock(&mon->sysfs_lock);					\
 	return count;							\
 }									\
@@ -334,39 +233,23 @@ static ssize_t show_##name(struct kobject *kobj,			\
 	return ret;							\
 }									\
 
-#define store_grp_attr(name, _min, _max, param_id)				\
-static ssize_t store_##name(struct kobject *kobj,                      \
-			struct attribute *attr, const char *buf,        \
-				size_t count)                                   \
-{                                                                      \
-		int ret;                                                        \
-		unsigned int val;                                               \
-		struct scalar_param_msg msg;                                            \
-		struct memlat_group *grp = to_memlat_grp(kobj);                 \
-		const struct qcom_scmi_vendor_ops *ops = memlat_data->ops;       \
+#define store_grp_attr(name, _min, _max)				\
+static ssize_t store_##name(struct kobject *kobj,			\
+			struct attribute *attr, const char *buf,	\
+			size_t count)					\
+{									\
+	int ret;							\
+	unsigned int val;						\
+	struct memlat_group *grp = to_memlat_grp(kobj);			\
 									\
-		ret = kstrtouint(buf, 10, &val);                                \
-		if (ret < 0)                                                    \
-			return ret;                                             \
-		val = max(val, _min);                                           \
-		val = min(val, _max);                                           \
-		mutex_lock(&grp->sysfs_lock);					\
-		if (grp->cpucp_enabled && ops) {                                        \
-			msg.hw_type = grp->hw_type;                                             \
-			msg.mon_idx = 0;                                                \
-			msg.val = val;                                          \
-			ret = ops->set_param(memlat_data->ph, &msg, MEMLAT_ALGO_STR,		\
-					param_id, sizeof(msg));	 \
-			if (ret < 0) {                                          \
-				pr_err("failed to set grp tunable :%d\n", ret); \
-				mutex_unlock(&grp->sysfs_lock);			\
-				return ret;                                     \
-			}                                                       \
-		}                                                               \
-		grp->name = val;                                                \
-		mutex_unlock(&grp->sysfs_lock);					\
-		return count;                                                   \
-}
+	ret = kstrtouint(buf, 10, &val);				\
+	if (ret < 0)							\
+		return ret;						\
+	mutex_lock(&grp->sysfs_lock);					\
+	grp->name = clamp(val, _min, _max);				\
+	mutex_unlock(&grp->sysfs_lock);					\
+	return count;							\
+}									\
 
 static ssize_t store_min_freq(struct kobject *kobj,
 			struct attribute *attr, const char *buf,
@@ -375,29 +258,13 @@ static ssize_t store_min_freq(struct kobject *kobj,
 	int ret;
 	unsigned int freq;
 	struct memlat_mon *mon = to_memlat_mon(kobj);
-	struct memlat_group *grp = mon->memlat_grp;
-	struct scalar_param_msg msg;
-	const struct qcom_scmi_vendor_ops *ops =  memlat_data->ops;
 
 	ret = kstrtouint(buf, 10, &freq);
 	if (ret < 0)
 		return ret;
-	freq = max(freq, grp->hw_min_freq);
-	freq = min(freq, mon->max_freq);
 	mutex_lock(&mon->sysfs_lock);
-	if ((mon->type & CPUCP_MON) && ops) {
-		msg.hw_type = grp->hw_type;
-		msg.mon_idx = mon->index;
-		msg.val = freq;
-		ret = ops->set_param(memlat_data->ph,
-				&msg, MEMLAT_ALGO_STR, MEMLAT_SET_MIN_FREQ, sizeof(msg));
-		if (ret < 0) {
-			pr_err("failed to set min_freq :%d\n", ret);
-			mutex_unlock(&mon->sysfs_lock);
-			return ret;
-		}
-	}
-	mon->min_freq = freq;
+	freq = max(freq, mon->memlat_grp->hw_min_freq);
+	mon->min_freq = min(freq, mon->max_freq);
 	mutex_unlock(&mon->sysfs_lock);
 	return count;
 }
@@ -409,29 +276,13 @@ static ssize_t store_max_freq(struct kobject *kobj,
 	int ret;
 	unsigned int freq;
 	struct memlat_mon *mon = to_memlat_mon(kobj);
-	struct memlat_group *grp = mon->memlat_grp;
-	struct scalar_param_msg msg;
-	const struct qcom_scmi_vendor_ops *ops =  memlat_data->ops;
 
 	ret = kstrtouint(buf, 10, &freq);
 	if (ret < 0)
 		return ret;
-	freq = max(freq, mon->min_freq);
-	freq = min(freq, grp->hw_max_freq);
 	mutex_lock(&mon->sysfs_lock);
-	if ((mon->type & CPUCP_MON) && ops) {
-		msg.hw_type = grp->hw_type;
-		msg.mon_idx = mon->index;
-		msg.val = freq;
-		ret = ops->set_param(memlat_data->ph,
-				&msg, MEMLAT_ALGO_STR, MEMLAT_SET_MAX_FREQ, sizeof(msg));
-		if (ret < 0) {
-			pr_err("failed to set max_freq :%d\n", ret);
-			mutex_unlock(&mon->sysfs_lock);
-			return ret;
-		}
-	}
-	mon->max_freq = freq;
+	freq = max(freq, mon->min_freq);
+	mon->max_freq = min(freq, mon->memlat_grp->hw_max_freq);
 	mutex_unlock(&mon->sysfs_lock);
 	return count;
 }
@@ -456,24 +307,6 @@ static ssize_t show_freq_map(struct kobject *kobj,
 	return cnt;
 }
 
-static bool is_cpucp_enabled(void)
-{
-	const struct qcom_scmi_vendor_ops *ops =  memlat_data->ops;
-	struct memlat_group *grp;
-	int i;
-
-	if (!ops)
-		return false;
-
-	for (i = 0; i < MAX_MEMLAT_GRPS; i++) {
-		grp = memlat_data->groups[i];
-		if (grp && grp->cpucp_enabled)
-			return true;
-	}
-
-	return false;
-}
-
 #define MIN_SAMPLE_MS	4U
 #define MAX_SAMPLE_MS	1000U
 static ssize_t store_sample_ms(struct kobject *kobj,
@@ -482,24 +315,12 @@ static ssize_t store_sample_ms(struct kobject *kobj,
 {
 	int ret;
 	unsigned int val;
-	const struct qcom_scmi_vendor_ops *ops =  memlat_data->ops;
 
 	ret = kstrtouint(buf, 10, &val);
 	if (ret < 0)
 		return ret;
-	val = max(val, MIN_SAMPLE_MS);
-	val = min(val, MAX_SAMPLE_MS);
 	mutex_lock(&memlat_lock);
-	if (is_cpucp_enabled()) {
-		ret = ops->set_param(memlat_data->ph, &val,
-				MEMLAT_ALGO_STR, MEMLAT_SAMPLE_MS, sizeof(val));
-		if (ret < 0) {
-			pr_err("Failed to set cpucp sample ms :%d\n", ret);
-			mutex_unlock(&memlat_lock);
-			return ret;
-		}
-	}
-	memlat_data->sample_ms = val;
+	memlat_data->sample_ms = clamp(val, MIN_SAMPLE_MS, MAX_SAMPLE_MS);
 	mutex_unlock(&memlat_lock);
 	return count;
 }
@@ -515,221 +336,47 @@ static ssize_t show_sample_ms(struct kobject *kobj,
 	return ret;
 }
 
-static ssize_t store_cpucp_log_level(struct kobject *kobj,
-				     struct attribute *attr, const char *buf,
-				     size_t count)
-{
-	int ret;
-	unsigned int val;
-	const struct qcom_scmi_vendor_ops *ops =  memlat_data->ops;
-
-	if (!is_cpucp_enabled())
-		return -ENODEV;
-
-	ret = kstrtouint(buf, 10, &val);
-	if (ret < 0)
-		return ret;
-	mutex_lock(&memlat_lock);
-	ret = ops->set_param(memlat_data->ph, &val,
-			MEMLAT_ALGO_STR, MEMLAT_SET_LOG_LEVEL, sizeof(val));
-	if (ret < 0) {
-		pr_err("failed to configure log_level, ret = %d\n", ret);
-		mutex_unlock(&memlat_lock);
-		return ret;
-	}
-	memlat_data->cpucp_log_level = val;
-	mutex_unlock(&memlat_lock);
-	return count;
-}
-
-static ssize_t show_cpucp_log_level(struct kobject *kobj,
-				    struct attribute *attr, char *buf)
-{
-	int ret;
-
-	mutex_lock(&memlat_lock);
-	ret = scnprintf(buf, PAGE_SIZE, "%d\n", memlat_data->cpucp_log_level);
-	mutex_unlock(&memlat_lock);
-	return ret;
-}
-
-static ssize_t store_flush_cpucp_log(struct kobject *kobj,
-				     struct attribute *attr, const char *buf,
-				     size_t count)
-{
-	int ret;
-	const struct qcom_scmi_vendor_ops *ops =  memlat_data->ops;
-
-	if (!ops)
-		return -ENODEV;
-	ret = ops->set_param(memlat_data->ph, 0,
-			MEMLAT_ALGO_STR, MEMLAT_FLUSH_LOGBUF, 0);
-	if (ret < 0) {
-		pr_err("failed to flush cpucp log, ret = %d\n", ret);
-		return ret;
-	}
-
-	return count;
-}
-
-static ssize_t show_flush_cpucp_log(struct kobject *kobj,
-				    struct attribute *attr, char *buf)
-{
-	return scnprintf(buf, PAGE_SIZE, "Echo here to flush cpucp logs\n");
-}
-
-static ssize_t show_hlos_cpucp_offset(struct kobject *kobj,
-				      struct attribute *attr, char *buf)
-{
-	int ret;
-	const struct qcom_scmi_vendor_ops *ops =  memlat_data->ops;
-	uint64_t cpucp_ts, hlos_ts;
-
-	if (!ops)
-		return -ENODEV;
-	ret = ops->get_param(memlat_data->ph, &cpucp_ts,
-			MEMLAT_ALGO_STR, MEMLAT_GET_TIMESTAMP, 0, sizeof(cpucp_ts));
-	if (ret < 0) {
-		pr_err("failed to get cpucp timestamp\n");
-		return ret;
-	}
-
-	hlos_ts = sched_clock()/1000;
-
-	return scnprintf(buf, PAGE_SIZE, "%llu\n", le64_to_cpu(cpucp_ts) - hlos_ts);
-}
-
-static ssize_t store_subsampling_enabled(struct kobject *kobj,
-				     struct attribute *attr, const char *buf,
-				     size_t count)
-{
-	int ret;
-	bool input;
-	unsigned int val;
-	const struct qcom_scmi_vendor_ops *ops =  memlat_data->ops;
-
-	if (!is_cpucp_enabled())
-		return -ENODEV;
-
-	ret = kstrtobool(buf, &input);
-	if (ret < 0)
-		return ret;
-
-	val = input ? 1 : 0;
-
-	mutex_lock(&memlat_lock);
-	if (val == memlat_data->subsampling_enabled)
-		goto out;
-
-	ret = ops->set_param(memlat_data->ph, &val, MEMLAT_ALGO_STR,
-				MEMLAT_SET_SUBSAMPLING_ENABLED, sizeof(val));
-	if (ret < 0) {
-		pr_err("failed to set SS ENABLED, val=%d ret=%d\n", val, ret);
-		mutex_unlock(&memlat_lock);
-		return ret;
-	}
-	memlat_data->subsampling_enabled = val;
-out:
-	mutex_unlock(&memlat_lock);
-	return count;
-}
-
-static ssize_t show_subsampling_enabled(struct kobject *kobj,
-				    struct attribute *attr, char *buf)
-{
-	int ret;
-
-	mutex_lock(&memlat_lock);
-	ret = scnprintf(buf, PAGE_SIZE, "%u\n", memlat_data->subsampling_enabled);
-	mutex_unlock(&memlat_lock);
-	return ret;
-}
-
 static ssize_t show_cur_freq(struct kobject *kobj,
 			     struct attribute *attr, char *buf)
 {
-	struct scalar_param_msg msg;
-	const struct qcom_scmi_vendor_ops *ops =  memlat_data->ops;
-	struct memlat_mon *mon = to_memlat_mon(kobj);
-	struct memlat_group *grp = mon->memlat_grp;
-	uint32_t cur_freq;
-	int ret;
-
-	if (!grp->cpucp_enabled)
-		return scnprintf(buf, PAGE_SIZE, "%u\n", mon->cur_freq);
-
-	if (!ops)
-		return -ENODEV;
-	msg.hw_type = grp->hw_type;
-	msg.mon_idx = mon->index;
-	ret = ops->get_param(memlat_data->ph, &msg,
-			MEMLAT_ALGO_STR, MEMLAT_GET_CUR_FREQ, sizeof(msg), sizeof(cur_freq));
-	if (ret < 0) {
-		pr_err("failed to get mon current frequency\n");
-		return ret;
-	}
-	memcpy(&cur_freq, (void *)&msg, sizeof(cur_freq));
-	return scnprintf(buf, PAGE_SIZE, "%u\n", le32_to_cpu(cur_freq));
+	return scnprintf(buf, PAGE_SIZE, "%u\n", to_memlat_mon(kobj)->cur_freq);
 }
 
 static ssize_t show_adaptive_cur_freq(struct kobject *kobj,
 				      struct attribute *attr, char *buf)
 {
-	struct scalar_param_msg msg;
-	const struct qcom_scmi_vendor_ops *ops =  memlat_data->ops;
-	uint32_t adaptive_cur_freq;
-	struct memlat_group *grp = to_memlat_grp(kobj);
-	int ret;
-
-	if (!grp->cpucp_enabled)
-		return scnprintf(buf, PAGE_SIZE, "%u\n", grp->adaptive_cur_freq);
-
-	if (!ops)
-		return -ENODEV;
-	msg.hw_type = grp->hw_type;
-	msg.mon_idx = 0;
-	ret = ops->get_param(memlat_data->ph, &msg, MEMLAT_ALGO_STR,
-			MEMLAT_GET_ADAPTIVE_CUR_FREQ, sizeof(msg), sizeof(adaptive_cur_freq));
-	if (ret < 0) {
-		pr_err("failed to get grp adaptive current frequency\n");
-		return ret;
-	}
-	memcpy(&adaptive_cur_freq, &msg, sizeof(adaptive_cur_freq));
-	return scnprintf(buf, PAGE_SIZE, "%u\n", le32_to_cpu(adaptive_cur_freq));
+	return scnprintf(buf, PAGE_SIZE, "%u\n",
+			 to_memlat_grp(kobj)->adaptive_cur_freq);
 }
 
 show_grp_attr(sampling_cur_freq);
 show_grp_attr(adaptive_high_freq);
-store_grp_attr(adaptive_high_freq, 0U, 8000000U, MEMLAT_ADAPTIVE_HIGH_FREQ);
+store_grp_attr(adaptive_high_freq, 0U, 8000000U);
 show_grp_attr(adaptive_low_freq);
-store_grp_attr(adaptive_low_freq, 0U, 8000000U, MEMLAT_ADAPTIVE_LOW_FREQ);
+store_grp_attr(adaptive_low_freq, 0U, 8000000U);
 show_grp_attr(adaptive_level_1);
-store_grp_attr(adaptive_level_1, 0U, 8000000U, MEMLAT_ADAPTIVE_LEVEL_1);
+store_grp_attr(adaptive_level_1, 0U, 8000000U);
 
 show_attr(min_freq);
 show_attr(max_freq);
 show_attr(ipm_ceil);
-store_attr(ipm_ceil, 1U, 20000000U, MEMLAT_IPM_CEIL);
+store_attr(ipm_ceil, 1U, 20000000U);
 show_attr(fe_stall_floor);
-store_attr(fe_stall_floor, 0U, 100U, MEMLAT_FE_STALL_FLOOR);
+store_attr(fe_stall_floor, 0U, 100U);
 show_attr(be_stall_floor);
-store_attr(be_stall_floor, 0U, 100U, MEMLAT_BE_STALL_FLOOR);
+store_attr(be_stall_floor, 0U, 100U);
 show_attr(freq_scale_pct);
-store_attr(freq_scale_pct, 0U, 1000U, MEMLAT_FREQ_SCALE_PCT);
+store_attr(freq_scale_pct, 0U, 1000U);
 show_attr(wb_pct_thres);
-store_attr(wb_pct_thres, 0U, 100U, MEMLAT_WB_PCT);
+store_attr(wb_pct_thres, 0U, 100U);
 show_attr(wb_filter_ipm);
-store_attr(wb_filter_ipm, 0U, 50000U, MEMLAT_IPM_FILTER);
+store_attr(wb_filter_ipm, 0U, 50000U);
 show_attr(freq_scale_ceil_mhz);
-store_attr(freq_scale_ceil_mhz, 0U, 5000U, MEMLAT_FREQ_SCALE_CEIL_MHZ);
+store_attr(freq_scale_ceil_mhz, 0U, 5000U);
 show_attr(freq_scale_floor_mhz);
-store_attr(freq_scale_floor_mhz, 0U, 5000U, MEMLAT_FREQ_SCALE_FLOOR_MHZ);
+store_attr(freq_scale_floor_mhz, 0U, 5000U);
 
 MEMLAT_ATTR_RW(sample_ms);
-MEMLAT_ATTR_RW(cpucp_log_level);
-MEMLAT_ATTR_RW(flush_cpucp_log);
-MEMLAT_ATTR_RO(hlos_cpucp_offset);
-MEMLAT_ATTR_RW(subsampling_enabled);
 
 MEMLAT_ATTR_RO(sampling_cur_freq);
 MEMLAT_ATTR_RO(adaptive_cur_freq);
@@ -752,10 +399,6 @@ MEMLAT_ATTR_RW(freq_scale_floor_mhz);
 
 static struct attribute *memlat_settings_attrs[] = {
 	&sample_ms.attr,
-	&cpucp_log_level.attr,
-	&flush_cpucp_log.attr,
-	&hlos_cpucp_offset.attr,
-	&subsampling_enabled.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(memlat_settings);
@@ -867,6 +510,12 @@ out:
 	return mem_khz;
 }
 
+/* A counter starts again from zero when its cpu comes back online. */
+static u64 ctr_delta(u64 curr, u64 prev)
+{
+	return curr >= prev ? curr - prev : curr;
+}
+
 static void calculate_sampling_stats(void)
 {
 	int i, grp, cpu, level = 0;
@@ -898,15 +547,16 @@ static void calculate_sampling_stats(void)
 			delta_us = update_us;
 			stats->last_sample_ts = now;
 		} else {
-			delta_us = ktime_us_delta(stats->sample_ts,
-							stats->last_sample_ts);
+			/* zero if this cpu had no tick since the last pass */
+			delta_us = max(ktime_us_delta(stats->sample_ts,
+						      stats->last_sample_ts), 1);
 			stats->last_sample_ts = stats->sample_ts;
 		}
 		for (i = 0; i < NUM_COMMON_EVS; i++) {
 			if (!memlat_data->common_ev_ids[i])
 				continue;
-			delta->common_ctrs[i] = stats->curr.common_ctrs[i] -
-						stats->prev.common_ctrs[i];
+			delta->common_ctrs[i] = ctr_delta(stats->curr.common_ctrs[i],
+							  stats->prev.common_ctrs[i]);
 		}
 
 		for (grp = 0; grp < MAX_MEMLAT_GRPS; grp++) {
@@ -917,8 +567,8 @@ static void calculate_sampling_stats(void)
 				if (!memlat_grp->grp_ev_ids[i])
 					continue;
 				delta->grp_ctrs[grp][i] =
-					    stats->curr.grp_ctrs[grp][i] -
-					    stats->prev.grp_ctrs[grp][i];
+					ctr_delta(stats->curr.grp_ctrs[grp][i],
+						  stats->prev.grp_ctrs[grp][i]);
 			}
 		}
 
@@ -1283,13 +933,11 @@ out:
 	spin_unlock_irqrestore(&stats->ctrs_lock, flags);
 }
 
-static int get_mask_and_mpidr_from_pdev(struct platform_device *pdev,
-					cpumask_t *mask, u32 *cpus_mpidr)
+static int get_mask_from_pdev(struct platform_device *pdev, cpumask_t *mask)
 {
 	struct device *dev = &pdev->dev;
 	struct device_node *dev_phandle;
 	int cpu, i = 0;
-	uint32_t physical_cpu;
 	int ret = -ENODEV;
 
 	dev_phandle = of_parse_phandle(dev->of_node, "qcom,cpulist", i++);
@@ -1297,8 +945,6 @@ static int get_mask_and_mpidr_from_pdev(struct platform_device *pdev,
 		cpu = of_cpu_node_to_id(dev_phandle);
 		if (cpu >= 0) {
 			cpumask_set_cpu(cpu, mask);
-			physical_cpu = cpu_logical_to_phys(cpu);
-			*cpus_mpidr |= BIT(physical_cpu);
 			ret = 0;
 		}
 		of_node_put(dev_phandle);
@@ -1383,7 +1029,6 @@ static int memlat_sampling_init(void)
 	}
 	INIT_WORK(&memlat_data->work, &memlat_update_work);
 
-	/* 6.15+: hrtimer_init() + .function replaced by hrtimer_setup() */
 	hrtimer_setup(&memlat_data->timer, memlat_hrtimer_handler,
 		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 
@@ -1430,290 +1075,6 @@ static inline bool should_enable_memlat_fp(void)
 	return false;
 }
 
-#if IS_ENABLED(CONFIG_QTI_SCMI_VENDOR_PROTOCOL)
-static int configure_cpucp_common_events(void)
-{
-
-	struct ev_map_msg msg;
-	const struct qcom_scmi_vendor_ops *ops = memlat_data->ops;
-	int ret = 0, i, j = 0;
-	u8 ev_map[NUM_COMMON_EVS];
-
-	memset(ev_map, 0xFF, NUM_COMMON_EVS);
-	for (i = 0; i < NUM_COMMON_EVS; i++, j++) {
-		if (!memlat_data->common_ev_ids[i])
-			continue;
-
-		ret = qcom_get_cpucp_id(memlat_data->common_ev_ids[i], 0);
-		if (ret >= 0 && ret < MAX_CPUCP_EVT)
-			ev_map[j] = ret;
-	}
-	msg.num_evs = NUM_COMMON_EVS;
-	msg.hw_type = INVALID_IDX;
-	for (i = 0; i < NUM_COMMON_EVS; i++)
-		msg.cid[i] = ev_map[i];
-	ret = ops->set_param(memlat_data->ph, &msg,
-			MEMLAT_ALGO_STR, MEMLAT_SET_COMMON_EV_MAP, sizeof(msg));
-	return ret;
-}
-
-static int configure_cpucp_grp(struct memlat_group *grp)
-{
-	struct node_msg msg;
-	struct ev_map_msg ev_msg;
-	const struct qcom_scmi_vendor_ops *ops = memlat_data->ops;
-	int ret = 0, i, j = 0;
-	struct device_node *of_node = grp->dev->of_node;
-	u8 ev_map[NUM_GRP_EVS];
-
-	msg.cpumask = *cpumask_bits(cpu_possible_mask);
-	msg.hw_type = grp->hw_type;
-	msg.mon_type = 0;
-	msg.mon_idx = 0;
-	ret = ops->set_param(memlat_data->ph, &msg,
-			MEMLAT_ALGO_STR, MEMLAT_SET_MEM_GROUP, sizeof(msg));
-	if (ret < 0) {
-		pr_err("Failed to configure mem grp %s\n", of_node->name);
-		return ret;
-	}
-
-	memset(ev_map, 0xFF, NUM_GRP_EVS);
-	for (i = 0; i < NUM_GRP_EVS; i++, j++) {
-		if (!grp->grp_ev_ids[i])
-			continue;
-
-		ret = qcom_get_cpucp_id(grp->grp_ev_ids[i], 0);
-		if (ret >= 0 && ret < MAX_CPUCP_EVT)
-			ev_map[j] = ret;
-	}
-	ev_msg.num_evs = NUM_GRP_EVS;
-	ev_msg.hw_type = grp->hw_type;
-	for (i = 0; i < NUM_GRP_EVS; i++)
-		ev_msg.cid[i] = ev_map[i];
-	ret = ops->set_param(memlat_data->ph, &ev_msg,
-			MEMLAT_ALGO_STR, MEMLAT_SET_GRP_EV_MAP, sizeof(ev_msg));
-	if (ret < 0) {
-		pr_err("Failed to configure event map for mem grp %s\n",
-							of_node->name);
-		return ret;
-	}
-	return ret;
-}
-
-static int configure_cpucp_mon(struct memlat_mon *mon)
-{
-	struct memlat_group *grp = mon->memlat_grp;
-	struct node_msg msg;
-	struct scalar_param_msg scalar_msg;
-	struct map_param_msg map_msg;
-	const struct qcom_scmi_vendor_ops *ops = memlat_data->ops;
-	int i;
-	struct device_node *of_node = mon->dev->of_node;
-	int ret;
-	const char c = ':';
-
-	msg.cpumask = mon->cpus_mpidr;
-	msg.hw_type = grp->hw_type;
-	msg.mon_type = mon->is_compute;
-	msg.mon_idx = mon->index;
-	if ((strrchr(dev_name(mon->dev), c) + 1))
-		scnprintf(msg.mon_name, MAX_NAME_LEN, "%s", (strrchr(dev_name(mon->dev), c) + 1));
-	ret = ops->set_param(memlat_data->ph, &msg,
-			MEMLAT_ALGO_STR, MEMLAT_SET_MONITOR, sizeof(msg));
-	if (ret < 0) {
-		pr_err("failed to configure monitor %s\n", of_node->name);
-		return ret;
-	}
-	scalar_msg.hw_type = grp->hw_type;
-	scalar_msg.mon_idx = mon->index;
-	scalar_msg.val = mon->ipm_ceil;
-	ret = ops->set_param(memlat_data->ph, &scalar_msg,
-			MEMLAT_ALGO_STR, MEMLAT_IPM_CEIL, sizeof(scalar_msg));
-	if (ret < 0) {
-		pr_err("failed to set ipm ceil for %s\n", of_node->name);
-		return ret;
-	}
-	scalar_msg.hw_type = grp->hw_type;
-	scalar_msg.mon_idx = mon->index;
-	scalar_msg.val = mon->fe_stall_floor;
-	ret = ops->set_param(memlat_data->ph, &scalar_msg,
-			MEMLAT_ALGO_STR, MEMLAT_FE_STALL_FLOOR, sizeof(scalar_msg));
-
-	if (ret < 0) {
-		pr_err("failed to set fe stall floor for %s\n", of_node->name);
-		return ret;
-	}
-	scalar_msg.hw_type = grp->hw_type;
-	scalar_msg.mon_idx = mon->index;
-	scalar_msg.val = mon->be_stall_floor;
-	ret = ops->set_param(memlat_data->ph, &scalar_msg,
-			MEMLAT_ALGO_STR, MEMLAT_BE_STALL_FLOOR, sizeof(scalar_msg));
-	if (ret < 0) {
-		pr_err("failed to set be stall floor for %s\n", of_node->name);
-		return ret;
-	}
-	scalar_msg.hw_type = grp->hw_type;
-	scalar_msg.mon_idx = mon->index;
-	scalar_msg.val = mon->wb_pct_thres;
-	ret = ops->set_param(memlat_data->ph, &scalar_msg,
-			MEMLAT_ALGO_STR, MEMLAT_WB_PCT, sizeof(scalar_msg));
-	if (ret < 0) {
-		pr_err("failed to set wb pct for %s\n", of_node->name);
-		return ret;
-	}
-	scalar_msg.hw_type = grp->hw_type;
-	scalar_msg.mon_idx = mon->index;
-	scalar_msg.val = mon->wb_filter_ipm;
-	ret = ops->set_param(memlat_data->ph, &scalar_msg,
-			MEMLAT_ALGO_STR, MEMLAT_IPM_FILTER, sizeof(scalar_msg));
-	if (ret < 0) {
-		pr_err("failed to set wb filter ipm for %s\n", of_node->name);
-		return ret;
-	}
-
-	scalar_msg.hw_type = grp->hw_type;
-	scalar_msg.mon_idx = mon->index;
-	scalar_msg.val = mon->freq_scale_pct;
-	ret = ops->set_param(memlat_data->ph, &scalar_msg,
-			MEMLAT_ALGO_STR, MEMLAT_FREQ_SCALE_PCT, sizeof(scalar_msg));
-	if (ret < 0) {
-		pr_err("failed to set freq_scale_pct for %s\n", of_node->name);
-		return ret;
-	}
-	scalar_msg.hw_type = grp->hw_type;
-	scalar_msg.mon_idx = mon->index;
-	scalar_msg.val = mon->freq_scale_ceil_mhz;
-	ret = ops->set_param(memlat_data->ph, &scalar_msg,
-			MEMLAT_ALGO_STR, MEMLAT_FREQ_SCALE_CEIL_MHZ, sizeof(scalar_msg));
-	if (ret < 0) {
-		pr_err("failed to failed to set freq_scale_ceil on %s\n", of_node->name);
-		return ret;
-	}
-	scalar_msg.hw_type = grp->hw_type;
-	scalar_msg.mon_idx = mon->index;
-	scalar_msg.val = mon->freq_scale_floor_mhz;
-	ret = ops->set_param(memlat_data->ph, &scalar_msg,
-			MEMLAT_ALGO_STR, MEMLAT_FREQ_SCALE_FLOOR_MHZ, sizeof(scalar_msg));
-	if (ret < 0) {
-		pr_err("failed to failed to set freq_scale_floor on %s\n", of_node->name);
-		return ret;
-	}
-
-	map_msg.hw_type = grp->hw_type;
-	map_msg.mon_idx = mon->index;
-	map_msg.nr_rows = mon->freq_map_len;
-	for (i = 0; i < mon->freq_map_len; i++) {
-		map_msg.tbl[i].v1 = mon->freq_map[i].cpufreq_mhz;
-		if (mon->freq_map[i].memfreq_khz > 1000)
-			map_msg.tbl[i].v2 = mon->freq_map[i].memfreq_khz / 1000;
-		else
-			/* in case of DDRQOS, we do not want to divide by 1000 */
-			map_msg.tbl[i].v2 = mon->freq_map[i].memfreq_khz;
-	}
-	ret = ops->set_param(memlat_data->ph, &map_msg,
-			MEMLAT_ALGO_STR, MEMLAT_MON_FREQ_MAP, sizeof(map_msg));
-	if (ret < 0) {
-		pr_err("failed to configure freq_map for %s\n", of_node->name);
-		return ret;
-	}
-
-	scalar_msg.hw_type = grp->hw_type;
-	scalar_msg.mon_idx = mon->index;
-	scalar_msg.val = mon->min_freq;
-	ret = ops->set_param(memlat_data->ph, &scalar_msg,
-			MEMLAT_ALGO_STR, MEMLAT_SET_MIN_FREQ, sizeof(scalar_msg));
-	if (ret < 0) {
-		pr_err("failed to set min_freq for %s\n", of_node->name);
-		return ret;
-	}
-	scalar_msg.hw_type = grp->hw_type;
-	scalar_msg.mon_idx = mon->index;
-	scalar_msg.val = mon->max_freq;
-	ret = ops->set_param(memlat_data->ph, &scalar_msg,
-			MEMLAT_ALGO_STR, MEMLAT_SET_MAX_FREQ, sizeof(scalar_msg));
-	if (ret < 0)
-		pr_err("failed to set max_freq for %s\n", of_node->name);
-
-	return ret;
-}
-
-static int cpucp_memlat_init(struct scmi_device *sdev)
-{
-	int ret = 0, i, j;
-	struct scmi_protocol_handle *ph;
-	const struct qcom_scmi_vendor_ops *ops;
-	struct memlat_group *grp;
-	struct memlat_mon *mon;
-	bool start_cpucp_timer = false;
-
-	if (!sdev || !sdev->handle)
-		return -EINVAL;
-
-	ops = sdev->handle->devm_protocol_get(sdev, QCOM_SCMI_VENDOR_PROTOCOL, &ph);
-	if (IS_ERR(ops)) {
-		ret = PTR_ERR(ops);
-		ops = NULL;
-		return ret;
-	}
-
-	mutex_lock(&memlat_lock);
-	memlat_data->ph = ph;
-	memlat_data->ops = ops;
-
-	/* Configure common events */
-	ret = configure_cpucp_common_events();
-	if (ret < 0) {
-		pr_err("Failed to configure common events: %d\n", ret);
-		goto memlat_unlock;
-	}
-
-	/* Configure group/mon parameters */
-	for (i = 0; i < MAX_MEMLAT_GRPS; i++) {
-		grp = memlat_data->groups[i];
-		if (!grp || !grp->cpucp_enabled)
-			continue;
-		ret = configure_cpucp_grp(grp);
-		if (ret < 0) {
-			pr_err("Failed to configure mem group: %d\n", ret);
-			goto memlat_unlock;
-		}
-
-		for (j = 0; j < grp->num_inited_mons; j++) {
-			mon = &grp->mons[j];
-			if (!(mon->type & CPUCP_MON))
-				continue;
-			/* Configure per monitor parameters */
-			ret = configure_cpucp_mon(mon);
-			if (ret < 0) {
-				pr_err("failed to configure mon: %d\n", ret);
-				goto memlat_unlock;
-			}
-			start_cpucp_timer = true;
-		}
-	}
-	ret = ops->set_param(memlat_data->ph, &memlat_data->sample_ms,
-			MEMLAT_ALGO_STR, MEMLAT_SAMPLE_MS, sizeof(memlat_data->sample_ms));
-
-	if (ret < 0) {
-		pr_err("failed to set cpucp sample_ms ret = %d\n", ret);
-		goto memlat_unlock;
-	}
-
-	/* Start sampling and voting timer */
-	if (start_cpucp_timer) {
-		ret = ops->start_activity(memlat_data->ph, NULL,
-			MEMLAT_ALGO_STR, MEMLAT_START_TIMER, 0);
-		if (ret < 0)
-			pr_err("Error in starting the mem group timer %d\n", ret);
-	}
-
-memlat_unlock:
-	if (ret < 0)
-		memlat_data->ops = NULL;
-	mutex_unlock(&memlat_lock);
-	return ret;
-}
-#endif
 #define INST_EV		0x08
 #define CYC_EV		0x11
 static int memlat_dev_probe(struct platform_device *pdev)
@@ -1723,18 +1084,6 @@ static int memlat_dev_probe(struct platform_device *pdev)
 	struct memlat_dev_data *dev_data;
 	int i, cpu, ret;
 	u32 event_id;
-
-#if IS_ENABLED(CONFIG_QTI_SCMI_VENDOR_PROTOCOL)
-	struct scmi_device *scmi_dev;
-
-	scmi_dev = get_qcom_scmi_device();
-	if (IS_ERR(scmi_dev)) {
-		ret = PTR_ERR(scmi_dev);
-		if (ret == -EPROBE_DEFER)
-			return ret;
-		dev_err(dev, "Error getting scmi_dev ret = %d\n", ret);
-	}
-#endif
 
 	dev_data = devm_kzalloc(dev, sizeof(*dev_data), GFP_KERNEL);
 	if (!dev_data)
@@ -1826,7 +1175,6 @@ static int memlat_grp_probe(struct platform_device *pdev)
 	of_node = of_parse_phandle(dev->of_node, "qcom,target-dev", 0);
 	if (!of_node) {
 		dev_err(dev, "Unable to find target-dev for grp\n");
-		of_node_put(of_node);
 		return -EINVAL;
 	}
 
@@ -1906,6 +1254,8 @@ static int memlat_grp_probe(struct platform_device *pdev)
 		memlat_grp->fp_votes = devm_kzalloc(dev, NUM_FP_VOTERS *
 						sizeof(*memlat_grp->fp_votes),
 						GFP_KERNEL);
+		if (!memlat_grp->fp_votes)
+			return -ENOMEM;
 	}
 
 	num_mons = of_get_available_child_count(dev->of_node);
@@ -1984,14 +1334,7 @@ static int memlat_mon_probe(struct platform_device *pdev)
 	struct memlat_group *memlat_grp;
 	struct memlat_mon *mon;
 	struct device_node *of_tbl_node, *of_node = dev->of_node;
-#if IS_ENABLED(CONFIG_QTI_SCMI_VENDOR_PROTOCOL)
-	int cpucp_ret = 0;
-	struct scmi_device *scmi_dev;
-#endif
 
-	ret = cpu_logical_to_phys(0);
-	if (ret == -EPROBE_DEFER)
-		return ret;
 	memlat_grp = dev_get_drvdata(dev->parent);
 	if (!memlat_grp) {
 		dev_err(dev, "Mon probe called without memlat_grp inited.\n");
@@ -2003,13 +1346,12 @@ static int memlat_mon_probe(struct platform_device *pdev)
 	mon->memlat_grp = memlat_grp;
 	mon->dev = dev;
 
-	if (get_mask_and_mpidr_from_pdev(pdev, &mon->cpus, &mon->cpus_mpidr)) {
+	if (get_mask_from_pdev(pdev, &mon->cpus)) {
 		dev_err(dev, "Mon missing cpulist\n");
 		ret = -ENODEV;
 		memlat_grp->num_mons--;
 		goto unlock_out_init;
 	}
-
 
 	mutex_lock(&memlat_lock);
 	if (!memlat_data->sampling_inited) {
@@ -2036,11 +1378,6 @@ static int memlat_mon_probe(struct platform_device *pdev)
 	if (of_property_read_bool(dev->of_node, "qcom,threadlat-enabled"))
 		mon->type |= THREADLAT_MON;
 
-	if (of_property_read_bool(dev->of_node, "qcom,cpucp-enabled")) {
-		mon->type |= CPUCP_MON;
-		memlat_grp->cpucp_enabled = true;
-	}
-
 	if (!mon->type) {
 		dev_err(dev, "No types configured for mon!\n");
 		ret = -ENODEV;
@@ -2058,7 +1395,6 @@ static int memlat_mon_probe(struct platform_device *pdev)
 	mon->wb_filter_ipm = 25000;
 	mon->freq_scale_ceil_mhz = 5000;
 	mon->freq_scale_floor_mhz = 5000;
-
 
 	of_node = of_parse_phandle(of_node, COREDEV_TBL_PROP, 0);
 	if (!of_node)
@@ -2098,22 +1434,10 @@ static int memlat_mon_probe(struct platform_device *pdev)
 		goto unlock_out;
 	}
 
-	mon->index = memlat_grp->num_inited_mons++;
+	memlat_grp->num_inited_mons++;
 unlock_out_init:
-	if (memlat_grps_and_mons_inited()) {
+	if (memlat_grps_and_mons_inited())
 		memlat_data->inited = true;
-#if IS_ENABLED(CONFIG_QTI_SCMI_VENDOR_PROTOCOL)
-		scmi_dev = get_qcom_scmi_device();
-		if (IS_ERR(scmi_dev)) {
-			cpucp_ret = PTR_ERR(scmi_dev);
-			dev_err(dev, "get_qcom_scmi_device ret: %d\n", cpucp_ret);
-		} else {
-			cpucp_ret = cpucp_memlat_init(scmi_dev);
-			if (cpucp_ret < 0)
-				dev_err(dev, "Err during cpucp_memlat_init: %d\n", cpucp_ret);
-		}
-#endif
-	}
 
 unlock_out:
 	mutex_unlock(&memlat_grp->mons_lock);
@@ -2135,6 +1459,7 @@ static int qcom_memlat_probe(struct platform_device *pdev)
 		if (memlat_data) {
 			dev_err(dev, "only one memlat device allowed\n");
 			ret = -ENODEV;
+			break;
 		}
 		ret = memlat_dev_probe(pdev);
 		if (!ret && of_get_available_child_count(dev->of_node))
@@ -2191,8 +1516,5 @@ static int __init qcom_memlat_init(void)
 }
 late_initcall(qcom_memlat_init);
 
-#if IS_ENABLED(CONFIG_QTI_SCMI_VENDOR_PROTOCOL)
-MODULE_SOFTDEP("pre: qcom_scmi_client");
-#endif
 MODULE_DESCRIPTION("QCOM MEMLAT Driver");
 MODULE_LICENSE("GPL");

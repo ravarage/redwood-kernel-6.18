@@ -92,23 +92,6 @@ static ssize_t show_##name(struct kobject *kobj,			\
 	return scnprintf(buf, PAGE_SIZE, "%u\n", hw->name);		\
 }									\
 
-#define store_attr(name, _min, _max) \
-static ssize_t store_##name(struct kobject *kobj,			\
-			struct attribute *attr, const char *buf,	\
-			size_t count)					\
-{									\
-	int ret;							\
-	unsigned int val;						\
-	struct dcvs_hw *hw = to_dcvs_hw(kobj);			\
-	ret = kstrtouint(buf, 10, &val);				\
-	if (ret < 0)							\
-		return ret;						\
-	val = max(val, _min);						\
-	val = min(val, _max);						\
-	hw->name = val;						\
-	return count;							\
-}									\
-
 static ssize_t store_boost_freq(struct kobject *kobj,
 			struct attribute *attr, const char *buf,
 			size_t count)
@@ -459,7 +442,7 @@ int qcom_dcvs_register_voter(const char *name, enum dcvs_hw_type hw_type,
 	if (!name || hw_type >= NUM_DCVS_HW_TYPES || path_type >= NUM_DCVS_PATHS)
 		return -EINVAL;
 
-	if (!dcvs_data->inited)
+	if (!dcvs_data || !dcvs_data->inited)
 		return -EPROBE_DEFER;
 
 	path = get_dcvs_path(hw_type, path_type);
@@ -536,7 +519,7 @@ struct kobject *qcom_dcvs_kobject_get(enum dcvs_hw_type type)
 	if (type > NUM_DCVS_HW_TYPES)
 		return ERR_PTR(-EINVAL);
 
-	if (!dcvs_data->inited)
+	if (!dcvs_data || !dcvs_data->inited)
 		return ERR_PTR(-EPROBE_DEFER);
 
 	if (type == NUM_DCVS_HW_TYPES)
@@ -560,7 +543,7 @@ int qcom_dcvs_hw_minmax_get(enum dcvs_hw_type hw_type, u32 *min, u32 *max)
 	if (hw_type >= NUM_DCVS_HW_TYPES)
 		return -EINVAL;
 
-	if (!dcvs_data->inited)
+	if (!dcvs_data || !dcvs_data->inited)
 		return -EPROBE_DEFER;
 
 	hw = dcvs_data->hw_devs[hw_type];

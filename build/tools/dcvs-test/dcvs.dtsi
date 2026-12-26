@@ -1,0 +1,73 @@
+/* Added to QEMU's own device tree: the drivers' registers are plain memory at 0x60000000. */
+/ {
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+		regs@60000000 {
+			reg = <0 0x60000000 0 0x10000>;
+			no-map;
+		};
+	};
+
+	soc {
+		compatible = "simple-bus";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		llcc-pmu@60002000 {
+			compatible = "qcom,llcc-pmu-ver2";
+			reg = <0 0x60002000 0 0x300>;
+			reg-names = "lagg-base";
+		};
+
+		pmu {
+			compatible = "qcom,pmu";
+			qcom,pmu-events-tbl = <0x08 0xf 0xff 0xff>, <0x11 0xf 0xff 0xff>,
+					      <0x1000 0xf 0xff 0xff>;
+		};
+
+		dcvs {
+			compatible = "qcom,dcvs";
+			#address-cells = <2>;
+			#size-cells = <2>;
+			ranges;
+
+			l3hw: l3 {
+				compatible = "qcom,dcvs-hw";
+				reg = <0 0x60000000 0 0xa0>, <0 0x60001000 0 0x100>;
+				reg-names = "l3tbl-base", "l3-base";
+				qcom,dcvs-hw-type = <2>;
+				qcom,bus-width = <32>;
+
+				l3sp: sp {
+					compatible = "qcom,dcvs-path";
+					qcom,dcvs-path-type = <0>;
+					qcom,shared-offset = <0x90>;
+				};
+			};
+		};
+
+		memlat {
+			compatible = "qcom,memlat";
+
+			l3 {
+				compatible = "qcom,memlat-grp";
+				qcom,target-dev = <&l3hw>;
+				qcom,sampling-path = <&l3sp>;
+				qcom,miss-ev = <0x1000>;
+
+				all {
+					compatible = "qcom,memlat-mon";
+					qcom,cpulist = <&{/cpus/cpu@0} &{/cpus/cpu@1}
+							&{/cpus/cpu@2} &{/cpus/cpu@3}>;
+					qcom,cpufreq-memfreq-tbl = <500000 307200>, <1100000 614400>,
+								   <2000000 1152000>, <3000000 1536000>;
+					qcom,sampling-enabled;
+					qcom,compute-mon;
+				};
+			};
+		};
+	};
+};

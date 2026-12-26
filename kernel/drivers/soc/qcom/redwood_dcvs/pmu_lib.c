@@ -11,11 +11,8 @@
 #include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/errno.h>
-#include <linux/io.h>
 #include <linux/platform_device.h>
 #include <linux/of.h>
-#include <linux/of_address.h>
-#include <linux/of_fdt.h>
 #include <linux/of_device.h>
 #include <linux/slab.h>
 #include <linux/cpu_pm.h>
@@ -24,7 +21,6 @@
 #include <linux/spinlock.h>
 #include <linux/perf_event.h>
 #include <linux/cpuidle.h>
-#include <linux/cpu_phys_log_map.h>
 #include <trace/events/power.h>
 #include <trace/hooks/cpuidle.h>
 #include <soc/qcom/pmu_lib.h>
@@ -32,30 +28,6 @@
 #include <linux/perf/arm_pmu.h>
 
 #define MAX_PMU_EVS	QCOM_PMU_MAX_EVS
-#define INVALID_ID	0xFF
-static void __iomem *pmu_base;
-static uint32_t phys_cpu[NR_CPUS];
-
-#if IS_ENABLED(CONFIG_QTI_SCMI_VENDOR_PROTOCOL)
-#include <linux/qcom_scmi_vendor.h>
-#define MAX_NUM_CPUS		8
-#define PMUMAP_ALGO_STR 0x504D554D4150 /* "PMUMAP" */
-
-enum scmi_c1dcvs_protocol_cmd {
-	SET_PMU_MAP = 11,
-	SET_ENABLE_TRACE,
-	SET_ENABLE_CACHING,
-};
-
-struct pmu_map_msg {
-	uint8_t hw_cntrs[MAX_NUM_CPUS][MAX_CPUCP_EVT];
-};
-#endif
-
-struct cpucp_pmu_ctrs {
-	u32 evctrs[MAX_CPUCP_EVT];
-	u32 valid;
-};
 
 struct event_data {
 	u32			event_id;
@@ -63,7 +35,6 @@ struct event_data {
 	int			cpu;
 	u64			cached_count;
 	enum amu_counters	amu_id;
-	enum cpucp_ev_idx	cid;
 };
 
 struct amu_data {
@@ -85,18 +56,10 @@ static DEFINE_PER_CPU(struct cpu_data *, cpu_ev_data);
 static bool qcom_pmu_inited;
 static bool pmu_long_counter;
 static int cpuhp_state;
-static struct scmi_protocol_handle *ph;
-#if IS_ENABLED(CONFIG_QTI_SCMI_VENDOR_PROTOCOL)
-static const struct qcom_scmi_vendor_ops *ops;
-#else
-static const struct scmi_pmu_vendor_ops *ops;
-#endif
 static LIST_HEAD(idle_notif_list);
 static DEFINE_SPINLOCK(idle_list_lock);
-static struct cpucp_hlos_map cpucp_map[MAX_CPUCP_EVT];
 static struct kobject pmu_kobj;
 static bool pmu_counters_enabled = true;
-static unsigned int pmu_enable_trace;
 static bool llcc_ignore_setup;
 
 /*
@@ -111,52 +74,12 @@ static inline bool is_amu_valid(enum amu_counters amu_id)
 }
 
 /*
- * is_cid_valid: Check if events are supported and if the id corresponds to the
- * supported CPUCP events i.e. enum cpucp_ev_idx,
- */
-static inline bool is_cid_valid(enum cpucp_ev_idx cid)
-{
-	return (cid >= CPU_CYC_EVT && cid < MAX_CPUCP_EVT);
-}
-
-/*
  * is_event_valid: Check if event has an id and a corresponding pevent or
  * valid amu id.
  */
 static inline bool is_event_valid(struct event_data *ev)
 {
 	return (ev->event_id && (ev->pevent || is_amu_valid(ev->amu_id)));
-}
-
-/*
- * is_event_shared: Check if event is supposed to be shared with cpucp.
- */
-static inline bool is_event_shared(struct event_data *ev)
-{
-	return (is_cid_valid(ev->cid) && cpucp_map[ev->cid].shared);
-}
-
-#define CYCLE_COUNTER_ID 0x11
-static inline u64 cached_count_value(struct event_data *ev, u64 event_cached_count, bool amu)
-{
-	struct arm_pmu *cpu_pmu;
-
-	if (amu || !ev->pevent)
-		return event_cached_count;
-
-	cpu_pmu = container_of(ev->pevent->pmu, struct arm_pmu, pmu);
-
-	if (cpu_pmu->pmuver >= ID_AA64DFR0_EL1_PMUVer_V3P5)
-		event_cached_count |= (pmu_long_counter ? BIT(63) : GENMASK(63, 31));
-	else {
-		if (ev->event_id == CYCLE_COUNTER_ID)
-			event_cached_count |= GENMASK(63, 31);
-		else
-			event_cached_count = ((event_cached_count & GENMASK(31, 0)) |
-						BIT(31));
-	}
-
-	return event_cached_count;
 }
 
 static struct perf_event_attr *alloc_attr(void)
@@ -185,9 +108,6 @@ static int set_event(struct event_data *ev, int cpu,
 		goto set_cpu;
 	else
 		ev->amu_id = SYS_AMU_MAX;
-
-	if (!is_cid_valid(ev->cid))
-		ev->cid = MAX_CPUCP_EVT;
 
 	if (!ev->event_id)
 		return 0;
@@ -383,20 +303,6 @@ static struct event_data *get_event(u32 event_id, int cpu)
 	return ERR_PTR(-ENOENT);
 }
 
-int qcom_get_cpucp_id(u32 event_id, int cpu)
-{
-	struct event_data *event;
-
-	event = get_event(event_id, cpu);
-	if (IS_ERR(event)) {
-		pr_err("error getting event %ld\n", PTR_ERR(event));
-		return PTR_ERR(event);
-	}
-
-	return event->cid;
-}
-EXPORT_SYMBOL_GPL(qcom_get_cpucp_id);
-
 int qcom_pmu_event_supported(u32 event_id, int cpu)
 {
 	struct event_data *event;
@@ -474,74 +380,6 @@ int qcom_pmu_idle_unregister(struct qcom_pmu_notif_node *idle_node)
 }
 EXPORT_SYMBOL_GPL(qcom_pmu_idle_unregister);
 
-static int events_caching_enable(void)
-{
-	int ret = 0;
-	unsigned int enable = 1;
-
-	if (!qcom_pmu_inited)
-		return -EPROBE_DEFER;
-	if (!ops || !pmu_base)
-		return ret;
-#if IS_ENABLED(CONFIG_QTI_SCMI_VENDOR_PROTOCOL)
-	ret = ops->set_param(ph, &enable, PMUMAP_ALGO_STR,
-		SET_ENABLE_CACHING, sizeof(enable));
-#else
-	ret = ops->set_cache_enable(ph, &enable);
-#endif
-	if (ret < 0)
-		pr_err("failed to set cache enable tunable :%d\n", ret);
-	return ret;
-}
-
-static int configure_cpucp_map(cpumask_t mask)
-{
-	struct event_data *event;
-	int i, cpu, ret = 0, cid;
-	uint8_t pmu_map[MAX_NUM_CPUS][MAX_CPUCP_EVT];
-	struct cpu_data *cpu_data;
-#if IS_ENABLED(CONFIG_QTI_SCMI_VENDOR_PROTOCOL)
-	int j;
-	struct pmu_map_msg msg;
-#endif
-	if (!qcom_pmu_inited)
-		return -EPROBE_DEFER;
-	if (!ops)
-		return ret;
-
-	/*
-	 * Only set the hw cntrs for cpus that are part of the cpumask passed
-	 * in argument and cpucp_map events mask. Set rest of the memory with
-	 * INVALID_ID which is ignored on cpucp side.
-	 */
-	memset(pmu_map, INVALID_ID, MAX_NUM_CPUS * MAX_CPUCP_EVT);
-	for_each_cpu(cpu, &mask) {
-		cpu_data = per_cpu(cpu_ev_data, cpu);
-		for (i = 0; i < cpu_data->num_evs; i++) {
-			event = &cpu_data->events[i];
-			cid = event->cid;
-			if (!is_event_shared(event) ||
-			    is_amu_valid(event->amu_id) || !event->pevent ||
-			    !cpumask_test_cpu(cpu, to_cpumask(&cpucp_map[cid].cpus)))
-				continue;
-			pmu_map[phys_cpu[cpu]][cid] = event->pevent->hw.idx;
-		}
-	}
-#if IS_ENABLED(CONFIG_QTI_SCMI_VENDOR_PROTOCOL)
-	for (i = 0; i < MAX_NUM_CPUS; i++) {
-		for (j = 0; j < MAX_CPUCP_EVT; j++)
-			msg.hw_cntrs[i][j] = pmu_map[i][j];
-	}
-	ret = ops->set_param(ph, &msg, PMUMAP_ALGO_STR, SET_PMU_MAP, sizeof(msg));
-#else
-	ret = ops->set_pmu_map(ph, pmu_map);
-#endif
-	if (ret < 0)
-		pr_err("failed to set pmu map :%d\n", ret);
-
-	return ret;
-}
-
 static void qcom_pmu_idle_enter_notif(void *unused, int *state,
 				      struct cpuidle_device *dev)
 {
@@ -590,71 +428,22 @@ static void qcom_pmu_idle_exit_notif(void *unused, int state,
 	spin_unlock_irqrestore(&cpu_data->read_lock, flags);
 }
 
+/* Between CPU_PM_ENTER and CPU_PM_EXIT readers get the cached counts. */
 static int memlat_pm_notif(struct notifier_block *nb, unsigned long action,
 			   void *data)
 {
-	int cpu = smp_processor_id();
-	struct cpu_data *cpu_data = per_cpu(cpu_ev_data, cpu);
-	struct event_data *ev;
-	int i, cid, aid;
-	u32 count;
-	bool pmu_valid = false;
-	bool read_ev  = true;
-	struct cpucp_pmu_ctrs *base = pmu_base + (sizeof(struct cpucp_pmu_ctrs) * cpu);
+	struct cpu_data *cpu_data = per_cpu(cpu_ev_data, smp_processor_id());
 	unsigned long flags;
 
-	/* Exit if cpu is in hotplug */
 	spin_lock_irqsave(&cpu_data->read_lock, flags);
-	if (cpu_data->is_hp) {
-		spin_unlock_irqrestore(&cpu_data->read_lock, flags);
-		return NOTIFY_OK;
+	/* Leave a cpu that is going down alone */
+	if (!cpu_data->is_hp) {
+		if (action == CPU_PM_ENTER)
+			cpu_data->is_pc = true;
+		else if (action == CPU_PM_ENTER_FAILED || action == CPU_PM_EXIT)
+			cpu_data->is_pc = false;
 	}
-
-	switch (action) {
-	case CPU_PM_ENTER:
-		break;
-	case CPU_PM_ENTER_FAILED:
-	case CPU_PM_EXIT:
-		if (pmu_base)
-			writel_relaxed(0, &base->valid);
-		cpu_data->is_pc = false;
-		spin_unlock_irqrestore(&cpu_data->read_lock, flags);
-		return NOTIFY_OK;
-	default:
-		spin_unlock_irqrestore(&cpu_data->read_lock, flags);
-		return NOTIFY_OK;
-	}
-
-	if (cpu_data->is_idle || cpu_data->is_pc)
-		read_ev = false;
-	else
-		atomic_inc(&cpu_data->read_cnt);
-	cpu_data->is_pc = true;
 	spin_unlock_irqrestore(&cpu_data->read_lock, flags);
-
-	if (!pmu_base)
-		goto dec_read_cnt;
-
-	for (i = 0; i < cpu_data->num_evs; i++) {
-		ev = &cpu_data->events[i];
-		cid = ev->cid;
-		aid = ev->amu_id;
-		if (!is_event_valid(ev) || !is_event_shared(ev))
-			continue;
-		if (read_ev)
-			ev->cached_count = read_event(ev, true);
-		/* Store pmu values in allocated cpucp pmu region */
-		pmu_valid = true;
-		count = cached_count_value(ev, ev->cached_count, is_amu_valid(aid));
-		writel_relaxed(count, &base->evctrs[cid]);
-	}
-	/* Set valid cache flag to allow cpucp to read from this memory location */
-	if (pmu_valid)
-		writel_relaxed(1, &base->valid);
-
-dec_read_cnt:
-	if (read_ev)
-		atomic_dec(&cpu_data->read_cnt);
 
 	return NOTIFY_OK;
 }
@@ -671,8 +460,6 @@ static int qcom_pmu_hotplug_coming_up(unsigned int cpu)
 	int i, ret = 0;
 	unsigned long flags;
 	struct event_data *ev;
-	struct cpucp_pmu_ctrs *base = pmu_base + (sizeof(struct cpucp_pmu_ctrs) * cpu);
-	cpumask_t mask;
 
 	if (!attr)
 		return -ENOMEM;
@@ -689,12 +476,6 @@ static int qcom_pmu_hotplug_coming_up(unsigned int cpu)
 			break;
 		}
 	}
-	cpumask_clear(&mask);
-	cpumask_set_cpu(cpu, &mask);
-	configure_cpucp_map(mask);
-	/* Set valid as 0 as exiting hotplug */
-	if (pmu_base)
-		writel_relaxed(0, &base->valid);
 
 	spin_lock_irqsave(&cpu_data->read_lock, flags);
 	cpu_data->is_hp = false;
@@ -708,11 +489,8 @@ static int qcom_pmu_hotplug_going_down(unsigned int cpu)
 {
 	struct cpu_data *cpu_data = per_cpu(cpu_ev_data, cpu);
 	struct event_data *ev;
-	int i, cid, aid;
 	unsigned long flags;
-	bool pmu_valid = false;
-	u32 count;
-	struct cpucp_pmu_ctrs *base = pmu_base + (sizeof(struct cpucp_pmu_ctrs) * cpu);
+	int i;
 
 	if (!qcom_pmu_inited)
 		return 0;
@@ -724,22 +502,12 @@ static int qcom_pmu_hotplug_going_down(unsigned int cpu)
 		udelay(10);
 	for (i = 0; i < cpu_data->num_evs; i++) {
 		ev = &cpu_data->events[i];
-		cid = ev->cid;
-		aid = ev->amu_id;
 		if (!is_event_valid(ev))
 			continue;
-		ev->cached_count = read_event(ev, false);
-		/* Store pmu values in allocated cpucp pmu region */
-		if (pmu_base && is_event_shared(ev)) {
-			pmu_valid = true;
-			count = cached_count_value(ev, ev->cached_count, is_amu_valid(aid));
-			writel_relaxed(count, &base->evctrs[cid]);
-		}
+		read_event(ev, false);
 		delete_event(ev);
 	}
 
-	if (pmu_valid)
-		writel_relaxed(1, &base->valid);
 	return 0;
 }
 
@@ -764,34 +532,17 @@ static int qcom_pmu_cpu_hp_init(void) { return 0; }
 static void cache_counters(void)
 {
 	struct cpu_data *cpu_data;
-	int i, cid, aid;
-	unsigned int cpu;
 	struct event_data *event;
-	struct cpucp_pmu_ctrs *base;
-	bool pmu_valid;
-	u32 count;
+	unsigned int cpu;
+	int i;
 
 	for_each_possible_cpu(cpu) {
 		cpu_data = per_cpu(cpu_ev_data, cpu);
-		base = pmu_base + (sizeof(struct cpucp_pmu_ctrs) * cpu);
-		pmu_valid = false;
 		for (i = 0; i < cpu_data->num_evs; i++) {
 			event = &cpu_data->events[i];
-			cid = event->cid;
-			aid = event->amu_id;
-			if (!is_event_valid(event))
-				continue;
-			read_event(event, false);
-			/* Store pmu values in allocated cpucp pmu region */
-			if (pmu_base && is_event_shared(event)) {
-				pmu_valid = true;
-				count = cached_count_value(event, event->cached_count,
-							   is_amu_valid(aid));
-				writel_relaxed(count, &base->evctrs[cid]);
-			}
+			if (is_event_valid(event))
+				read_event(event, false);
 		}
-		if (pmu_valid)
-			writel_relaxed(1, &base->valid);
 	}
 }
 
@@ -921,55 +672,11 @@ static void load_pmu_counters(void)
 		pr_err("Error setting up counters %d\n", ret);
 		return;
 	}
-	configure_cpucp_map(*cpu_possible_mask);
 	pmu_counters_enabled = true;
 	pr_info("Enabled all perf counters\n");
 }
 
-int cpucp_pmu_init(struct scmi_device *sdev)
-{
-	int pcpu, ret = 0;
-	uint32_t cpu;
-
-	if (!sdev || !sdev->handle || !pmu_base)
-		return -EINVAL;
-
-#if IS_ENABLED(CONFIG_QTI_SCMI_VENDOR_PROTOCOL)
-	ops = sdev->handle->devm_protocol_get(sdev, QCOM_SCMI_VENDOR_PROTOCOL, &ph);
-#else
-	ops = sdev->handle->devm_protocol_get(sdev, SCMI_PMU_PROTOCOL, &ph);
-#endif
-	if (IS_ERR(ops)) {
-		ret = PTR_ERR(ops);
-		ops = NULL;
-		return ret;
-	}
-
-	for_each_possible_cpu(cpu) {
-		pcpu = cpu_logical_to_phys(cpu);
-		if (pcpu < 0)
-			pcpu = cpu;
-		phys_cpu[cpu] = pcpu;
-	}
-	/*
-	 * If communication with cpucp doesn't succeed here the device memory
-	 * will be de-allocated. Make ops NULL to avoid further scmi calls.
-	 */
-	ret = configure_cpucp_map(*cpu_possible_mask);
-	if (ret < 0) {
-		ops = NULL;
-		return ret;
-	}
-
-	ret = events_caching_enable();
-	if (ret < 0)
-		ops = NULL;
-
-	return ret;
-}
-EXPORT_SYMBOL_GPL(cpucp_pmu_init);
-
-static int configure_pmu_event(u32 event_id, int amu_id, int cid, int cpu)
+static int configure_pmu_event(u32 event_id, int amu_id, int cpu)
 {
 	struct cpu_data *cpu_data;
 	struct event_data *event;
@@ -984,19 +691,18 @@ static int configure_pmu_event(u32 event_id, int amu_id, int cid, int cpu)
 	event = &cpu_data->events[cpu_data->num_evs];
 	event->event_id = event_id;
 	event->amu_id = amu_id;
-	event->cid = cid;
 	cpu_data->num_evs++;
 
 	return 0;
 }
 
 #define PMU_TBL_PROP	"qcom,pmu-events-tbl"
-#define NUM_COL		4
+#define NUM_COL		4	/* event, cpus, AMU id, CPUCP id (unused) */
 static int init_pmu_events(struct device *dev)
 {
 	struct device_node *of_node = dev->of_node;
 	int ret, len, i, j, cpu;
-	u32 data = 0, event_id, cid;
+	u32 data = 0, event_id;
 	unsigned long cpus;
 	int amu_id;
 
@@ -1029,25 +735,16 @@ static int init_pmu_events(struct device *dev)
 		if (ret < 0)
 			return -EINVAL;
 
-		ret = of_property_read_u32_index(of_node, PMU_TBL_PROP, j + 3,
-						 &cid);
-		if (ret < 0)
-			return -EINVAL;
-
 		for_each_cpu(cpu, to_cpumask(&cpus)) {
 			if (cpumask_test_cpu(cpu, cpu_possible_mask)) {
-				ret = configure_pmu_event(event_id, amu_id, cid, cpu);
+				ret = configure_pmu_event(event_id, amu_id, cpu);
 				if (ret < 0)
 					return ret;
 			}
 		}
 
-		if (is_cid_valid(cid)) {
-			cpucp_map[cid].shared = true;
-			cpucp_map[cid].cpus = cpus;
-		}
-		dev_dbg(dev, "entry=%d: ev=%d, cpus=%lu cpucp id=%d amu_id=%d\n",
-			i, event_id, cpus, cid, amu_id);
+		dev_dbg(dev, "entry=%d: ev=%d, cpus=%lu amu_id=%d\n",
+			i, event_id, cpus, amu_id);
 	}
 
 	return 0;
@@ -1087,46 +784,9 @@ static ssize_t store_enable_counters(struct kobject *kobj,
 	return count;
 }
 
-static ssize_t show_enable_trace(struct kobject *kobj,
-				    struct attribute *attr, char *buf)
-{
-	return scnprintf(buf, PAGE_SIZE, "%u\n", pmu_enable_trace);
-}
-
-static ssize_t store_enable_trace(struct kobject *kobj,
-				     struct attribute *attr, const char *buf,
-				     size_t count)
-{
-	unsigned int var;
-	int ret;
-
-	if (!ops)
-		return -ENODEV;
-
-	ret = kstrtouint(buf, 10, &var);
-	if (ret < 0)
-		return ret;
-
-#if IS_ENABLED(CONFIG_QTI_SCMI_VENDOR_PROTOCOL)
-	ret = ops->set_param(ph, &var, PMUMAP_ALGO_STR, SET_ENABLE_TRACE, sizeof(var));
-#else
-	ret = ops->set_enable_trace(ph, &var);
-#endif
-	if (ret < 0) {
-		pr_err("failed to set enable_trace tunable: %d\n", ret);
-		return ret;
-	}
-
-	pmu_enable_trace = var;
-
-	return count;
-}
-
 PMU_ATTR_RW(enable_counters);
-PMU_ATTR_RW(enable_trace);
 static struct attribute *pmu_settings_attrs[] = {
 	&enable_counters.attr,
-	&enable_trace.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(pmu_settings);
@@ -1169,44 +829,10 @@ static const struct kobj_type pmu_settings_ktype = {
 static int qcom_pmu_driver_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev, *dev_root;
-	int ret = 0, idx, len;
+	int ret, len;
 	unsigned int cpu;
 	struct cpu_data *cpu_data;
-	struct resource res;
-#if IS_ENABLED(CONFIG_QTI_SCMI_VENDOR_PROTOCOL)
-	int cpucp_ret = 0;
-	struct scmi_device *scmi_dev;
 
-	scmi_dev = get_qcom_scmi_device();
-	if (IS_ERR(scmi_dev)) {
-		ret = PTR_ERR(scmi_dev);
-		if (ret == -EPROBE_DEFER)
-			return ret;
-		dev_err(dev, "Error getting scmi_dev ret = %d\n", ret);
-	}
-#endif
-	ret = cpu_logical_to_phys(0);
-	if (ret == -EPROBE_DEFER)
-		return ret;
-
-	if (!pmu_base) {
-		idx = of_property_match_string(dev->of_node, "reg-names", "pmu-base");
-		if (idx < 0) {
-			dev_dbg(dev, "pmu base not found\n");
-			goto skip_pmu;
-		}
-		ret = of_address_to_resource(dev->of_node, idx, &res);
-		if (ret < 0) {
-			dev_err(dev, "failed to get resource ret %d\n", ret);
-			goto skip_pmu;
-		}
-		pmu_base = devm_ioremap(dev, res.start, resource_size(&res));
-		if (!pmu_base)
-			goto skip_pmu;
-		/* Zero out the pmu memory region */
-		memset_io(pmu_base, 0, resource_size(&res));
-	}
-skip_pmu:
 	if (of_find_property(dev->of_node, "qcom,ignore-llcc-setup", &len)) {
 		dev_dbg(dev, "Ignoring llcc setup\n");
 		llcc_ignore_setup = true;
@@ -1251,13 +877,6 @@ skip_pmu:
 	}
 
 	qcom_pmu_inited = true;
-#if IS_ENABLED(CONFIG_QTI_SCMI_VENDOR_PROTOCOL)
-	if (!IS_ERR(scmi_dev) && pmu_base) {
-		cpucp_ret = cpucp_pmu_init(scmi_dev);
-		if (cpucp_ret < 0)
-			dev_err(dev, "Err during cpucp_pmu_init ret = %d\n", cpucp_ret);
-	}
-#endif
 	return ret;
 }
 
@@ -1287,8 +906,5 @@ static int __init qcom_pmu_init(void)
 }
 late_initcall(qcom_pmu_init);
 
-#if IS_ENABLED(CONFIG_QTI_SCMI_VENDOR_PROTOCOL)
-MODULE_SOFTDEP("pre: qcom_scmi_client");
-#endif
 MODULE_DESCRIPTION("QCOM PMU Driver");
 MODULE_LICENSE("GPL");
