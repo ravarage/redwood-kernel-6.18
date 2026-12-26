@@ -90,8 +90,7 @@ static void msm_pcm_route_event_handler(enum msm_pcm_routing_event event,
 		q6asm_cmd(pcm->audio_client, CMD_PAUSE);
 		q6asm_cmd(pcm->audio_client, CMD_FLUSH);
 		q6asm_run(pcm->audio_client, 0, 0, 0);
-		fallthrough;
-		/* fallthrough */
+		break;
 	default:
 		pr_err("%s: default event 0x%x\n", __func__, event);
 		break;
@@ -421,8 +420,8 @@ static int msm_pcm_open(struct snd_soc_component *component, struct snd_pcm_subs
 		if (!pdata) {
 			dev_err(component->dev,
 				"%s: platform data not populated\n", __func__);
-			mutex_unlock(&pcm->lock);
-			return -EINVAL;
+			ret = -EINVAL;
+			goto err;
 		}
 
 		pcm->audio_client = q6asm_audio_client_alloc(
@@ -430,8 +429,8 @@ static int msm_pcm_open(struct snd_soc_component *component, struct snd_pcm_subs
 		if (!pcm->audio_client) {
 			dev_err(component->dev,
 				"%s: Could not allocate memory\n", __func__);
-			mutex_unlock(&pcm->lock);
-			return -ENOMEM;
+			ret = -ENOMEM;
+			goto err;
 		}
 
 		pcm->audio_client->fedai_id = rtd->dai_link->id;
@@ -463,8 +462,8 @@ static int msm_pcm_open(struct snd_soc_component *component, struct snd_pcm_subs
 				"%s: pcm out open failed\n", __func__);
 			q6asm_audio_client_free(pcm->audio_client);
 			pcm->audio_client = NULL;
-			mutex_unlock(&pcm->lock);
-			return -ENOMEM;
+			ret = -ENOMEM;
+			goto err;
 		}
 		if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
 			pcm->playback_substream = substream;
@@ -497,6 +496,16 @@ static int msm_pcm_open(struct snd_soc_component *component, struct snd_pcm_subs
 	mutex_unlock(&pcm->lock);
 
 	return 0;
+
+err:
+	/* close is not called for a stream that did not open */
+	pcm->instance--;
+	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
+		pcm->playback_substream = NULL;
+	else
+		pcm->capture_substream = NULL;
+	mutex_unlock(&pcm->lock);
+	return ret;
 }
 
 static void stop_pcm(struct msm_pcm_loopback *pcm)
@@ -555,6 +564,11 @@ static int msm_pcm_close(struct snd_soc_component *component, struct snd_pcm_sub
 		dev_dbg(component->dev, "%s: end pcm call\n", __func__);
 		stop_pcm(pcm);
 	}
+	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
+		pcm->playback_substream = NULL;
+	else
+		pcm->capture_substream = NULL;
+	msm_adsp_clean_mixer_ctl_pp_event_queue(rtd);
 
 	if (!pcm->instance) {
 		mutex_lock(&loopback_session_lock);
@@ -579,7 +593,6 @@ static int msm_pcm_close(struct snd_soc_component *component, struct snd_pcm_sub
 		}
 		mutex_unlock(&loopback_session_lock);
 	}
-	msm_adsp_clean_mixer_ctl_pp_event_queue(substream->private_data);
 	mutex_unlock(&pcm->lock);
 	return ret;
 }

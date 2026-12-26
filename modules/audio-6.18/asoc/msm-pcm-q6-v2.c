@@ -344,6 +344,7 @@ static void event_handler(uint32_t opcode,
 	uint32_t size = 0;
 	uint8_t buf_index;
 	struct snd_soc_pcm_runtime *rtd;
+	unsigned long flags;
 	int ret = 0;
 
 	switch (opcode) {
@@ -488,7 +489,9 @@ static void event_handler(uint32_t opcode,
 						prtd->pcm_count,
 						0, 0, NO_TIMESTAMP);
 				}
+				atomic_set(&prtd->start, 1);
 			} else {
+				spin_lock_irqsave(&prtd->start_lock, flags);
 				while (atomic_read(&prtd->out_needed)) {
 					pr_debug("%s:writing %d bytes of buffer to dsp\n",
 						__func__,
@@ -498,9 +501,10 @@ static void event_handler(uint32_t opcode,
 						0, 0, NO_TIMESTAMP);
 					atomic_dec(&prtd->out_needed);
 					wake_up(&the_locks.write_wait);
-				};
+				}
+				atomic_set(&prtd->start, 1);
+				spin_unlock_irqrestore(&prtd->start_lock, flags);
 			}
-			atomic_set(&prtd->start, 1);
 			break;
 		case ASM_STREAM_CMD_REGISTER_PP_EVENTS:
 			pr_debug("%s: ASM_STREAM_CMD_REGISTER_PP_EVENTS:",
@@ -995,6 +999,7 @@ static int msm_pcm_open(struct snd_soc_component *component, struct snd_pcm_subs
 	if (prtd == NULL)
 		return -ENOMEM;
 
+	spin_lock_init(&prtd->start_lock);
 	prtd->substream = substream;
 	prtd->audio_client = q6asm_audio_client_alloc(
 				(app_cb)event_handler, prtd);
@@ -1110,6 +1115,8 @@ static int msm_pcm_playback_copy(struct snd_pcm_substream *substream, int a,
 	uint32_t idx = 0;
 	uint32_t size = 0;
 	uint32_t retries = 0;
+	unsigned long flags;
+	bool started;
 
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct msm_audio *prtd = runtime->private_data;
@@ -1174,7 +1181,13 @@ static int msm_pcm_playback_copy(struct snd_pcm_substream *substream, int a,
 			fbytes -= xfer;
 			pr_debug("%s:fbytes = %lu: xfer=%d, iov_offset=%zu \n", __func__,
 				 fbytes, xfer, iter->iov_offset);
-			if (atomic_read(&prtd->start)) {
+			/* until the DSP runs, event_handler() sends the buffer */
+			spin_lock_irqsave(&prtd->start_lock, flags);
+			started = atomic_read(&prtd->start);
+			if (!started)
+				atomic_inc(&prtd->out_needed);
+			spin_unlock_irqrestore(&prtd->start_lock, flags);
+			if (started) {
 				pr_debug("%s:writing %d bytes of buffer to dsp\n",
 						__func__, xfer);
 				ret = q6asm_write(prtd->audio_client, xfer,
@@ -1185,8 +1198,7 @@ static int msm_pcm_playback_copy(struct snd_pcm_substream *substream, int a,
 						prtd->audio_client);
 					goto fail;
 				}
-			} else
-				atomic_inc(&prtd->out_needed);
+			}
 			atomic_dec(&prtd->out_count);
 		}
 	}

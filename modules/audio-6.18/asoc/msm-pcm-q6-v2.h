@@ -93,6 +93,7 @@ struct msm_audio {
 	atomic_t out_count;
 	atomic_t in_count;
 	atomic_t out_needed;
+	spinlock_t start_lock;	/* start and out_needed, non-mmap playback */
 	atomic_t eos;
 	int out_head;
 	int periods;

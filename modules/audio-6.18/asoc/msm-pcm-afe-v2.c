@@ -160,6 +160,16 @@ static enum hrtimer_restart afe_hrtimer_rec_callback(struct hrtimer *hrt)
 	} else
 		return HRTIMER_NORESTART;
 }
+
+/* the timer moves one period per poll_time microseconds */
+static void msm_afe_set_poll_time(struct pcm_afe_info *prtd,
+				  struct snd_pcm_runtime *runtime)
+{
+	prtd->poll_time = div_u64((u64)runtime->period_size * USEC_PER_SEC,
+				  runtime->rate);
+	pr_debug("%s: poll_time %d\n", __func__, prtd->poll_time);
+}
+
 static void pcm_afe_process_tx_pkt(uint32_t opcode,
 		uint32_t token, uint32_t *payload,
 		 void *priv)
@@ -169,8 +179,6 @@ static void pcm_afe_process_tx_pkt(uint32_t opcode,
 	struct snd_pcm_substream *substream = NULL;
 	struct snd_pcm_runtime *runtime = NULL;
 	uint16_t event;
-	uint64_t period_bytes;
-	uint64_t bytes_one_sec;
 
 	if (prtd == NULL)
 		return;
@@ -184,33 +192,8 @@ static void pcm_afe_process_tx_pkt(uint32_t opcode,
 			switch (event) {
 			case AFE_EVENT_RTPORT_START: {
 				prtd->dsp_cnt = 0;
-				/* Calculate poll time.
-				 * Split steps to avoid overflow.
-				 * Poll time-time corresponding to one period
-				 * in bytes.
-				 * (Samplerate * channelcount * format) =
-				 * bytes in 1 sec.
-				 * Poll time =
-				 *	(period bytes / bytes in one sec) *
-				 *	 1000000 micro seconds.
-				 * Multiplication by 1000000 is done in two
-				 * steps to keep the accuracy of poll time.
-				 */
-				if (prtd->mmap_flag) {
-					period_bytes = ((uint64_t)(
-						(snd_pcm_lib_period_bytes(
-							prtd->substream)) *
-							1000));
-					bytes_one_sec = (runtime->rate
-						* runtime->channels * 2);
-					bytes_one_sec =
-						div_u64(bytes_one_sec, 1000);
-					prtd->poll_time =
-						div_u64(period_bytes,
-						bytes_one_sec);
-					pr_debug("prtd->poll_time: %d",
-							prtd->poll_time);
-				}
+				if (prtd->mmap_flag)
+					msm_afe_set_poll_time(prtd, runtime);
 				break;
 			}
 			case AFE_EVENT_RTPORT_STOP:
@@ -264,8 +247,6 @@ static void pcm_afe_process_rx_pkt(uint32_t opcode,
 	struct snd_pcm_runtime *runtime = NULL;
 	struct snd_soc_pcm_runtime *rtd = NULL;
 	uint16_t event;
-	uint64_t period_bytes;
-	uint64_t bytes_one_sec;
 	uint32_t mem_map_handle = 0;
 	int port_id = 0;
 	struct snd_soc_dai *cpu_dai = NULL;
@@ -285,25 +266,8 @@ static void pcm_afe_process_rx_pkt(uint32_t opcode,
 		switch (event) {
 		case AFE_EVENT_RTPORT_START: {
 			prtd->dsp_cnt = 0;
-			/* Calculate poll time. Split steps to avoid overflow.
-			 * Poll time-time corresponding to one period in bytes.
-			 * (Samplerate * channelcount * format)=bytes in 1 sec.
-			 * Poll time =  (period bytes / bytes in one sec) *
-			 * 1000000 micro seconds.
-			 * Multiplication by 1000000 is done in two steps to
-			 * keep the accuracy of poll time.
-			 */
 			if (prtd->mmap_flag) {
-				period_bytes = ((uint64_t)(
-					(snd_pcm_lib_period_bytes(
-					prtd->substream)) * 1000));
-				bytes_one_sec = (runtime->rate *
-						runtime->channels * 2);
-				bytes_one_sec = div_u64(bytes_one_sec, 1000);
-				prtd->poll_time =
-					div_u64(period_bytes, bytes_one_sec);
-				pr_debug("prtd->poll_time : %d\n",
-					prtd->poll_time);
+				msm_afe_set_poll_time(prtd, runtime);
 			} else {
 				mem_map_handle =
 					afe_req_mmap_handle(prtd->audio_client);

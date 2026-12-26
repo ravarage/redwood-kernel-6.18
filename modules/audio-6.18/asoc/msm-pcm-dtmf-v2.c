@@ -353,6 +353,10 @@ static int msm_pcm_hw_params(struct snd_soc_component *component,
 	pr_debug("%s: DTMF\n", __func__);
 	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE) {
 		mutex_lock(&prtd->lock);
+		/* the buffer always has the maximum size, keep it */
+		if (dma_buf->area)
+			goto set_buffer;
+
 		dma_buf->dev.type = SNDRV_DMA_TYPE_DEV;
 		dma_buf->dev.dev = substream->pcm->card->dev;
 		dma_buf->private_data = NULL;
@@ -377,6 +381,7 @@ static int msm_pcm_hw_params(struct snd_soc_component *component,
 			offset = offset + sizeof(struct dtmf_buf_node);
 		}
 
+set_buffer:
 		snd_pcm_set_runtime_buffer(substream, &substream->dma_buffer);
 		mutex_unlock(&prtd->lock);
 	}
