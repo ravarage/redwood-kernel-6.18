@@ -5,9 +5,9 @@ redwood, running the DerpFest 17 (Android 17) ROM in place of the stock 5.4 kern
 
 Kernel **#133** (2026-12-26) is the source in `kernel/`: Linux 6.18.71 with our port, the touch fixes of #128, the
 audio fixes of #119 (WMA included), 6.18.71's F2FS fixes, 201 more fixes taken from mainline Linux (listed in the
-commit messages) and a corrected battery module. It is **still being built and has not been tested yet, not even in QEMU**; see "Testing
-#133" below. It replaces #132, which had 176 of these fixes and lost data without an error when the file below a loop
-device was full. It still calls itself `6.18.39-4k-g0ad52ee4b5df`, because the ROM only
+commit messages) and a corrected battery module. It passes the tests in QEMU and has **not run on a phone**; see
+"Testing #133" below. It replaces #132, which had 176 of these fixes and lost data without an error when the file
+below a loop device was full. It still calls itself `6.18.39-4k-g0ad52ee4b5df`, because the ROM only
 loads its modules for that name.
 
 Module **#128** (2026-12-26, `build/redwood-128-ksu.zip`) fixes touch and random audio/video skips on #118 and newer
@@ -76,12 +76,10 @@ build; #133 has the same fixes built in). Start it from RAM; nothing on the phon
 
 `fastboot boot boot-6.18.71-133-TEST.img`
 
-(sha256 follows when the image is built; the #118 boot image with only the kernel replaced)
+(sha256 `3d8a1d1be3a0bfa6a80d169011fe356912d7d1084bb701d365a7e65f7ccc40d7`; the #118 boot image with only the kernel replaced)
 
 If it does not start, hold the power button: the phone comes back with the installed kernel. Flash it only after a few
 days of normal use from RAM boots. `docs/PHONE-TASKS.md` has the full list of checks for the phone.
-
-The results below are from #132; #133 has to pass the same checks before its image is released.
 
 | Checked in QEMU | Not checked: needs the phone |
 |---|---|
@@ -89,9 +87,9 @@ The results below are from #132; #133 has to pass the same checks before its ima
 | All 65 vendor modules pass the symbol check; 62 load, as on #118 (the other 3 need Qualcomm's TrustZone) | Display, GPU, cameras, modem, Wi-Fi, Bluetooth, sensors |
 | Touch driver: 19 simulated cases, ghosts, resets and suspend included | Touch on the real panel |
 | F2FS: 6 boots under load, 3 of them ended by a simulated kernel crash: no damaged file, fsck clean (#130: 31 boots, and #118 mounts the disk afterwards) | Real power loss |
-| Memory: a minute of heavy swapping, compaction, huge pages and memory groups that come and go, with every page checked, no error | Hours of normal use |
+| Memory: 40 seconds of heavy swapping, compaction, huge pages and memory groups that come and go, with every page checked, no error | Hours of normal use |
 | TCP over IPv4 and IPv6 with every byte checked, userfaultfd (Android's garbage collector uses it), `/proc`, no error | Wi-Fi and mobile data, VPN, Wi-Fi calling |
-| Not run on #133 yet: `build/tools/file-test`, which shows four bugs of #132 that #133 should fix | App installs and updates, backups |
+| Files: `build/tools/file-test` shows four bugs of #132 fixed (pages leaked by direct I/O, writes lost on a full loop device, lost inotify events, an endless loop when guard pages are set); holes and racing reads, no error | App installs and updates, backups |
 | `/dev/msm_wma` and `/dev/msm_wmapro` exist | WMA playback |
 | Battery module: the fast charge rules, run on a PC with simulated temperatures from -40 to 90 C | Battery module on the phone: real charging, cut-off and restart by temperature, suspend and battery life |
 
