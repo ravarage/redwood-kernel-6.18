@@ -918,8 +918,13 @@ void tcp_rcvbuf_grow(struct sock *sk, u32 newval)
 	rcvwin = newval << 1;
 
 	/* slow start: allow the sender to double its rate. */
-	grow = (u64)rcvwin * (newval - oldval);
-	do_div(grow, oldval);
+	if (likely(oldval)) {
+		grow = (u64)rcvwin * (newval - oldval);
+		do_div(grow, oldval);
+	} else {
+		/* No prior sample (zero initial window): assume doubling. */
+		grow = rcvwin;
+	}
 	rcvwin += grow << 1;
 
 	if (!RB_EMPTY_ROOT(&tp->out_of_order_queue))
