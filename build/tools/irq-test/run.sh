@@ -19,5 +19,8 @@ dtc -q -O dtb -o "$W/all.dtb" "$W/all.dts" || exit 1
 timeout -k 2 $((90 * X)) $Q -kernel "$IMG" -dtb "$W/all.dtb" -initrd "$W/rd" \
   -append "console=ttyAMA0 rdinit=/init loglevel=5 printk.devkmsg=on panic=-1 kasan_multi_shot" > "$W/log" 2>&1 </dev/null
 grep -aoE "ST .*" "$W/log" | tr -d '\r'
-grep -aE "BUG:|BUG at|Oops|WARNING:|Unable to handle|Bad page|blocked for|detected stall|self-detected|Kernel panic" "$W/log" | head | grep . && exit 1
+# wakeup_reason.c of Android takes a spinlock_t under the lock of the interrupt: lockdep minds, but only PREEMPT_RT cares
+n=$(grep -ac "wakeup_reason_lock.*log_irq_wakeup_reason" "$W/log")
+[ "$(grep -ac "Invalid wait context" "$W/log")" -le "$n" ] || { echo "lockdep: another wait context"; exit 1; }
+grep -a -v "Invalid wait context" "$W/log" | grep -E "BUG:|BUG at|Oops|WARNING:|Unable to handle|Bad page|blocked for|detected stall|self-detected|Kernel panic" | head | grep . && exit 1
 grep -qaE "ST END bad=0" "$W/log"
