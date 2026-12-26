@@ -1,6 +1,6 @@
 #!/bin/bash
 # run.sh <kernel source> <out dir of the build> <work dir> [other Image]
-# Vibration, NFC and flash LED drivers against fake chips in QEMU (see init.c). Good: "bad=0" and no kernel warning.
+# Vibration, NFC and flash LED and battery limiter drivers against fake chips in QEMU (see init.c). Good: "bad=0" and no kernel warning.
 set -u
 H=$(cd "$(dirname "$0")" && pwd); K=$(realpath "$1"); O=$(realpath "$2"); mkdir -p "$3"; W=$(realpath "$3"); IMG=${4:-$O/arch/arm64/boot/Image}
 M=900M; X=1; ! grep -qs "^CONFIG_KASAN=y" "$O/.config" || { M=2G; X=8; }	# a debug kernel needs more of both

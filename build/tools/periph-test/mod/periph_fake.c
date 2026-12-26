@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Fake hardware for periph-test: a GPIO chip with interrupts, an I2C bus with an AW86927 haptic chip (0x5a) and an
- * SN100 NFC chip (0x28), and an SPMI bus whose registers are plain memory (PMIC with the flash LED module).
+ * SN100 NFC chip (0x28), and an SPMI bus whose registers are plain memory (PMIC with the flash LED
+ * module and the battery current limiter, whose limits go to a cooling device here).
  * /proc/periph shows what the chips saw. "nfc mute=<0|1>" written to it makes the NFC chip stop answering,
- * "flash <n> <on ms> <off ms>" acts as the camera on flash switch 0: n=2 sets the times, 1 fires, 0 switches off.
+ * "flash <n> <on ms> <off ms>" acts as the camera on flash switch 0: n=2 sets the times, 1 fires, 0 switches off,
+ * "bcl <levels>" sets the levels the battery has crossed (bit 0 to 2).
  */
 #include <linux/delay.h>
 #include <linux/gpio/driver.h>
@@ -18,11 +20,12 @@
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/spmi.h>
+#include <linux/thermal.h>
 
-enum { HAP_IRQ, NFC_IRQ, NFC_VEN, NFC_FIRM, NFC_CLK, NR_LINES = 16 };
+enum { HAP_IRQ, NFC_IRQ, NFC_VEN, NFC_FIRM, NFC_CLK, BCL_IRQ, NR_LINES = 16 };
 
 static DEFINE_RAW_SPINLOCK(lock);	/* everything below */
-static unsigned long level, enabled, latched, high_level, falling;
+static unsigned long level, enabled, latched, high_level, falling, rising;
 static struct gpio_chip gc;
 static struct irq_work gpio_work;
 
@@ -34,7 +37,7 @@ static void gpio_kick(void)
 
 static void line_set(unsigned int n, bool v)
 {
-	if (test_bit(n, &level) && !v && test_bit(n, &falling))
+	if (test_bit(n, &level) != v && test_bit(n, v ? &rising : &falling))
 		latched |= BIT(n);
 	__assign_bit(n, &level, v);
 	gpio_kick();
@@ -81,6 +84,7 @@ static int gpio_type(struct irq_data *d, unsigned int type)
 	raw_spin_lock_irqsave(&lock, flags);
 	__assign_bit(irqd_to_hwirq(d), &high_level, type == IRQ_TYPE_LEVEL_HIGH);
 	__assign_bit(irqd_to_hwirq(d), &falling, type & IRQ_TYPE_EDGE_FALLING);
+	__assign_bit(irqd_to_hwirq(d), &rising, type & IRQ_TYPE_EDGE_RISING);
 	raw_spin_unlock_irqrestore(&lock, flags);
 	irq_set_handler_locked(d, type & IRQ_TYPE_LEVEL_MASK ? handle_level_irq : handle_edge_irq);
 	return 0;
@@ -310,6 +314,13 @@ static u8 pmic[65536];
 static int pmic_read(struct spmi_controller *c, u8 op, u8 sid, u16 a, u8 *b, size_t n) { memcpy(b, pmic + a, n); return 0; }
 static int pmic_write(struct spmi_controller *c, u8 op, u8 sid, u16 a, const u8 *b, size_t n) { memcpy(pmic + a, b, n); return 0; }
 
+static unsigned long cool;
+
+static int cool_max(struct thermal_cooling_device *c, unsigned long *s) { *s = 4; return 0; }
+static int cool_get(struct thermal_cooling_device *c, unsigned long *s) { *s = cool; return 0; }
+static int cool_set(struct thermal_cooling_device *c, unsigned long s) { cool = s; return 0; }
+static const struct thermal_cooling_device_ops cool_ops = { .get_max_state = cool_max, .get_cur_state = cool_get, .set_cur_state = cool_set };
+
 static int periph_show(struct seq_file *s, void *v)
 {
 	u8 *f = pmic + 0xee00;
@@ -321,6 +332,7 @@ static int periph_show(struct seq_file *s, void *v)
 		   nfc_writes, (nq_head - nq_tail + 8) % 8);
 	seq_printf(s, "flash timer=%*ph target=%*ph module=%02x leds=%02x ires=%02x lmh=%02x\n", 4, f + 0x3e, 4, f + 0x42,
 		   f[0x46], f[0x4e], f[0x49], f[0x65]);
+	seq_printf(s, "cool=%lu\n", cool);
 	raw_spin_unlock_irq(&lock);
 	return 0;
 }
@@ -339,6 +351,14 @@ static ssize_t periph_write(struct file *file, const char __user *u, size_t n, l
 		if (v == 2)
 			return qti_flash_led_set_param(flash_switch, p) ?: n;
 		led_trigger_event(flash_switch, v);
+		return n;
+	}
+	if (sscanf(b, "bcl %d", &v) == 1) {
+		raw_spin_lock_irq(&lock);
+		pmic[0x4708] = v;
+		for (v = 0; v < 3; v++)
+			line_set(BCL_IRQ + v, pmic[0x4708] & BIT(v));
+		raw_spin_unlock_irq(&lock);
 		return n;
 	}
 	raw_spin_lock_irq(&lock);
@@ -378,7 +398,9 @@ static int periph_probe(struct platform_device *pdev)
 	proc_create("periph", 0600, NULL, &periph_proc);
 
 	led_trigger_register_simple("switch0_trigger", &flash_switch);
-	pmic[0x104] = 0x51; pmic[0x105] = 0x2f; pmic[0xee05] = 7;
+	pmic[0x104] = 0x51; pmic[0x105] = 0x2f; pmic[0xee05] = 7; pmic[0x4701] = 4;
+	if (IS_ERR(devm_thermal_of_cooling_device_register(&pdev->dev, of_get_child_by_name(np, "cooler"), "periph", NULL, &cool_ops)))
+		return -ENODEV;
 	c = devm_spmi_controller_alloc(&pdev->dev, 0);
 	if (IS_ERR(c))
 		return PTR_ERR(c);

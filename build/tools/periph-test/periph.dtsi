@@ -31,8 +31,30 @@
 		regulator-max-microvolt = <1800000>;
 	};
 
+	/* as the phone has them: 1 while the battery is too low, 0 otherwise */
+	thermal-zones {
+		bcl-lvl0 {
+			polling-delay-passive = <100>;
+			polling-delay = <0>;
+			thermal-governor = "step_wise";
+			thermal-sensors = <&bcl 5>;
+			trips { lvl0: bcl-lvl0 { temperature = <1>; hysteresis = <1>; type = "passive"; }; };
+			cooling-maps { map0 { trip = <&lvl0>; cooling-device = <&fcool 0 2>; }; };
+		};
+		bcl-lvl1 {
+			polling-delay-passive = <100>;
+			polling-delay = <0>;
+			thermal-governor = "step_wise";
+			thermal-sensors = <&bcl 6>;
+			trips { lvl1: bcl-lvl1 { temperature = <1>; hysteresis = <1>; type = "passive"; }; };
+			cooling-maps { map0 { trip = <&lvl1>; cooling-device = <&fcool 0 4>; }; };
+		};
+	};
+
 	periph {
 		compatible = "test,periph";
+
+		fcool: cooler { #cooling-cells = <2>; };
 
 		fgpio: gpio {
 			gpio-controller;
@@ -116,6 +138,16 @@
 				reg = <2 0>;
 				#address-cells = <1>;
 				#size-cells = <0>;
+
+				bcl: bcl@4700 {
+					compatible = "qcom,bcl-v5";
+					reg = <0x4700>;
+					interrupt-parent = <&fgpio>;
+					interrupts = <5 0>, <6 0>, <7 0>;
+					interrupt-names = "bcl-lvl0", "bcl-lvl1", "bcl-lvl2";
+					qcom,pmic7-threshold;
+					#thermal-sensor-cells = <1>;
+				};
 
 				flash_led@ee00 {
 					compatible = "qcom,qti-pm8350c-flash-led";

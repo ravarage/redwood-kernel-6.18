@@ -1,5 +1,5 @@
-/* Check for QEMU: the vibration (haptic_hv), NFC (nfc_i2c) and flash LED (leds-qti-flash) drivers with the fake chips
- * in mod/. Prints "ST BAD ..." for each wrong result and "ST END bad=<n>". */
+/* Check for QEMU: the vibration (haptic_hv), NFC (nfc_i2c), flash LED (leds-qti-flash) and battery limiter (qti_bcl_pmic5)
+ * drivers with the fake chips in mod/. Prints "ST BAD ..." for each wrong result and "ST END bad=<n>". */
 #include "nolibc.h"
 #include <linux/input.h>
 #include <linux/ioctl.h>
@@ -180,6 +180,20 @@ static void flash(void)
 	want("off", led("switch_0", "0"), 0); want("all off", leds(), 0);
 }
 
+/* the limits start when the battery drops and end when it is back, each time */
+static void battery(void)
+{
+	int i;
+
+	for (i = 0; i < 3; i++) {
+		want("no limit", (look(), val("cool=")), 0);
+		want("dip", put("/proc/periph", "bcl 1"), 0); msleep(500); want("limit of level 0", (look(), val("cool=")), 2);
+		want("deep dip", put("/proc/periph", "bcl 3"), 0); msleep(700); want("limit of level 1", (look(), val("cool=")), 4);
+		want("back", put("/proc/periph", "bcl 0"), 0); msleep(700);
+	}
+	want("no limit at the end", (look(), val("cool=")), 0);
+}
+
 /* detach each driver and attach it again */
 static void rebind(void)
 {
@@ -200,7 +214,7 @@ int main(void)
 	k = open("/dev/kmsg", O_WRONLY); if (k < 0) k = 1;
 	f = open("/periph_fake.ko", O_RDONLY); want("module", syscall(__NR_finit_module, f, "", 0) < 0 ? -errno : 0, 0); close(f);
 	msleep(3000);
-	say("ST flash\n"); flash(); say("ST nfc\n"); nfc(); say("ST haptics\n"); haptics(); close(ev);
+	say("ST battery\n"); battery(); say("ST flash\n"); flash(); say("ST nfc\n"); nfc(); say("ST haptics\n"); haptics(); close(ev);
 	say("ST rebind\n"); rebind(); nfc(); haptics(); look(); say("ST %s\n", st);
 	say("ST END bad=%d\n", nbad); sleep(1); reboot(LINUX_REBOOT_CMD_POWER_OFF); return 0;
 }
