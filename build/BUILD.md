@@ -17,9 +17,9 @@ ROM's files (branch `rom-6.18`) in a directory given as the last argument, `buil
 without it, it checks the embedded modules only. After an update from upstream this
 check fails when a struct that modules can reach has changed; compare the types with `KBUILD_SYMTYPES=1`.
 
-Rebuilt for #130: `goodix_berlin_core.ko` and `goodix_berlin_spi.ko` (from the out dir, `drivers/input/touchscreen/`) and
-`qcom_battmgr.ko` (`make ... M=$PWD/battmgr KBUILD_EXTRA_SYMBOLS=$PWD/battmgr/pmic_glink.symvers modules`), each after
-`llvm-objcopy --strip-debug`. Copy them to `kernel/module/redwood/` and build the Image again.
+Built from `../kernel` itself: `goodix_berlin_core.ko` and `goodix_berlin_spi.ko` (`drivers/input/touchscreen/`) and
+`qcom_battmgr.ko` (`drivers/power/supply/`). After a change to one of them, copy it from the out dir to
+`kernel/module/redwood/` with `llvm-objcopy --strip-debug` and build the Image again.
 
 Boot image: `tools/pack-boot.py <boot image with the right ramdisk and DTB> <Image> <out.img>` changes the kernel only.
 Given the #118 kernel it reproduces the released #118 image exactly. `../kernel`'s own redwood `.dtb` is only the bring-up
@@ -48,8 +48,7 @@ Requirements: Linux x86-64 host, clang/LLD **23.1.5** (other versions change the
 2. Out-of-tree build dir: `mkdir out && cp config-6.18.39-redwood out/.config`.
 3. Build modules you change against that dir, e.g. KGSL from `../modules/gfx-16.0`:
    `make ARCH=arm64 LLVM=1 -C ../kernel O=$PWD/out M=$PWD/../modules/gfx-16.0 KGSL_REDWOOD=1 modules`
-   (each `tools/build-*-6.18.sh` holds the exact flags used for its tree). The battery module:
-   `make ARCH=arm64 LLVM=1 -C ../kernel O=$PWD/out M=$PWD/battmgr KBUILD_EXTRA_SYMBOLS=$PWD/battmgr/pmic_glink.symvers modules`.
+   (each `tools/build-*-6.18.sh` holds the exact flags used for its tree).
 4. Embedded modules: copy the `.ko` files to `kernel/kernel/module/` under the names in `embedded-ko/` (or use
    `embedded-ko/` as is), apply `embed-daily.patch`; `build-old.sh 110` does this, builds the Image with
    `make ARCH=arm64 LLVM=1 LOCALVERSION="" KBUILD_BUILD_VERSION=110 Image`, checks that every blob is inside, and

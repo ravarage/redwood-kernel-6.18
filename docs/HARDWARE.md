@@ -226,7 +226,7 @@ reset = PM8350C GPIO4 (active low), enable = PM8350C GPIO3.
 | | |
 |---|---|
 | Charger | PM8350B charger + external charge pump (TI BQ2597x class on stock), controlled by the ADSP charger firmware; Linux talks to it over PMIC GLINK (`qcom_pmic_glink`, `qcom_battmgr`) |
-| Fast charge | 67 W Xiaomi PPS (Mi Turbo Charge): the adapter is authenticated by `batterysecret` (userspace); the redwood `qcom_battmgr` (`build/battmgr/qcom_battmgr.c`, embedded `redwood_battmgr.ko`) implements the Xiaomi ABI and a supervisor with limits (battery 42/45 C, connector 50 C, 12 V, 6.2 A, 69 W, 3600 s) |
+| Fast charge | 67 W Xiaomi PPS (Mi Turbo Charge): the adapter is authenticated by `batterysecret` (userspace); the redwood `qcom_battmgr` (`kernel/drivers/power/supply/qcom_battmgr.c`, embedded in the Image) implements the Xiaomi ABI and a supervisor with limits (battery 42/45 C, connector 50 C, 12 V, 6.2 A, 69 W, 3600 s) |
 | Battery | 5000 mAh single cell, fuel gauge read through the ADSP |
 | USB | Type-C (CC handled by PM8350B), USB 2.0 HS only: DWC3 (`a600000.usb`, `dwc3-qcom`) + Synopsys 7 nm femto PHY (`88e3000`), PHY rails 0.88/1.8/3.07 V |
 | BCL | battery current limiting (`bcl_pmic5`, `kernel/drivers/thermal/qcom/redwood-bcl`) |
