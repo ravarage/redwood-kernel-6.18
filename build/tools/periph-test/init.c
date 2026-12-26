@@ -1,5 +1,5 @@
 /* Check for QEMU: the vibration (haptic_hv), NFC (nfc_i2c), flash LED (leds-qti-flash) and battery limiter (qti_bcl_pmic5)
- * drivers with the fake chips in mod/. Prints "ST BAD ..." for each wrong result and "ST END bad=<n>". */
+ * drivers, the clock (rtc-pm8xxx) and the temperature alarm of the PMIC with the fake chips in mod/. Prints "ST BAD ..." for each wrong result and "ST END bad=<n>". */
 #include "nolibc.h"
 #include <linux/input.h>
 #include <linux/ioctl.h>
@@ -224,6 +224,41 @@ static void battery(void)
 	want("no limit at the end", (look(), val("cool=")), 0);
 }
 
+/* the clock of the phone cannot be set; its alarm wakes the phone */
+static void rtc(void)
+{
+	char p[64], b[64], al[64], w[16];
+	int i, n = -1, last, now, t, a;
+
+	for (i = 0; i < 4; i++) { snprintf(p, 64, "/sys/class/rtc/rtc%d/name", i); if (get(p, b, 64) > 0 && strstr(b, "rtc-pm8xxx")) n = i; }
+	want("clock found", n >= 0, 1); if (n < 0) return;
+	snprintf(p, 64, "/sys/class/rtc/rtc%d/since_epoch", n); snprintf(al, 64, "/sys/class/rtc/rtc%d/wakealarm", n);
+	get(p, b, 64); last = atoi(b); t = ms(); i = last;
+	while (ms() - t < 3000) { get(p, b, 64); now = atoi(b); if (now < last || now > last + 1) { bad("clock jumps to", now, last, last + 1); break; } last = now; }
+	range("seconds in 3 s", last - i, 2, 4);
+	look(); a = val("alarms=");
+	want("alarm", put(al, "+2"), 0); look(); want("alarm on", val("alarm_on="), 1); want("second alarm", put(al, "+5"), -EBUSY);
+	msleep(3500); look(); want("alarm came", val("alarms="), a + 1); want("alarm off again", val("alarm_on="), 0); get(al, b, 64); want("no alarm left", b[0] > '0', 0);
+	want("alarm to cancel", put(al, "+2"), 0); want("cancel", put(al, "0"), 0); msleep(3000); look(); want("cancelled alarm came", val("alarms="), a + 1);
+	/* one after the other, as Android sets them */
+	for (i = 0; i < 3; i++) { get(p, b, 64); snprintf(w, 16, "%d", atoi(b) + 1 + i % 2); want("next alarm", put(al, w), 0); msleep(2600); look(); want("alarms in a row", val("alarms="), a + 2 + i); }
+}
+
+/* PMIC too hot: cooling starts at once, and ends when it is cooler */
+static void hot(void)
+{
+	char p[64], b[64]; int i, n = -1, t0;
+
+	for (i = 0; i < 8; i++) { snprintf(p, 64, "/sys/class/thermal/thermal_zone%d/type", i); if (get(p, b, 64) > 0 && !strncmp(b, "pm7325", 6)) n = i; }
+	want("temperature zone", n >= 0, 1); if (n < 0) return;
+	snprintf(p, 64, "/sys/class/thermal/thermal_zone%d/temp", n);
+	get(p, b, 64); t0 = atoi(b); range("cool temperature", t0, 20000, 60000); look(); want("no cooling", val("cool="), 0);
+	for (i = 0; i < 2; i++) {
+		want("temp", put("/proc/periph", "temp 1"), 0); msleep(600); get(p, b, 64); say("ST stage 1: %d\n", atoi(b)); range("hot", atoi(b), 90000, 114000); look(); range("cooling", val("cool="), 1, 3);
+		want("temp", put("/proc/periph", "temp 0"), 0); msleep(600); get(p, b, 64); say("ST stage 0: %d\n", atoi(b)); range("cooler", atoi(b), 80000, 94999); look(); want("cooling ended", val("cool="), 0);
+	}
+}
+
 /* detach each driver and attach it again */
 static void rebind(void)
 {
@@ -244,7 +279,7 @@ int main(void)
 	k = open("/dev/kmsg", O_WRONLY); if (k < 0) k = 1;
 	f = open("/periph_fake.ko", O_RDONLY); want("module", syscall(__NR_finit_module, f, "", 0) < 0 ? -errno : 0, 0); close(f);
 	msleep(3000);
-	say("ST keys\n"); power_key(); say("ST battery\n"); battery(); say("ST flash\n"); flash(); say("ST nfc\n"); nfc(); say("ST haptics\n"); haptics(); close(ev);
+	say("ST keys\n"); power_key(); say("ST clock\n"); rtc(); say("ST temperature\n"); hot(); say("ST battery\n"); battery(); say("ST flash\n"); flash(); say("ST nfc\n"); nfc(); say("ST haptics\n"); haptics(); close(ev);
 	say("ST rebind\n"); rebind(); nfc(); haptics(); look(); say("ST %s\n", st);
 	say("ST END bad=%d\n", nbad); sleep(1); reboot(LINUX_REBOOT_CMD_POWER_OFF); return 0;
 }

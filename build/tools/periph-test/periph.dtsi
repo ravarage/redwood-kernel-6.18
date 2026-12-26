@@ -41,6 +41,17 @@
 			trips { lvl0: bcl-lvl0 { temperature = <1>; hysteresis = <1>; type = "passive"; }; };
 			cooling-maps { map0 { trip = <&lvl0>; cooling-device = <&fcool 0 2>; }; };
 		};
+		pm7325-thermal {
+			polling-delay-passive = <100>;
+			polling-delay = <0>;
+			thermal-governor = "step_wise";
+			thermal-sensors = <&ptemp>;
+			trips {
+				pmhot: trip0 { temperature = <95000>; hysteresis = <0>; type = "passive"; };
+				pm7325-crit { temperature = <115000>; hysteresis = <0>; type = "critical"; };
+			};
+			cooling-maps { map0 { trip = <&pmhot>; cooling-device = <&fcool 0 3>; }; };
+		};
 		bcl-lvl1 {
 			polling-delay-passive = <100>;
 			polling-delay = <0>;
@@ -146,6 +157,22 @@
 
 					pwrkey { compatible = "qcom,pmk8350-pwrkey"; interrupt-parent = <&fgpio>; interrupts = <9 3>; linux,code = <116>; };
 					resin { compatible = "qcom,pmk8350-resin"; interrupt-parent = <&fgpio>; interrupts = <10 3>; linux,code = <114>; };
+				};
+
+				rtc@6100 {
+					compatible = "qcom,pmk8350-rtc";
+					reg = <0x6100>, <0x6200>;
+					reg-names = "rtc", "alarm";
+					interrupt-parent = <&fgpio>;
+					interrupts = <12 1>;
+				};
+
+				ptemp: temp-alarm@a00 {
+					compatible = "qcom,spmi-temp-alarm";
+					reg = <0xa00>;
+					interrupt-parent = <&fgpio>;
+					interrupts = <11 3>;
+					#thermal-sensor-cells = <0>;
 				};
 
 				bcl: bcl@4700 {

@@ -2,9 +2,10 @@
 /*
  * Fake hardware for periph-test: a GPIO chip with interrupts, an I2C bus with an AW86927 haptic chip (0x5a) and an
  * SN100 NFC chip (0x28), and an SPMI bus whose registers are plain memory (PMIC with the flash LED
- * module, the power and volume down keys and the battery current limiter, whose limits go to a cooling device here).
+ * module, the clock with its alarm, the temperature alarm, the power and volume down keys and the battery current limiter, whose limits go to a cooling device here).
  * /proc/periph shows what the chips saw. "nfc mute=<0|1>" written to it makes the NFC chip stop answering,
  * "flash <n> <on ms> <off ms>" acts as the camera on flash switch 0: n=2 sets the times, 1 fires, 0 switches off,
+ * "temp <state>" sets the state of the temperature alarm (0 to 7),
  * "keys <n>" sets the keys that are held (128 power, 64 volume down), "bcl <levels>" sets the levels the battery has crossed (bit 0 to 2).
  */
 #include <linux/delay.h>
@@ -21,8 +22,9 @@
 #include <linux/seq_file.h>
 #include <linux/spmi.h>
 #include <linux/thermal.h>
+#include <linux/unaligned.h>
 
-enum { HAP_IRQ, NFC_IRQ, NFC_VEN, NFC_FIRM, NFC_CLK, BCL_IRQ, PWR_IRQ = 9, RESIN_IRQ, NR_LINES = 16 };
+enum { HAP_IRQ, NFC_IRQ, NFC_VEN, NFC_FIRM, NFC_CLK, BCL_IRQ, PWR_IRQ = 9, RESIN_IRQ, TEMP_IRQ, RTC_IRQ, NR_LINES = 16 };
 
 static DEFINE_RAW_SPINLOCK(lock);	/* everything below */
 static unsigned long level, enabled, latched, high_level, falling, rising;
@@ -176,6 +178,10 @@ static int fifo, fifo_max;
 static ktime_t t_go, t_end, t_fifo;
 static u32 starts, stops, last_ms, rtp_bytes, rtp_sum;
 static struct hrtimer hap_timer;
+static u8 pmic[65536];
+static u64 rtc_start;
+static unsigned int alarms;
+static void rtc_run(void);
 
 static u8 hap_line(void)
 {
@@ -226,6 +232,7 @@ static enum hrtimer_restart hap_tick(struct hrtimer *t)
 
 	raw_spin_lock_irqsave(&lock, flags);
 	hap_run();
+	rtc_run();
 	raw_spin_unlock_irqrestore(&lock, flags);
 	hrtimer_forward_now(t, ms_to_ktime(2));
 	return HRTIMER_RESTART;
@@ -309,10 +316,37 @@ static u32 bus_func(struct i2c_adapter *a) { return I2C_FUNC_I2C; }
 static const struct i2c_algorithm bus_algo = { .xfer = bus_xfer, .functionality = bus_func };
 static struct i2c_adapter bus = { .owner = THIS_MODULE, .name = "periph-fake", .algo = &bus_algo };
 
-static u8 pmic[65536];
+/* The clock starts shortly before a carry into its second and third byte. */
+static void rtc_run(void)
+{
+	u32 secs = 0x65fffd + div_s64(ktime_get_ns() - rtc_start, NSEC_PER_SEC);
 
-static int pmic_read(struct spmi_controller *c, u8 op, u8 sid, u16 a, u8 *b, size_t n) { memcpy(b, pmic + a, n); return 0; }
-static int pmic_write(struct spmi_controller *c, u8 op, u8 sid, u16 a, const u8 *b, size_t n) { memcpy(pmic + a, b, n); return 0; }
+	put_unaligned_le32(secs, pmic + 0x6148);
+	if ((pmic[0x6246] & 0x80) && secs == get_unaligned_le32(pmic + 0x6240) && !test_bit(RTC_IRQ, &level)) {
+		alarms++;
+		line_set(RTC_IRQ, 1);
+	}
+}
+
+static int pmic_read(struct spmi_controller *c, u8 op, u8 sid, u16 a, u8 *b, size_t n)
+{
+	guard(raw_spinlock_irqsave)(&lock);
+	memcpy(b, pmic + a, n);
+	return 0;
+}
+
+static int pmic_write(struct spmi_controller *c, u8 op, u8 sid, u16 a, const u8 *b, size_t n)
+{
+	guard(raw_spinlock_irqsave)(&lock);
+	memcpy(pmic + a, b, n);
+	/* the alarm line stays up until the driver writes 1 here */
+	if (a == 0x6248) {
+		if (*b & 1)
+			line_set(RTC_IRQ, 0);
+		pmic[a] = 0;
+	}
+	return 0;
+}
 
 static unsigned long cool;
 
@@ -332,7 +366,7 @@ static int periph_show(struct seq_file *s, void *v)
 		   nfc_writes, (nq_head - nq_tail + 8) % 8);
 	seq_printf(s, "flash timer=%*ph target=%*ph module=%02x leds=%02x ires=%02x lmh=%02x\n", 4, f + 0x3e, 4, f + 0x42,
 		   f[0x46], f[0x4e], f[0x49], f[0x65]);
-	seq_printf(s, "cool=%lu\n", cool);
+	seq_printf(s, "cool=%lu alarms=%u alarm_on=%d tempctl=%02x\n", cool, alarms, pmic[0x6246] >> 7, pmic[0xa40]);
 	raw_spin_unlock_irq(&lock);
 	return 0;
 }
@@ -358,6 +392,13 @@ static ssize_t periph_write(struct file *file, const char __user *u, size_t n, l
 		pmic[0x4708] = v;
 		for (v = 0; v < 3; v++)
 			line_set(BCL_IRQ + v, pmic[0x4708] & BIT(v));
+		raw_spin_unlock_irq(&lock);
+		return n;
+	}
+	if (sscanf(b, "temp %d", &v) == 1) {
+		raw_spin_lock_irq(&lock);
+		pmic[0xa08] = v << 4;
+		line_set(TEMP_IRQ, !test_bit(TEMP_IRQ, &level));
 		raw_spin_unlock_irq(&lock);
 		return n;
 	}
@@ -395,12 +436,14 @@ static int periph_probe(struct platform_device *pdev)
 	g->default_type = IRQ_TYPE_NONE;
 	g->handler = handle_bad_irq;
 	init_irq_work(&gpio_work, gpio_fire);
-	level = BIT(HAP_IRQ);
+	level = BIT(HAP_IRQ) | BIT(RTC_IRQ);	/* an alarm came while the phone was off */
 	rc = devm_gpiochip_add_data(&pdev->dev, &gc, NULL);
 	if (rc)
 		return rc;
 
 	hr[0x57] = 0x92; hr[0x58] = 0x70; hr[0x61] = 0x80; hr[0x64] = 0x0f; hr[7] = 0x80; hr[SYSINTM] = 0xff; hr[0x27] = 0x08; hr[0x28] = 0xd2; /* 170 Hz */
+	rtc_start = ktime_get_ns();
+	pmic[0xa01] = 1; pmic[0xa04] = 9; pmic[0xa05] = 9;	/* generation 2.1 */
 	hrtimer_setup(&hap_timer, hap_tick, CLOCK_MONOTONIC, HRTIMER_MODE_REL_HARD);
 	hrtimer_start(&hap_timer, ms_to_ktime(2), HRTIMER_MODE_REL_HARD);
 	proc_create("periph", 0600, NULL, &periph_proc);
