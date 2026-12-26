@@ -35,8 +35,13 @@ static int genpd_reg_disable(struct regulator_dev *rdev)
 {
 	struct genpd_reg *g = rdev_get_drvdata(rdev);
 
+	/*
+	 * The reference is dropped even if the domain cannot power off now, so
+	 * this cannot fail: with an error the core would call disable again.
+	 */
 	g->enabled = false;
-	return pm_runtime_put_sync(g->dev);
+	pm_runtime_put_sync(g->dev);
+	return 0;
 }
 
 static int genpd_reg_is_enabled(struct regulator_dev *rdev)

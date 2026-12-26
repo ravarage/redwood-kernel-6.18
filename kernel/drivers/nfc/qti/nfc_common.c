@@ -447,10 +447,15 @@ static int nfc_ese_pwr(struct nfc_dev *nfc_dev, unsigned long arg)
 
 			/*
 			 * nfc_read thread will initiate cold reset response
-			 * and it will signal for data available
+			 * and it will signal for data available. It may stop
+			 * reading when NFC is switched off, so do not wait
+			 * for ever. rsp_pending stays set then: the reader
+			 * must still drop a late response.
 			 */
-			wait_event_interruptible(nfc_dev->cold_reset.read_wq,
-				!nfc_dev->cold_reset.rsp_pending);
+			wait_event_interruptible_timeout(
+				nfc_dev->cold_reset.read_wq,
+				!nfc_dev->cold_reset.rsp_pending,
+				msecs_to_jiffies(COLD_RESET_RSP_TIMEOUT));
 
 		} else {
 

@@ -73,6 +73,8 @@
 // Retry count for normal write
 #define NO_RETRY				(1)
 #define MAX_IRQ_WAIT_TIME		(90)
+/* ms to wait for the NFC reader to pass on a cold reset response */
+#define COLD_RESET_RSP_TIMEOUT		(2000)
 #define WAKEUP_SRC_TIMEOUT		(2000)
 
 #define NFC_MAGIC 0xE9
