@@ -72,22 +72,6 @@ struct sc_tcm_carveout_heap {
 
 static void sc_heap_free(struct qcom_sg_buffer *buffer);
 
-void __maybe_unused pages_sync_for_device(struct device *dev, struct page *page,
-			       size_t size, enum dma_data_direction dir)
-{
-	struct scatterlist sg;
-
-	sg_init_table(&sg, 1);
-	sg_set_page(&sg, page, size, 0);
-	/*
-	 * This is not correct - sg_dma_address needs a dma_addr_t that is valid
-	 * for the targeted device, but this works on the currently targeted
-	 * hardware.
-	 */
-	sg_dma_address(&sg) = page_to_phys(page);
-	dma_sync_sg_for_device(dev, &sg, 1, dir);
-}
-
 static phys_addr_t carveout_allocate(struct carveout_heap *carveout_heap,
 				     unsigned long size)
 {
@@ -119,7 +103,7 @@ static void carveout_free(struct carveout_heap *carveout_heap,
 	up_read(&carveout_heap->mem_sem);
 }
 
-struct mem_buf_vmperm *
+static struct mem_buf_vmperm *
 carveout_setup_vmperm(struct carveout_heap *carveout_heap,
 			struct qcom_sg_buffer *buffer)
 {
@@ -226,11 +210,8 @@ static void carveout_heap_free(struct qcom_sg_buffer *buffer)
 	struct sg_table *table = &buffer->sg_table;
 	struct page *page = sg_page(table->sgl);
 	phys_addr_t paddr = page_to_phys(page);
-	struct device *dev;
 
 	carveout_heap = dma_heap_get_drvdata(buffer->heap);
-
-	dev = carveout_heap->dev;
 
 	carveout_pages_zero(page, buffer->len);
 	carveout_free(carveout_heap, paddr, buffer->len);
@@ -282,9 +263,13 @@ static int carveout_init_heap_memory(struct carveout_heap *co_heap,
 
 	co_heap->base = base;
 	co_heap->size = size;
-	gen_pool_add(co_heap->pool, co_heap->base, size, -1);
+	ret = gen_pool_add(co_heap->pool, co_heap->base, size, -1);
+	if (ret) {
+		gen_pool_destroy(co_heap->pool);
+		co_heap->pool = NULL;
+	}
 
-	return 0;
+	return ret;
 }
 
 static int __carveout_heap_init(struct platform_heap *heap_data,

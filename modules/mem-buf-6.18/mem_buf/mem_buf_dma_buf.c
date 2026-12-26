@@ -611,7 +611,6 @@ static int mem_buf_lend_internal(struct dma_buf *dmabuf,
 			u32 op)
 {
 	struct mem_buf_vmperm *vmperm;
-	struct sg_table *sgt;
 	int ret;
 
 	if (!arg->nr_acl_entries || !arg->vmids || !arg->perms)
@@ -628,7 +627,6 @@ static int mem_buf_lend_internal(struct dma_buf *dmabuf,
 				dmabuf->ops);
 		return -EINVAL;
 	}
-	sgt = vmperm->sgt;
 
 	ret = validate_lend_vmids(arg, op);
 	if (ret)
