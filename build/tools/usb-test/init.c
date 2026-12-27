@@ -2,7 +2,7 @@
 /*
  * The USB functions of the phone on a virtual cable (dummy_hcd): FunctionFS the way adb uses it and the accessory mode of
  * Android Auto, with a "PC" that talks to them through usbfs, tethering in its four kinds,
- * the serial port and storage. The PC uses the drivers of the phone, which it has for adapters and other phones. Every byte is compared. Then the cable is pulled again and
+ * the serial port, storage, a music keyboard (MIDI) and a computer keyboard. The PC uses the drivers of the phone, which it has for adapters and other phones. Every byte is compared. Then the cable is pulled again and
  * again in the middle of transfers. Prints "ST END bad=<n>".
  */
 #include "nolibc.h"
@@ -165,7 +165,8 @@ static void serial(const char *udc)
 	want("serial function", mkdir(G "functions/acm.gs7", 0755), 0); symlink("/cfg/usb_gadget/g1/functions/acm.gs7", G "configs/b.1/f1");
 	if (!(pid = fork())) { static char c[4096]; for (;;) { f = raw("tty/ttyGS0", "/dev/ttyGS0"); while (f >= 0 && (r = read(f, c, sizeof c)) > 0) for (int o = 0, w; o < r; o += w) if ((w = write(f, c + o, r - o)) <= 0) break; close(f); usleep(10000); } }
 	for (int k = 0; k < 4; k++) {
-		want("serial in", put(G "UDC", udc), 0); f = raw("tty/ttyACM0", "/dev/ttyACM0"); if (f < 0) { FAIL("ST BAD no ttyACM0\n"); break; } usleep(200000);
+		want("serial in", put(G "UDC", udc), 0); f = raw("tty/ttyACM0", "/dev/ttyACM0"); if (f < 0) { FAIL("ST BAD no ttyACM0\n"); break; }
+		{ struct pollfd p = { f, POLLIN }; while (poll(&p, 1, 300) > 0 && read(f, b, sizeof b) > 0) ; }	/* the port still had some of what was sent before the cable went */
 		for (int i = 0; i < 60; i++) {
 			int l = 1 + i * 997 % 4000, g = 0; struct pollfd p = { f, POLLIN };
 			for (int j = 0; j < l; j++) a[j] = j * 3 + i + k; if ((r = write(f, a, l)) != l) { FAIL("ST BAD serial write %d of %d\n", r, l); break; }
@@ -187,7 +188,7 @@ static void storage(const char *udc)
 	for (int k = 0; k < 4; k++) {
 		want("storage in", put(G "UDC", udc), 0); snprintf(q, 80, "/sys/class/block/sd%c/size", 'a'); for (int i = 0; i < 200 && number(q) != DISK / 512; i++) usleep(50000);
 		if (number(q) != DISK / 512) { FAIL("ST BAD no disk\n"); break; }
-		get("/sys/class/block/sda/dev", b, 20); unlink("/dev/sda"); mknod("/dev/sda", S_IFBLK | 0600, makedev(atoi(b), 0)); d = open("/dev/sda", O_RDWR);
+		get("/sys/class/block/sda/dev", b, 20); unlink("/dev/sda"); mknod("/dev/sda", S_IFBLK | 0600, makedev(atoi(b), 0)); for (int i = 0; i < 100 && (d = open("/dev/sda", O_RDWR)) < 0; i++) usleep(20000);	/* it shows its size before it can be opened */
 		for (int i = 0; i < DISK / 65536; i++) { memset(b, i + k + 1, 65536); *(int *)b = i; if (write(d, b, 65536) != 65536) { FAIL("ST BAD storage write %d\n", errno); break; } }
 		want("storage flush", fsync(d), 0); ioctl(d, 0x1261, 0); lseek(d, 0, SEEK_SET); lseek(f, 0, SEEK_SET);
 		for (int i = 0; i < DISK / 65536; i++) { memset(b, i + k + 1, 65536); *(int *)b = i; if (read(d, c, 65536) != 65536 || memcmp(b, c, 65536) || read(f, c, 65536) != 65536 || memcmp(b, c, 65536)) { FAIL("ST BAD storage block %d\n", i); break; } }
@@ -195,6 +196,52 @@ static void storage(const char *udc)
 		close(d); usleep(50000 + k * 30000); want("storage out", put(G "UDC", "\n"), 0); want("writer ends", exits(pid, 40) >= 0, 1); for (int i = 0; i < 100 && !stat("/sys/class/block/sda", &s); i++) usleep(50000);
 	}
 	close(f); unlink(G "configs/b.1/f1"); want("storage away", rmdir(G "functions/mass_storage.0"), 0);
+}
+/* MIDI: notes in both directions between the card of the phone and the one the PC sees */
+static void midi(const char *udc)
+{
+	int c[2], f[2]; char q[80], b[80];
+
+	want("midi function", mkdir(G "functions/midi.gs5", 0755), 0); want("midi name", put(G "functions/midi.gs5/id", "phone"), 0); symlink("/cfg/usb_gadget/g1/functions/midi.gs5", G "configs/b.1/f1");
+	for (int k = 0; k < 6; k++) {
+		c[0] = c[1] = -1; want("midi in", put(G "UDC", udc), 0);
+		for (int i = 0; i < 100 && (c[0] < 0 || c[1] < 0); i++) { usleep(50000); for (int j = 0; j < 4; j++) { struct stat s; snprintf(q, 80, "/sys/class/sound/midiC%dD0/dev", j); if (stat(q, &s)) continue; snprintf(q, 80, "/sys/class/sound/card%d/id", j); if (get(q, b, 80) > 0) c[!!strcmp(b, "phone")] = j; } }
+		if (c[0] < 0 || c[1] < 0) { FAIL("ST BAD midi cards %d %d\n", c[0], c[1]); break; }
+		for (int i = 0; i < 2; i++) { snprintf(q, 80, "sound/midiC%dD0", c[i]); snprintf(b, 80, "/dev/midi%d", i); node(q, b); f[i] = open(b, O_RDWR); if (f[i] < 0) FAIL("ST BAD midi open %d\n", errno); else { struct pollfd p = { f[i], POLLIN }; poll(&p, 1, 0); } }	/* the first poll starts the input */
+		usleep(100000);
+		for (int i = 0; i < 200 && f[0] >= 0 && f[1] >= 0; i++) {
+			unsigned char a[300], d[300]; int l = 3 * (1 + i % 40), g = 0, r; struct pollfd p = { f[!(i & 1)], POLLIN };
+			for (int j = 0; j < l; j += 3) { a[j] = 0x90 | (i + j) % 16; a[j + 1] = (i + j) & 127; a[j + 2] = (i * 3 + j) & 127; }
+			if ((r = write(f[i & 1], a, l)) != l) { FAIL("ST BAD midi write %d\n", r); break; }
+			while (g < l && poll(&p, 1, 2000) > 0 && (r = read(p.fd, d + g, l - g)) > 0) g += r;
+			if (g != l || memcmp(a, d, l)) { FAIL("ST BAD midi %d %s: %d of %d bytes\n", i, i & 1 ? "to the phone" : "to the PC", g, l); break; }
+		}
+		write(f[k & 1], b, 60); want("midi out", put(G "UDC", "\n"), 0); close(f[0]); close(f[1]); for (int i = 0; i < 100; i++) { struct stat s; snprintf(q, 80, "/sys/class/sound/card%d", c[1]); if (stat(q, &s)) break; usleep(50000); }
+	}
+	unlink(G "configs/b.1/f1"); want("midi away", rmdir(G "functions/midi.gs5"), 0);
+}
+/* a keyboard: key reports to the PC, its lamps back */
+static void keyboard(const char *udc)
+{
+	static const unsigned char desc[] = { 5, 1, 9, 6, 0xa1, 1, 5, 7, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0, 0x25, 1, 0x75, 1, 0x95, 8, 0x81, 2, 0x95, 1, 0x75, 8, 0x81, 3, 0x95, 5, 0x75, 1, 5, 8, 0x19, 1, 0x29, 5, 0x91, 2, 0x95, 1, 0x75, 3, 0x91, 3, 0x95, 6, 0x75, 8, 0x15, 0, 0x25, 0x65, 5, 7, 0x19, 0, 0x29, 0x65, 0x81, 0, 0xc0 };
+	int f, h, r; struct stat s;
+
+	want("keyboard function", mkdir(G "functions/hid.0", 0755), 0); put(G "functions/hid.0/protocol", "1"); put(G "functions/hid.0/subclass", "1"); put(G "functions/hid.0/report_length", "8");
+	f = open(G "functions/hid.0/report_desc", O_WRONLY); want("report description", write(f, desc, sizeof desc), sizeof desc); close(f); symlink("/cfg/usb_gadget/g1/functions/hid.0", G "configs/b.1/f1");
+	for (int k = 0; k < 6; k++) {
+		want("keyboard in", put(G "UDC", udc), 0); for (int i = 0; i < 100 && stat("/sys/class/hidraw/hidraw0/dev", &s); i++) usleep(50000);
+		node("hidraw/hidraw0", "/dev/hidraw0"); node("hidg/hidg0", "/dev/hidg0"); h = open("/dev/hidraw0", O_RDWR); f = open("/dev/hidg0", O_RDWR); if (h < 0 || f < 0) { FAIL("ST BAD keyboard open %d %d\n", h, f); break; }
+		{ struct pollfd o = { f, POLLIN }; char b[16]; while (poll(&o, 1, 300) > 0) read(f, b, 16); }	/* the PC sets the lamps when it finds a keyboard */
+		for (int i = 0; i < 300; i++) {
+			unsigned char a[8] = { i & 0xbb /* no Alt: with SysRq and C it stops the kernel */, 0, 4 + i % 53, 4 + k }, b[16]; struct pollfd p = { h, POLLIN }, o = { f, POLLIN };
+			if ((r = write(f, a, 8)) != 8) { FAIL("ST BAD key %d: %d\n", i, r); break; }
+			if (poll(&p, 1, 2000) <= 0 || (r = read(h, b, 16)) != 8 || memcmp(a, b, 8)) { FAIL("ST BAD key %d arrives as %d bytes\n", i, r); break; }
+			b[0] = 0; b[1] = i & 31; if (i % 8 == 0) { if ((r = write(h, b, 2)) != 2) { FAIL("ST BAD lamps %d\n", r); break; } do r = poll(&o, 1, 2000) <= 0 ? -1 : read(f, b, 16); while (r == 1 && b[0] != (i & 31)); if (r != 1) { FAIL("ST BAD lamps %x do not arrive: %d\n", i & 31, r); break; }	/* the kernel sets them too */ }
+		}
+		if (!(r = fork())) { static char z[8]; while (write(f, z, 8) > 0) ; _exit(0); }
+		usleep(30000); want("keyboard out", put(G "UDC", "\n"), 0); kill(r, 9); want("typist ends", exits(r, 20) >= 0, 1); close(f); close(h); for (int i = 0; i < 100 && !stat("/sys/class/hidraw/hidraw0", &s); i++) usleep(50000);
+	}
+	unlink(G "configs/b.1/f1"); want("keyboard away", rmdir(G "functions/hid.0"), 0);
 }
 int main(void)
 {
@@ -265,7 +312,7 @@ int main(void)
 		if (!(p[4] = fork())) { static unsigned char x[1500]; fill(x, 1500, 0, 2); while (write(k & 1 ? a : c, x, 1500) > 0) ; _exit(0); }
 		usleep(100000); want("tethering off under load", put(G "UDC", "\n"), 0); close(a); close(c); kill(p[4], 9); want("sender ends", exits(p[4], 20) >= 0, 1); if (n[BAD]) break;
 	}
-	unlink(G "configs/b.1/f1"); rmdir(G "functions/eem.gs9"); serial(udc); storage(udc);
+	unlink(G "configs/b.1/f1"); rmdir(G "functions/eem.gs9"); serial(udc); storage(udc); midi(udc); keyboard(udc);
 end:
 	say("ST END bad=%ld\n", n[BAD]); usleep(300000); reboot(LINUX_REBOOT_CMD_POWER_OFF);
 	return 0;
