@@ -34,12 +34,12 @@
  * either base or nested wakeup reasons during suspend/resume flow.
  * @siblings - for membership on leaf or parent IRQ lists
  * @irq      - the IRQ number
- * @irq_name - the name associated with the IRQ, or a default if none
+ * @irq_name - a copy of the name associated with the IRQ, or a default if none
  */
 struct wakeup_irq_node {
 	struct list_head siblings;
 	int irq;
-	const char *irq_name;
+	char irq_name[MAX_WAKEUP_REASON_IRQ_NAME_LEN];
 };
 
 enum wakeup_reason_flag {
@@ -72,15 +72,16 @@ static ktime_t curr_stime; /* monotonic boottime offset after last suspend */
 static void init_node(struct wakeup_irq_node *p, int irq)
 {
 	struct irq_desc *desc;
+	const char *name = default_irq_name;
 
 	INIT_LIST_HEAD(&p->siblings);
 
 	p->irq = irq;
 	desc = irq_to_desc(irq);
 	if (desc && desc->action && desc->action->name)
-		p->irq_name = desc->action->name;
-	else
-		p->irq_name = default_irq_name;
+		name = desc->action->name;
+	/* The driver can be gone when the name is read */
+	strscpy(p->irq_name, name, sizeof(p->irq_name));
 }
 
 static struct wakeup_irq_node *create_node(int irq)
@@ -113,7 +114,7 @@ static bool add_sibling_node_sorted(struct list_head *head, int irq)
 	struct list_head *predecessor = head;
 
 	if (unlikely(WARN_ON(!head)))
-		return NULL;
+		return false;
 
 	if (!list_empty(head))
 		list_for_each_entry(n, head, siblings) {

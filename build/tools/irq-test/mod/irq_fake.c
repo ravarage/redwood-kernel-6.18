@@ -151,8 +151,16 @@ static int probe(struct platform_device *pdev)
 	return ret;
 }
 
+static void remove(struct platform_device *pdev)
+{
+	remove_proc_entry("irqtest", NULL);
+	hrtimer_cancel(&timer);
+	dev_pm_clear_wake_irq(dev);
+	device_init_wakeup(dev, false);
+}
+
 static const struct of_device_id match[] = { { .compatible = "test,irq" }, { } };
-static struct platform_driver irqtest_driver = { .probe = probe, .driver = { .name = "irqtest", .of_match_table = match } };
+static struct platform_driver irqtest_driver = { .probe = probe, .remove = remove, .driver = { .name = "irqtest", .of_match_table = match } };
 module_platform_driver(irqtest_driver);
 MODULE_DESCRIPTION("lost edge interrupts");
 MODULE_LICENSE("GPL");
