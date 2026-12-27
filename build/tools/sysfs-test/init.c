@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Reads every file of /proc, /sys, debugfs and the cgroups again and again while devices, processes, mounts and CPUs come
- * and go. Finds files that are read when what they describe is already gone; best with a debug kernel. "ST END bad=0"
+ * and go. Finds files that are read when what they describe is already gone; best with a debug kernel. Before that it
+ * lists /sys/class/net while a device is renamed. "ST END bad=0"
  * means that no process hangs, run.sh looks for kernel warnings.
  */
 #include "nolibc.h"
@@ -9,6 +10,7 @@
 #include <linux/dma-heap.h>
 #include <linux/loop.h>
 #include <linux/uinput.h>
+#include <linux/userfaultfd.h>
 #define IFF_TAP 2
 #define IFF_NO_PI 0x1000
 #define TUNSETIFF _IOW('T', 202, int)
@@ -98,6 +100,56 @@ static void churn(int id)
 	case 15: f = open("/sys/class/zram-control/hot_add", O_RDONLY); g = read(f, b, 20); close(f); if (g > 0) { char p[60]; b[g] = 0; int z = atoi(b); sprintf(p, "/sys/block/zram%d/disksize", z); put(p, "1M"); usleep(20000); sprintf(p, "/sys/block/zram%d/reset", z); put(p, "1"); put("/sys/class/zram-control/hot_remove", b); } usleep(1000); break;
 	}
 }
+/*
+ * Lists the network devices while one is renamed. Every name goes to a page that is missing, and another process holds the
+ * fault for 100 ms: the kernel has a name in its hands while that name is replaced and freed.
+ */
+static void lister(int id)
+{
+	int u = syscall(__NR_userfaultfd, O_CLOEXEC), h; struct uffdio_api a = { .api = UFFD_API };
+	char *b = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0), *d;
+	struct uffdio_register g = { .range = { (unsigned long)b, 4096 }, .mode = UFFDIO_REGISTER_MODE_MISSING };
+
+	if (ioctl(u, UFFDIO_API, &a) || ioctl(u, UFFDIO_REGISTER, &g)) _exit(6);
+	if (!(h = fork())) for (;;) {
+		struct uffd_msg m; struct uffdio_zeropage z = { .range = g.range };
+
+		if (read(u, &m, sizeof m) != sizeof m) _exit(0);
+		usleep(100000); ioctl(u, UFFDIO_ZEROPAGE, &z);
+	}
+	for (; !n[0]; n[10 + id]++) {
+		int f = open("/sys/class/net", O_RDONLY | O_DIRECTORY), l, lo = 0;
+
+		while (syscall(__NR_madvise, b, 4096, 4), (l = syscall(__NR_getdents64, f, b, 48)) > 0) for (d = b; d < b + l; d += ((struct dent *)d)->len) {
+			char *s = ((struct dent *)d)->name;
+
+			lo += !strcmp(s, "lo");
+			for (; *s; s++) if (*s < ' ' || *s > '~') { say("ST BAD name in a list\n"); _exit(2); }
+		}
+		close(f); if (lo != 1) { say("ST BAD lo listed %d times\n", lo); _exit(3); }
+	}
+	kill(h, 9); waitpid(h, &h, 0);
+}
+static void renamer(int id)
+{
+	static const char *const name[] = { "churn-a", "churn-b" }; struct ifreq_ r = { "churn-a", IFF_TAP | IFF_NO_PI };
+	int f = open("/dev/tun", O_RDWR), g = syscall(__NR_socket, 2, 2, 0);
+
+	if (ioctl(f, TUNSETIFF, &r)) _exit(4);
+	for (long i = 0; !n[0]; i++, n[10 + id]++) { struct { char from[16], to[24]; } q = { }; strcpy(q.from, name[i & 1]); strcpy(q.to, name[~i & 1]); if (ioctl(g, 0x8923, &q)) { say("ST BAD rename: %d\n", errno); _exit(5); } }
+}
+/* alone, because the other jobs leave it no time on a debug kernel */
+static int names(void)
+{
+	int p[4], st, bad = 0;
+
+	for (int i = 0; i < 4; i++) if (!(p[i] = fork())) { if (i) lister(i); else renamer(i); _exit(0); }
+	sleep(SECS / 2); n[0] = 1;
+	for (int i = 0; i < 4; i++) { waitpid(p[i], &st, 0); if (st) { say("ST BAD names %d ends with %x\n", i, st); bad++; } }
+	say("ST names: %ld renames, %ld lists\n", n[10], n[11] + n[12] + n[13]); if (!n[10] || !n[11]) { say("ST BAD names: nothing done\n"); bad++; }
+	for (int i = 0; i < 4; i++) n[10 + i] = 0;
+	n[0] = 0; return bad;
+}
 #define JOBS 16
 int main(void)
 {
@@ -108,6 +160,7 @@ int main(void)
 	mount("d", "/sys/kernel/debug", "debugfs", 0, 0); mount("t", "/sys/kernel/tracing", "tracefs", 0, 0); mount("c", "/cg", "cgroup2", 0, 0); mount("c", "/cfg", "configfs", 0, 0);
 	node("misc/tun", "/dev/tun"); node("misc/uinput", "/dev/uinput"); node("misc/device-mapper", "/dev/dmc"); node("misc/loop-control", "/dev/loop-control"); node("dma_heap/system", "/dev/heap");
 	n = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	bad = names();
 	for (int i = 0; i < JOBS; i++) if (!(p[i] = fork())) { if (i < 4) reader(i); else churn(i); _exit(0); }
 	sleep(SECS); n[0] = 1;
 	for (int t = 0, left = JOBS; t < 600 && left; t++) { left = 0; usleep(100000); for (int i = 0; i < JOBS; i++) if (p[i]) { if (waitpid(p[i], &st, WNOHANG) == p[i]) { if (st) { say("ST BAD job %d ends with %x\n", i, st); bad++; } p[i] = 0; } else left++; } }
