@@ -166,27 +166,22 @@ struct idletimer_tg *__idletimer_tg_find_by_label(const char *label)
 static ssize_t idletimer_tg_show(struct device *dev,
 				 struct device_attribute *attr, char *buf)
 {
-	struct idletimer_tg *timer;
+	/* removing the file waits for its readers, so the timer stays */
+	struct idletimer_tg *timer = container_of(attr, struct idletimer_tg,
+						  attr);
 	unsigned long expires = 0;
 	struct timespec64 ktimespec = {};
 	long time_diff = 0;
 	unsigned long now = jiffies;
 
-	mutex_lock(&list_mutex);
-
-	timer =	__idletimer_tg_find_by_label(attr->attr.name);
-	if (timer) {
-		if (timer->timer_type & XT_IDLETIMER_ALARM) {
-			ktime_t expires_alarm = alarm_expires_remaining(&timer->alarm);
-			ktimespec = ktime_to_timespec64(expires_alarm);
-			time_diff = ktimespec.tv_sec;
-		} else {
-			expires = timer->timer.expires;
-			time_diff = jiffies_to_msecs(expires - now) / 1000;
-		}
+	if (timer->timer_type & XT_IDLETIMER_ALARM) {
+		ktime_t expires_alarm = alarm_expires_remaining(&timer->alarm);
+		ktimespec = ktime_to_timespec64(expires_alarm);
+		time_diff = ktimespec.tv_sec;
+	} else {
+		expires = timer->timer.expires;
+		time_diff = jiffies_to_msecs(expires - now) / 1000;
 	}
-
-	mutex_unlock(&list_mutex);
 
 	if (time_after(expires, now) || ktimespec.tv_sec > 0)
 		return sysfs_emit(buf, "%ld\n", time_diff);
@@ -683,12 +678,12 @@ static void idletimer_tg_destroy(const struct xt_tgdtor_param *par)
 	pr_debug("deleting timer %s\n", info->label);
 
 	list_del(&info->timer->entry);
-	mutex_unlock(&list_mutex);
 
 	unregister_pm_notifier(&info->timer->pm_nb);
 	timer_shutdown_sync(&info->timer->timer);
 	cancel_work_sync(&info->timer->work);
 	sysfs_remove_file(idletimer_tg_kobj, &info->timer->attr.attr);
+	mutex_unlock(&list_mutex);
 	kfree(info->timer->attr.attr.name);
 	kfree(info->timer);
 }
@@ -711,7 +706,6 @@ static void idletimer_tg_destroy_v1(const struct xt_tgdtor_param *par)
 	pr_debug("deleting timer %s\n", info->label);
 
 	list_del(&info->timer->entry);
-	mutex_unlock(&list_mutex);
 
 	unregister_pm_notifier(&info->timer->pm_nb);
 	if (info->timer->timer_type & XT_IDLETIMER_ALARM) {
@@ -721,6 +715,7 @@ static void idletimer_tg_destroy_v1(const struct xt_tgdtor_param *par)
 	}
 	cancel_work_sync(&info->timer->work);
 	sysfs_remove_file(idletimer_tg_kobj, &info->timer->attr.attr);
+	mutex_unlock(&list_mutex);
 	kfree(info->timer->attr.attr.name);
 	kfree(info->timer);
 }
