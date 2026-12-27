@@ -1,11 +1,12 @@
 #!/bin/bash
-# run.sh <kernel source> <out dir of the build> <work dir> <even no. of boots> [mount options] [other Image]
+# run.sh <kernel source> <out dir of the build> <work dir> [even no. of boots, 6] [mount options] [other Image]
 # F2FS under load in QEMU: odd boots end in a crash (sysrq b), even ones in a clean umount and fsck. Every boot first
 # checks each file of the one before: whole and from one generation. Good: bad=0, db=0 (1 = none yet), fsck 0 fails.
 # The disk stays in the work dir, so a later run with another Image shows whether that kernel can read it.
 # This is a kernel crash, not a power cut: what the kernel sent to the disk is not lost.
 set -u
-H=$(cd "$(dirname "$0")" && pwd); K=$(realpath "$1"); O=$(realpath "$2"); mkdir -p "$3"; W=$(realpath "$3"); IMG=${6:-$O/arch/arm64/boot/Image}
+H=$(cd "$(dirname "$0")" && pwd); K=$(realpath "$1"); O=$(realpath "$2"); mkdir -p "$3"; W=$(realpath "$3"); IMG=${6:-$O/arch/arm64/boot/Image}; N=${4:-6}
+[ "$N" -gt 0 ] || exit 1
 X=1; ! grep -qs "^CONFIG_K[AC]SAN=y" "$O/.config" || X=8	# a debug kernel is slower
 OPT=${5:-background_gc=on,discard,inline_xattr,inline_data,extent_cache,atgc,gc_merge,checkpoint_merge,fsync_mode=posix}
 make -s -C "$K" O="$O" ARCH=arm64 LLVM=1 headers >/dev/null || exit 1
@@ -13,7 +14,7 @@ clang --target=aarch64-linux-gnu -static -nostdlib -ffreestanding -fuse-ld=lld -
   -fno-asynchronous-unwind-tables -I"$K/tools/include/nolibc" -I"$O/usr/include" -o "$W/init" "$H/init.c" || exit 1
 [ -f "$W/disk" ] || { truncate -s 1200M "$W/disk"; mkfs.f2fs -f -g android -O extra_attr,project_quota,quota,verity,encrypt,casefold -C utf8 "$W/disk" > "$W/mkfs.log" 2>&1 || exit 1; }
 echo -n "$OPT" > "$W/opt"; bad=0
-for i in $(seq "$4"); do
+for i in $(seq "$N"); do
   n=$(( $(cat "$W/n" 2>/dev/null || echo 0) + 1 )); echo $n > "$W/n"
   { echo "dir /dev 0755 0 0"; echo "dir /m 0755 0 0"; echo "nod /dev/console 0600 0 0 c 5 1"
     echo "file /init $W/init 0755 0 0"; echo "file /opt $W/opt 0644 0 0"; echo "file /seed $W/n 0644 0 0"
