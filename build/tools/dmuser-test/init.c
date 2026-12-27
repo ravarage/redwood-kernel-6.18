@@ -117,7 +117,7 @@ static void user(int id, int rounds)
 	}
 	_exit(0);
 }
-static int spawn(void (*fn)(int, int), int a, int b) { int p = fork(); if (!p) { close(held); fn(a, b); } return p; }
+static int spawn(void (*fn)(int, int), int a, int b) { int p; while ((p = fork()) < 0) usleep(1000); if (!p) { close(held); fn(a, b); } return p; }
 static void reader(int a, int b) { static char c[4096] __attribute__((aligned(4096))); int f = open("/dev/x", O_RDONLY | O_DIRECT); long r = pread(f, c, 4096, a); _exit(r == 4096 ? 0 : -r); }
 /* what the child exits with, or -1 when it is stuck */
 static int result(int p, int sec)

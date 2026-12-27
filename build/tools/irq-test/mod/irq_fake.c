@@ -91,8 +91,10 @@ static int show(struct seq_file *m, void *u)
 	a = kthread_run(device_thread, &lost, "irqtest-device");
 	b = kthread_run(driver_thread, NULL, "irqtest-driver");
 	msleep(20000);
-	kthread_stop(a);
-	kthread_stop(b);
+	if (!IS_ERR(a))
+		kthread_stop(a);
+	if (!IS_ERR(b))
+		kthread_stop(b);
 	seq_printf(m, "events=%d runs=%d lost=%d twice=%d\n", atomic_read(&seq), atomic_read(&runs), lost, atomic_read(&both));
 	return 0;
 }
