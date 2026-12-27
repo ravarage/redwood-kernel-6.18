@@ -1015,7 +1015,11 @@ static int qti_hwkm_parse_clock_info(struct platform_device *pdev,
 			goto out;
 		}
 		clki->max_freq = clkfreq[i];
-		clki->name = kstrdup(name, GFP_KERNEL);
+		clki->name = devm_kstrdup(dev, name, GFP_KERNEL);
+		if (!clki->name) {
+			ret = -ENOMEM;
+			goto out;
+		}
 		list_add_tail(&clki->list, &hwkm_dev->clk_list_head);
 	}
 
