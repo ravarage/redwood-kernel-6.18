@@ -3,12 +3,18 @@
 A Linux **6.18.71** kernel (Android Common Kernel `android17-6.18`) for the Snapdragon 778G (SM7325, "yupik")
 redwood, running the DerpFest 17 (Android 17) ROM in place of the stock 5.4 kernel.
 
-Kernel **#153** (2026-12-27) is the source in `kernel/`: Linux 6.18.71 with our port, the touch fixes of #128, the
-audio fixes of #119 (WMA included), 6.18.71's F2FS fixes and 214 more fixes taken from mainline Linux (listed in the
-commit messages). It passes the tests in QEMU and has **not run on a phone**; see "Testing #153" below. It still calls
+Kernel **#154** (2026-12-27) is the source in `kernel/`: Linux 6.18.71 with our port, the touch fixes of #128, the
+audio fixes of #119 (WMA included), 6.18.71's F2FS fixes and 215 more fixes taken from mainline Linux (listed in the
+commit messages). Its image is being built and tested in QEMU, and it has **not run on a phone**; see "Testing #154" below. It still calls
 itself `6.18.39-4k-g0ad52ee4b5df`, because the ROM only loads its modules for that name.
 
 New in the last builds:
+- **#154:** Android's own parts of the kernel, each with a new test in `build/tools`. Installing apps that stream (incfs)
+  could lock up for good when files were created and deleted at the same time; reading the state of a network idle timer
+  while its rule went away could crash the phone; a request to a system partition could wait forever if the update service died
+  at the wrong moment; removing a USB gadget slept with a lock held. adb, accessory mode (Android Auto by cable) and
+  USB tethering now have a test on a virtual cable: after the cable was pulled during traffic, tethering could hold back its
+  first packets the next time. One more mainline fix (disk write errors).
 - **#153:** `/sdcard`. A new test (`build/tools/fuse-test`) found real faults in Android's direct path for `Android/data` and
   `Android/obb`: moving a folder onto the one it is in locked that part of the storage until a restart, a rename copied wrong
   flags, and a folder could be created under a name that had just been replaced. Also, on all of `/sdcard`, a file could keep
@@ -82,7 +88,7 @@ Status of kernel **#118** (2026-12-16), the last one in the Releases: boots with
 - 67 W fast charge, fingerprint, IR blaster, haptics, sensors, suspend/resume.
 
 Kernel **#119** (2026-12-26) is #118 with a new audio module. It boots in QEMU and the module loads there; it has
-**not run on a phone**. Changes, all in `modules/audio-6.18` (also part of #153):
+**not run on a phone**. Changes, all in `modules/audio-6.18` (also part of #154):
 - compressed offload playback reports its real position and sample rate (it always reported 0) and can no longer
   hang at the end of a track or after pause/resume near the end;
 - `/dev/msm_wma` and `/dev/msm_wmapro`, which Qualcomm's WMA decoders open, exist again; WMA Pro offload sends its bitrate;
@@ -100,11 +106,11 @@ late; 5.4 shows the same. The filters are a mitigation for such panels, not a ke
 
 | Path | What |
 |---|---|
-| `kernel/` | Full kernel source of #153 (6.18.71). The embedded modules are in `kernel/kernel/module/redwood/` |
+| `kernel/` | Full kernel source of #154 (6.18.71). The embedded modules are in `kernel/kernel/module/redwood/` |
 | `patches/6.18.71/` | Everything we have on top of Google's `android17-6.18-lts` commit in `BASE`, as one patch. `BASE` + patch + the embedded modules = `kernel/` |
 | `patches/` | History up to #118: our 186 commits on top of ACK `android17-6.18` @ `0aa604df2bd0` (`patches/BASE`, 6.18.39), as `git format-patch` files |
 | `modules/` | Out-of-tree vendor module sources as built (camera, audio, video, display, GPU, data/IPA, FastRPC, secure, thermal, touch FTS, fingerprint, ...). CPU/DDR scaling, haptics and battery limits are built into the kernel and live only in `kernel/`. `modules/SOURCES.txt` = tree, commit, branch, upstream |
-| `build/` | Build scripts (`build-image.sh` builds #153 in one step, `build-platform-dlkm.sh` the audio module inside it, `build-119.sh` swaps the audio module in the released #118 image, `build-old.sh <no>` shows how #110 to #118 were built), kernel config, the embedded-module patch, boot image packer, install-zip maker, flashing helpers, the battery/fast-charge module source, ROM-side patches |
+| `build/` | Build scripts (`build-image.sh` builds #154 in one step, `build-platform-dlkm.sh` the audio module inside it, `build-119.sh` swaps the audio module in the released #118 image, `build-old.sh <no>` shows how #110 to #118 were built), kernel config, the embedded-module patch, boot image packer, install-zip maker, flashing helpers, the battery/fast-charge module source, ROM-side patches |
 | `build/embedded-ko/` | The exact module binaries inside #119 (SHA256SUMS inside; #118 differs only in `redwood_platform_dlkm.ko`, #110-#117 also in `redwood_goodix_berlin_core.ko`) |
 | `test-kit/` | Tester guide (`README-TEST.md`: switching between 6.18 and 5.4 without touching data, emergency steps, checklist) and log collectors. The full kit (ROM, kernels, logs tools) is shared as a folder outside GitHub; its layout is in the guide |
 | branch `rom-6.18` | ROM side of the port (vendor module sets, loader scripts, init, SELinux, device-tree patches), only the 6.18 parts |
@@ -125,18 +131,18 @@ from the booted device tree and a read-only dump of a running phone:
 
 ## Building
 
-`build/build-image.sh <KernelSU-Next v3.4.2 checkout> <out dir> 153` builds the Image with clang/LLD 23.1.5 and checks
+`build/build-image.sh <KernelSU-Next v3.4.2 checkout> <out dir> 154` builds the Image with clang/LLD 23.1.5 and checks
 that the embedded modules match it. `build/tools/pack-boot.py` puts it into an existing boot image. Details, and how the
 older builds were made: `build/BUILD.md`.
 
-## Testing #153
+## Testing #154
 
 Needs a PC with fastboot, and KernelSU's #128 module disabled first (it would replace the touch driver with an older
-build; #153 has the same fixes built in). Start it from RAM; nothing on the phone is written:
+build; #154 has the same fixes built in). Start it from RAM; nothing on the phone is written:
 
-`fastboot boot boot-6.18.71-153-TEST.img`
+`fastboot boot boot-6.18.71-154-TEST.img`
 
-(sha256 `27c87ccd6242edc4b6d8dd999de3d33df094eb38bc05e0c57b213bb93bc8c585`; the #118 boot image with only the kernel replaced)
+(sha256: follows with the image; the #118 boot image with only the kernel replaced)
 
 If it does not start, hold the power button: the phone comes back with the installed kernel. Flash it only after a few
 days of normal use from RAM boots. `docs/PHONE-TASKS.md` has the full list of checks for the phone.
