@@ -171,6 +171,26 @@ in `build/tools/`, RAM boot, its own test, part 1 again.
 - `e510b597d8af`, `b3da73f09499` (UFS MCQ): this chip has no MCQ.
 - `515197fb5cf9` (conntrack helper bit): needs `b8b09dc2bf35`, which 6.18 does not have.
 
+### Left out: they change a structure that the ROM's modules know
+
+Stable fixes that Google's merges skipped because they add fields to a structure in the module interface. The 65 modules
+of this ROM know the same structures, so with these in the tree `check-modules.py` refuses modules. They can come in only
+when the modules are rebuilt, or when someone writes a version that leaves the structure alone. #158 has the ones that
+could be taken without that. Hashes are from Android's `common` tree.
+
+- Sound: `dcca9b6064c3`, `91d0048a97e0`, `6904743ab77e` (stream closed while it drains), `aee83c204f80`
+- Files and memory: `31c1d19ead2c`, `3267512ad1c2`, `9381e610def0`
+- io_uring: `8c9c12d51e32`, `bc0205eceb27`, `43b4f794d935`, `8bfd0b631926`, `2c88d978f1df`
+- Network: `8eed5519e496`, `d09a78a2a469`, `c164a431a646`, `2b9fd1a0abf0`, `22c1264415ef`, `e68eadffb724`,
+  `dedd34b0f231`, `4bf5dee2b4ad`, `b71c101bbb98`, `d6c18cadfc6c`
+- IPsec: `ae12bd0175b2`, `fee0b300b693`, `d4a171f1bcd6`
+- Connection tracking helpers: `dcb0f9aefdd6`, `322371b09058`, `bc6b1da681ab`, `f540bf1291a9`, `515197fb5cf`
+- BPF: `c3fd8e5fd100`, `0b1c83dc3c44`, `98ff9cff0b94`, `c43c348a8446`, `1e28a5e52d32`, `927c9c985f3e`
+- CPU, interrupts, perf: `eee2a44e4e2b`, `415d04ac8eaf`, `dc2a1ad56f8f`, `397f1a2dbdd6`, `89a9e003a2ef`, `ccf37c31e159`,
+  `b67fb3955b07`
+- Other: `83df541b1f18`, `ed0aff60f83a`, `82028344caee`, `845a2737e0f5`, `f15cde112984`, `f44ae8ce156a`, `4a65eaf146f0`,
+  `de891c73c1cf`
+
 ### Off on purpose
 
 - `CONFIG_QCOM_MSM_SUBSYS` (`/dev/subsys_modem` and the others for `per_mgr`): neither the config nor the device tree of the
