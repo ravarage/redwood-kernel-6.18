@@ -479,8 +479,9 @@ static netdev_tx_t eth_start_xmit(struct sk_buff *skb,
 	if (dev->port_usb && dev->port_usb->is_suspend) {
 		netdev_dbg(dev->net, "Port suspended. Triggering wakeup\n");
 		netif_stop_queue(net);
-		spin_unlock_irqrestore(&dev->lock, flags);
+		/* the lock keeps gether_disconnect() from taking the port away */
 		ether_wakeup_host(dev->port_usb);
+		spin_unlock_irqrestore(&dev->lock, flags);
 		return NETDEV_TX_BUSY;
 	}
 
@@ -1080,7 +1081,7 @@ void gether_suspend(struct gether *link)
 		 * There is a transfer in progress. So we trigger a remote
 		 * wakeup to inform the host.
 		 */
-		if (!ether_wakeup_host(dev->port_usb))
+		if (!ether_wakeup_host(link))
 			return;
 	}
 	spin_lock_irqsave(&dev->lock, flags);
@@ -1097,12 +1098,13 @@ void gether_resume(struct gether *link)
 	if (!dev)
 		return;
 
-	if (netif_queue_stopped(dev->net))
-		netif_start_queue(dev->net);
-
 	spin_lock_irqsave(&dev->lock, flags);
 	link->is_suspend = false;
 	spin_unlock_irqrestore(&dev->lock, flags);
+
+	/* a packet that eth_start_xmit() refused waits in the queue */
+	if (netif_queue_stopped(dev->net))
+		netif_wake_queue(dev->net);
 }
 EXPORT_SYMBOL_GPL(gether_resume);
 
