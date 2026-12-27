@@ -1136,6 +1136,10 @@ static void __handle_link_change(struct usbnet *dev)
 	if (!test_bit(EVENT_DEV_OPEN, &dev->flags))
 		return;
 
+	/* first, so that a change that comes in from here on is seen again */
+	clear_bit(EVENT_LINK_CHANGE, &dev->flags);
+	smp_mb__after_atomic();
+
 	if (test_and_clear_bit(EVENT_LINK_CARRIER_ON, &dev->flags))
 		netif_carrier_on(dev->net);
 
@@ -1154,8 +1158,6 @@ static void __handle_link_change(struct usbnet *dev)
 
 	/* hard_mtu or rx_urb_size may change during link change */
 	usbnet_update_max_qlen(dev);
-
-	clear_bit(EVENT_LINK_CHANGE, &dev->flags);
 }
 
 void usbnet_set_rx_mode(struct net_device *net)
