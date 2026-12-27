@@ -19,8 +19,8 @@ struct sockaddr_ll_ { unsigned short family, proto; int index; unsigned short ty
 #define BUF 16384
 
 static int log = 1;
-static volatile long *n;	/* shared: failures, stop, bytes back from ffs and from the accessory, cable pulled */
-enum { BAD, STOP, FFS, ACC, PULL };
+static volatile long *n;	/* shared: failures, stop, bytes back from ffs and from the accessory, cable pulled, files opened */
+enum { BAD, STOP, FFS, ACC, PULL, OPENS };
 static void say(const char *f, ...)
 {
 	char b[300]; va_list a; int l;
@@ -41,6 +41,8 @@ static void node(const char *cls, const char *path)
 	m = atoi(b); k = atoi(b + i + 1); unlink(path); mknod(path, S_IFCHR | 0600, m << 8 | (k & 255) | (k & ~255) << 12);
 }
 static int insmod(const char *path) { int f = open(path, O_RDONLY), r = syscall(__NR_finit_module, f, "", 0) ? -errno : 0; close(f); return r; }
+
+static int exits(int p, int sec) { int st; for (int i = 0; i < sec * 20; i++) { if (waitpid(p, &st, WNOHANG) == p) return st; usleep(50000); } return -1; }
 
 /* the phone: ffs and accessory send back what they get */
 #define EPS(size) { { 9, 4, 0, 0, 2, 255, 0x42, 1, 1 }, { 7, 5, 0x81, 2, size, 0 }, { 7, 5, 0x02, 2, size, 0 } }
@@ -68,6 +70,31 @@ static int ffs_up(int *p)
 	if (!(p[0] = fork())) echo(open("/ffs/ep1", O_RDWR), open("/ffs/ep2", O_RDWR), FFS);
 	if (!(p[1] = fork())) { struct usb_functionfs_event e[4]; struct pollfd f = { c, POLLIN }; while (!n[STOP]) if (poll(&f, 1, 100) > 0) read(c, e, sizeof e); _exit(0); }
 	return c;
+}
+/* the function goes down and up while others keep opening its files, as adbd and the MTP service do when the mode changes */
+static void doors(void)
+{
+	int p[3], up = 0; long opens = 0; static struct pollfd none;
+
+	for (int i = 0; i < 3; i++) if (!(p[i] = fork())) {
+		while (!n[STOP]) {
+			char b[64]; int f = open(i & 1 ? "/ffs/ep2" : "/ffs/ep1", O_RDWR | O_NONBLOCK);
+
+			if (f < 0) continue;
+			__sync_fetch_and_add(&n[OPENS], 1); if (i & 1) read(f, b, sizeof b); close(f);
+		}
+		_exit(0);
+	}
+	for (int k = 0; k < 3000; k++) {
+		int c = open("/ffs/ep0", O_RDWR);
+
+		if (c < 0) continue;
+		if (write(c, &descs, sizeof descs) == sizeof descs && write(c, &strs, sizeof strs) == sizeof strs) up++;
+		if (k % 4 == 0) poll(&none, 0, 1);
+		close(c);
+	}
+	n[STOP] = 1; for (int i = 0; i < 3; i++) want("opener ends", exits(p[i], 20), 0);
+	n[STOP] = 0; opens = n[OPENS]; say("ST function up %d times, its files opened %ld times\n", up, opens); want("both happened", up > 100 && opens > 100, 1);
 }
 static void acc_user(void)
 {
@@ -115,7 +142,6 @@ static int trip(int i, int l, int seed)
 	for (o = 0; o < l; o += r) if ((r = bulk(h.in[i], b + o, (l - o + 511) & ~511, 3000)) < 0) return -2000 + r;	/* 0: the end of the message before */
 	return o == l && !memcmp(a, b, l) ? 0 : -1;
 }
-static int exits(int p, int sec) { int st; for (int i = 0; i < sec * 20; i++) { if (waitpid(p, &st, WNOHANG) == p) return st; usleep(50000); } return -1; }
 
 /* tethering: frames of every size through both network devices, as fast as they go */
 static int eth(const char *name)
@@ -257,7 +283,7 @@ int main(void)
 
 	mkdir(G, 0755); put(G "idVendor", "0x18d1"); put(G "idProduct", "0x2d01"); mkdir(G "strings/0x409", 0755); put(G "strings/0x409/serialnumber", "test"); mkdir(G "configs/b.1", 0755);
 	want("ffs function", mkdir(G "functions/ffs.adb", 0755), 0); want("accessory function", mkdir(G "functions/accessory.gs2", 0755), 0);
-	want("mount", mount("adb", "/ffs", "functionfs", 0, 0), 0); if ((ffs = ffs_up(p)) < 0) goto end;
+	want("mount", mount("adb", "/ffs", "functionfs", 0, 0), 0); doors(); if ((ffs = ffs_up(p)) < 0) goto end;
 	symlink("/cfg/usb_gadget/g1/functions/ffs.adb", G "configs/b.1/f1"); symlink("/cfg/usb_gadget/g1/functions/accessory.gs2", G "configs/b.1/f2");
 	node("misc/usb_accessory", "/dev/usb_accessory"); if (!(p[2] = fork())) acc_user();
 	want("cable in", put(G "UDC", udc), 0); want("interfaces", host_open(10000), 2); usleep(200000);
