@@ -3,7 +3,7 @@
 # Punched holes, direct I/O, loop device, inotify, guard page and descriptor checks in QEMU (see init.c). Good: "bad=0 died=0 fixes=4/4" and no kernel warning.
 set -u
 H=$(cd "$(dirname "$0")" && pwd); K=$(realpath "$1"); O=$(realpath "$2"); mkdir -p "$3"; W=$(realpath "$3"); N=${4:-30}; IMG=${5:-$O/arch/arm64/boot/Image}
-M=900M; X=1; ! grep -qs "^CONFIG_KASAN=y" "$O/.config" || { M=2G; X=8; }	# a debug kernel needs more of both
+M=900M; X=1; ! grep -qs "^CONFIG_K[AC]SAN=y" "$O/.config" || { M=2G; X=8; }	# a debug kernel needs more of both
 make -s -C "$K" O="$O" ARCH=arm64 LLVM=1 headers >/dev/null || exit 1
 clang --target=aarch64-linux-gnu -static -nostdlib -ffreestanding -fuse-ld=lld -O2 -fno-stack-protector -fno-builtin -Wno-empty-body \
   -fno-asynchronous-unwind-tables -DSECS="$N" -I"$K/tools/include/nolibc" -I"$O/usr/include" -o "$W/init" "$H/init.c" || exit 1

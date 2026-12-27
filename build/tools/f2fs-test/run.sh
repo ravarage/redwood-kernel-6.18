@@ -6,7 +6,7 @@
 # This is a kernel crash, not a power cut: what the kernel sent to the disk is not lost.
 set -u
 H=$(cd "$(dirname "$0")" && pwd); K=$(realpath "$1"); O=$(realpath "$2"); mkdir -p "$3"; W=$(realpath "$3"); IMG=${6:-$O/arch/arm64/boot/Image}
-X=1; ! grep -qs "^CONFIG_KASAN=y" "$O/.config" || X=8	# a debug kernel is slower
+X=1; ! grep -qs "^CONFIG_K[AC]SAN=y" "$O/.config" || X=8	# a debug kernel is slower
 OPT=${5:-background_gc=on,discard,inline_xattr,inline_data,extent_cache,atgc,gc_merge,checkpoint_merge,fsync_mode=posix}
 make -s -C "$K" O="$O" ARCH=arm64 LLVM=1 headers >/dev/null || exit 1
 clang --target=aarch64-linux-gnu -static -nostdlib -ffreestanding -fuse-ld=lld -O2 -fno-stack-protector -fno-builtin \
