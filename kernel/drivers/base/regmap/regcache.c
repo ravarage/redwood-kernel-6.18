@@ -237,6 +237,7 @@ void regcache_exit(struct regmap *map)
 	BUG_ON(!map->cache_ops);
 
 	kfree(map->reg_defaults);
+	map->reg_defaults = NULL;
 	if (map->cache_free)
 		kfree(map->reg_defaults_raw);
 

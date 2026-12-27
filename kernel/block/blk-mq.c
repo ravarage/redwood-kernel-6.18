@@ -5127,6 +5127,7 @@ void blk_mq_free_tag_set(struct blk_mq_tag_set *set)
 	set->tags = NULL;
 
 	if (set->flags & BLK_MQ_F_BLOCKING) {
+		srcu_barrier(set->srcu);
 		cleanup_srcu_struct(set->srcu);
 		kfree(set->srcu);
 	}
