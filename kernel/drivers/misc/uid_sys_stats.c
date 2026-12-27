@@ -19,12 +19,14 @@
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/list.h>
-#include <linux/llist.h>
 #include <linux/mm.h>
+#include <linux/mutex.h>
 #include <linux/proc_fs.h>
 #include <linux/profile.h>
+#include <linux/rcupdate.h>
 #include <linux/sched/cputime.h>
 #include <linux/seq_file.h>
+#include <linux/sizes.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/spinlock_types.h>
@@ -35,7 +37,15 @@
 #define UID_HASH_NUMS	(1 << UID_HASH_BITS)
 DECLARE_HASHTABLE(hash_table, UID_HASH_BITS);
 /* uid_lock[bkt] ensure consistency of hash_table[bkt] */
-spinlock_t uid_lock[UID_HASH_NUMS];
+static spinlock_t uid_lock[UID_HASH_NUMS];
+/* Serialize the readers, which own uid_entry->cpu_snap and ->io_snap */
+static DEFINE_MUTEX(uid_cputime_lock);
+static DEFINE_MUTEX(uid_io_lock);
+/* Sizes of the last outputs, for the buffers of the next reads */
+static size_t uid_cputime_size = SZ_4K;
+static size_t uid_io_size = SZ_16K;
+/* Source of uid_entry->exits and ->commits; no value is used twice */
+static atomic64_t uid_version;
 
 #define for_each_bkt(bkt) \
 	for (bkt = 0; bkt < HASH_SIZE(hash_table); bkt++)
@@ -78,13 +88,26 @@ struct io_stats {
 #define UID_STATE_DEAD_TASKS	3
 #define UID_STATE_SIZE		4
 
-#define MAX_TASK_COMM_LEN 256
+/*
+ * Adding up the running tasks takes a walk over all of them, too long for a
+ * spinlock. It is done without uid_lock[bkt], for all UIDs at once, and only
+ * used for a UID if @exits (and @commits) of its entry did not change since.
+ * Otherwise that UID is walked again under the lock.
+ *
+ * A task counts as running until its exit is charged. PF_UID_CHARGED is set
+ * under the same lock as uid_entry->exits, so it is never counted twice.
+ */
+struct cpu_snapshot {
+	u64 exits;
+	u64 utime;
+	u64 stime;
+	u64 oem_data;
+};
 
-struct task_entry {
-	char comm[MAX_TASK_COMM_LEN];
-	pid_t pid;
-	struct io_stats io[UID_STATE_SIZE];
-	struct hlist_node hash;
+struct io_snapshot {
+	u64 exits;
+	u64 commits;
+	struct io_stats io;
 };
 
 struct uid_entry {
@@ -92,8 +115,13 @@ struct uid_entry {
 	u64 utime;
 	u64 stime;
 	int state;
+	u64 exits;	/* changes when the exit of a task is charged */
+	u64 commits;	/* changes when io[] is brought up to date */
 	struct io_stats io[UID_STATE_SIZE];
+	struct cpu_snapshot cpu_snap;
+	struct io_snapshot io_snap;
 	struct hlist_node hash;
+	struct rcu_head rcu;
 
 	ANDROID_OEM_DATA(1);
 };
@@ -110,11 +138,6 @@ static void init_hash_table_and_lock(void)
 static inline int uid_to_bkt(uid_t uid)
 {
 	return hash_min(uid, HASH_BITS(hash_table));
-}
-
-static inline int trylock_uid(uid_t uid)
-{
-	return spin_trylock(&uid_lock[uid_to_bkt(uid)]);
 }
 
 static inline void lock_uid(uid_t uid)
@@ -137,12 +160,12 @@ static inline void unlock_uid_by_bkt(u32 bkt)
 	spin_unlock(&uid_lock[bkt]);
 }
 
-static u64 compute_write_bytes(struct task_io_accounting *ioac)
+static u64 compute_write_bytes(const struct task_io_accounting *ioac)
 {
-	if (ioac->write_bytes <= ioac->cancelled_write_bytes)
-		return 0;
+	u64 write_bytes = READ_ONCE(ioac->write_bytes);
+	u64 cancelled = READ_ONCE(ioac->cancelled_write_bytes);
 
-	return ioac->write_bytes - ioac->cancelled_write_bytes;
+	return write_bytes > cancelled ? write_bytes - cancelled : 0;
 }
 
 static void compute_io_bucket_stats(struct io_stats *io_bucket,
@@ -190,6 +213,17 @@ static struct uid_entry *find_uid_entry(uid_t uid)
 	return NULL;
 }
 
+static struct uid_entry *find_uid_entry_rcu(uid_t uid)
+{
+	struct uid_entry *uid_entry;
+
+	hash_for_each_possible_rcu(hash_table, uid_entry, hash, uid) {
+		if (uid_entry->uid == uid)
+			return uid_entry;
+	}
+	return NULL;
+}
+
 static struct uid_entry *find_or_register_uid(uid_t uid)
 {
 	struct uid_entry *uid_entry;
@@ -203,35 +237,75 @@ static struct uid_entry *find_or_register_uid(uid_t uid)
 		return NULL;
 
 	uid_entry->uid = uid;
-	hash_add(hash_table, &uid_entry->hash, uid);
+	uid_entry->exits = atomic64_inc_return(&uid_version);
+	uid_entry->commits = uid_entry->exits;
+	hash_add_rcu(hash_table, &uid_entry->hash, uid);
 
 	return uid_entry;
 }
 
-static void calc_uid_cputime(struct uid_entry *uid_entry,
-			u64 *total_utime, u64 *total_stime, u64 *android_oem_data)
+static bool task_charged(struct task_struct *task)
+{
+	return READ_ONCE(task->flags) & PF_UID_CHARGED;
+}
+
+static void add_task_cputime(struct cpu_snapshot *snap, struct task_struct *task)
+{
+	u64 utime, stime;
+
+	if (task_charged(task))
+		return;
+
+	UPDATE_ANDROID_OEM_DATA(&snap->oem_data, NULL, task, 3);
+	task_cputime_adjusted(task, &utime, &stime);
+	snap->utime += utime;
+	snap->stime += stime;
+}
+
+/* Caller holds uid_lock[bkt] */
+static void walk_uid_cputime(struct uid_entry *uid_entry)
 {
 	struct user_namespace *user_ns = current_user_ns();
+	struct cpu_snapshot *snap = &uid_entry->cpu_snap;
 	struct task_struct *p, *t;
-	u64 utime, stime;
-	uid_t uid;
+
+	memset(snap, 0, sizeof(*snap));
 
 	rcu_read_lock();
 	for_each_process(p) {
-		uid = from_kuid_munged(user_ns, task_uid(p));
-
-		if (uid != uid_entry->uid)
+		if (from_kuid_munged(user_ns, task_uid(p)) != uid_entry->uid)
 			continue;
 
-		for_each_thread(p, t) {
-			/* avoid double accounting of dying threads */
-			if (!(t->flags & PF_EXITING)) {
-				UPDATE_ANDROID_OEM_DATA(android_oem_data, NULL, t, 3);
-				task_cputime_adjusted(t, &utime, &stime);
-				*total_utime += utime;
-				*total_stime += stime;
-			}
+		for_each_thread(p, t)
+			add_task_cputime(snap, t);
+	}
+	rcu_read_unlock();
+}
+
+static void snapshot_cputime(void)
+{
+	struct user_namespace *user_ns = current_user_ns();
+	struct uid_entry *uid_entry;
+	struct task_struct *p, *t;
+	u32 bkt;
+
+	for_each_bkt(bkt) {
+		lock_uid_by_bkt(bkt);
+		for_each_uid_entry(uid_entry, bkt) {
+			memset(&uid_entry->cpu_snap, 0, sizeof(uid_entry->cpu_snap));
+			uid_entry->cpu_snap.exits = uid_entry->exits;
 		}
+		unlock_uid_by_bkt(bkt);
+	}
+
+	rcu_read_lock();
+	for_each_process(p) {
+		uid_entry = find_uid_entry_rcu(from_kuid_munged(user_ns, task_uid(p)));
+		if (!uid_entry)
+			continue;
+
+		for_each_thread(p, t)
+			add_task_cputime(&uid_entry->cpu_snap, t);
 	}
 	rcu_read_unlock();
 }
@@ -241,29 +315,39 @@ static int uid_cputime_show(struct seq_file *m, void *v)
 	struct uid_entry *uid_entry = NULL;
 	u32 bkt;
 
+	if (mutex_lock_killable(&uid_cputime_lock))
+		return -EINTR;
+	snapshot_cputime();
+
 	for_each_bkt(bkt) {
 		lock_uid_by_bkt(bkt);
 		for_each_uid_entry(uid_entry, bkt) {
-			u64 total_utime = uid_entry->utime;
-			u64 total_stime = uid_entry->stime;
-			u64 android_oem_data = OEM_DATA(uid_entry);
+			struct cpu_snapshot *snap = &uid_entry->cpu_snap;
+			u64 total_utime, total_stime;
 
-			calc_uid_cputime(uid_entry, &total_utime,
-				&total_stime, &android_oem_data);
+			if (snap->exits != uid_entry->exits)
+				walk_uid_cputime(uid_entry);
+			total_utime = uid_entry->utime + snap->utime;
+			total_stime = uid_entry->stime + snap->stime;
 			seq_printf(m, "%d: %llu %llu\n", uid_entry->uid,
 				ktime_to_us(total_utime), ktime_to_us(total_stime));
 			trace_android_vh_append_total_power(m, uid_entry->uid,
-				total_utime, total_stime, android_oem_data);
+				total_utime, total_stime,
+				OEM_DATA(uid_entry) + snap->oem_data);
 		}
 		unlock_uid_by_bkt(bkt);
 	}
 
+	if (!seq_has_overflowed(m))
+		WRITE_ONCE(uid_cputime_size, m->count);
+	mutex_unlock(&uid_cputime_lock);
 	return 0;
 }
 
 static int uid_cputime_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, uid_cputime_show, pde_data(inode));
+	return single_open_size(file, uid_cputime_show, pde_data(inode),
+				READ_ONCE(uid_cputime_size) + SZ_4K);
 }
 
 static const struct proc_ops uid_cputime_fops = {
@@ -311,8 +395,8 @@ static ssize_t uid_remove_write(struct file *file,
 		lock_uid(uid_start);
 		for_each_uid_entry_safe(uid_entry, tmp, bkt) {
 			if (uid_start == uid_entry->uid) {
-				hash_del(&uid_entry->hash);
-				kfree(uid_entry);
+				hash_del_rcu(&uid_entry->hash);
+				kfree_rcu(uid_entry, rcu);
 			}
 		}
 		unlock_uid(uid_start);
@@ -327,59 +411,73 @@ static const struct proc_ops uid_remove_fops = {
 	.proc_write	= uid_remove_write,
 };
 
-static void __add_uid_io_stats(struct uid_entry *uid_entry,
-			struct task_io_accounting *ioac, int slot)
+static void add_task_io_stats(struct io_stats *io, const struct task_struct *task)
 {
-	struct io_stats *io_slot = &uid_entry->io[slot];
-
-	io_slot->read_bytes += ioac->read_bytes;
-	io_slot->write_bytes += compute_write_bytes(ioac);
-	io_slot->rchar += ioac->rchar;
-	io_slot->wchar += ioac->wchar;
+	io->read_bytes += READ_ONCE(task->ioac.read_bytes);
+	io->write_bytes += compute_write_bytes(&task->ioac);
+	io->rchar += READ_ONCE(task->ioac.rchar);
+	io->wchar += READ_ONCE(task->ioac.wchar);
 }
 
-static void add_uid_io_stats(struct uid_entry *uid_entry,
-			struct task_struct *task, int slot)
-{
-	struct task_entry *task_entry __maybe_unused;
-
-	/* avoid double accounting of dying threads */
-	if (slot != UID_STATE_DEAD_TASKS && (task->flags & PF_EXITING))
-		return;
-
-	__add_uid_io_stats(uid_entry, &task->ioac, slot);
-}
-
-static void update_io_stats_uid(struct uid_entry *uid_entry)
+static void walk_uid_io_stats(uid_t uid, struct io_stats *io)
 {
 	struct user_namespace *user_ns = current_user_ns();
 	struct task_struct *p, *t;
-	struct io_stats io;
 
-	memset(&io, 0, sizeof(struct io_stats));
+	memset(io, 0, sizeof(*io));
 
 	rcu_read_lock();
 	for_each_process(p) {
-		uid_t uid = from_kuid_munged(user_ns, task_uid(p));
-
-		if (uid != uid_entry->uid)
+		if (from_kuid_munged(user_ns, task_uid(p)) != uid)
 			continue;
 
-		for_each_thread(p, t) {
-			/* avoid double accounting of dying threads */
-			if (!(t->flags & PF_EXITING)) {
-				io.read_bytes += t->ioac.read_bytes;
-				io.write_bytes += compute_write_bytes(&t->ioac);
-				io.rchar += t->ioac.rchar;
-				io.wchar += t->ioac.wchar;
-			}
-		}
+		for_each_thread(p, t)
+			if (!task_charged(t))
+				add_task_io_stats(io, t);
 	}
 	rcu_read_unlock();
+}
 
-	compute_io_bucket_stats(&uid_entry->io[uid_entry->state], &io,
-					&uid_entry->io[UID_STATE_TOTAL_LAST],
-					&uid_entry->io[UID_STATE_DEAD_TASKS]);
+static void snapshot_io_stats(void)
+{
+	struct user_namespace *user_ns = current_user_ns();
+	struct uid_entry *uid_entry;
+	struct task_struct *p, *t;
+	u32 bkt;
+
+	for_each_bkt(bkt) {
+		lock_uid_by_bkt(bkt);
+		for_each_uid_entry(uid_entry, bkt) {
+			memset(&uid_entry->io_snap, 0, sizeof(uid_entry->io_snap));
+			uid_entry->io_snap.exits = uid_entry->exits;
+			uid_entry->io_snap.commits = uid_entry->commits;
+		}
+		unlock_uid_by_bkt(bkt);
+	}
+
+	rcu_read_lock();
+	for_each_process(p) {
+		uid_entry = find_uid_entry_rcu(from_kuid_munged(user_ns, task_uid(p)));
+		if (!uid_entry)
+			continue;
+
+		for_each_thread(p, t)
+			if (!task_charged(t))
+				add_task_io_stats(&uid_entry->io_snap.io, t);
+	}
+	rcu_read_unlock();
+}
+
+/* Caller holds uid_lock[bkt] */
+static void commit_io_stats(struct uid_entry *uid_entry, struct io_snapshot *snap)
+{
+	if (snap->exits != uid_entry->exits || snap->commits != uid_entry->commits)
+		walk_uid_io_stats(uid_entry->uid, &snap->io);
+
+	compute_io_bucket_stats(&uid_entry->io[uid_entry->state], &snap->io,
+				&uid_entry->io[UID_STATE_TOTAL_LAST],
+				&uid_entry->io[UID_STATE_DEAD_TASKS]);
+	uid_entry->commits = atomic64_inc_return(&uid_version);
 }
 
 static int uid_io_show(struct seq_file *m, void *v)
@@ -388,11 +486,15 @@ static int uid_io_show(struct seq_file *m, void *v)
 	struct uid_entry *uid_entry = NULL;
 	u32 bkt;
 
+	if (mutex_lock_killable(&uid_io_lock))
+		return -EINTR;
+	snapshot_io_stats();
+
 	for_each_bkt(bkt) {
 		lock_uid_by_bkt(bkt);
 		for_each_uid_entry(uid_entry, bkt) {
 
-			update_io_stats_uid(uid_entry);
+			commit_io_stats(uid_entry, &uid_entry->io_snap);
 
 			seq_printf(m, "%d %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu\n",
 				uid_entry->uid,
@@ -410,12 +512,16 @@ static int uid_io_show(struct seq_file *m, void *v)
 		unlock_uid_by_bkt(bkt);
 	}
 
+	if (!seq_has_overflowed(m))
+		WRITE_ONCE(uid_io_size, m->count);
+	mutex_unlock(&uid_io_lock);
 	return 0;
 }
 
 static int uid_io_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, uid_io_show, pde_data(inode));
+	return single_open_size(file, uid_io_show, pde_data(inode),
+				READ_ONCE(uid_io_size) + SZ_4K);
 }
 
 static const struct proc_ops uid_io_fops = {
@@ -434,6 +540,7 @@ static ssize_t uid_procstat_write(struct file *file,
 			const char __user *buffer, size_t count, loff_t *ppos)
 {
 	struct uid_entry *uid_entry;
+	struct io_snapshot snap;
 	uid_t uid;
 	int argc, state;
 	char input[128];
@@ -465,11 +572,21 @@ static ssize_t uid_procstat_write(struct file *file,
 		return count;
 	}
 
-	update_io_stats_uid(uid_entry);
-	uid_entry->state = state;
+	snap.exits = uid_entry->exits;
+	snap.commits = uid_entry->commits;
 	unlock_uid(uid);
 
-	return count;
+	walk_uid_io_stats(uid, &snap.io);
+
+	lock_uid(uid);
+	uid_entry = find_or_register_uid(uid);
+	if (uid_entry && uid_entry->state != state) {
+		commit_io_stats(uid_entry, &snap);
+		uid_entry->state = state;
+	}
+	unlock_uid(uid);
+
+	return uid_entry ? count : -EINVAL;
 }
 
 static const struct proc_ops uid_procstat_fops = {
@@ -477,46 +594,6 @@ static const struct proc_ops uid_procstat_fops = {
 	.proc_release	= single_release,
 	.proc_write	= uid_procstat_write,
 };
-
-struct update_stats_work {
-	uid_t uid;
-	struct task_io_accounting ioac;
-	u64 utime;
-	u64 stime;
-	struct llist_node node;
-
-	ANDROID_OEM_DATA(1);
-};
-
-static LLIST_HEAD(work_usw);
-
-static void update_stats_workfn(struct work_struct *work)
-{
-	struct update_stats_work *usw, *t;
-	struct uid_entry *uid_entry;
-	struct task_entry *task_entry __maybe_unused;
-	struct llist_node *node;
-
-	node = llist_del_all(&work_usw);
-	llist_for_each_entry_safe(usw, t, node, node) {
-		lock_uid(usw->uid);
-		uid_entry = find_uid_entry(usw->uid);
-		if (!uid_entry)
-			goto next;
-
-		uid_entry->utime += usw->utime;
-		uid_entry->stime += usw->stime;
-		UPDATE_ANDROID_OEM_DATA(OEM_DATA_PTR(uid_entry),
-					OEM_DATA_PTR(usw), NULL, 0);
-
-		__add_uid_io_stats(uid_entry, &usw->ioac, UID_STATE_DEAD_TASKS);
-next:
-		unlock_uid(usw->uid);
-		kfree(usw);
-	}
-
-}
-static DECLARE_WORK(update_stats_work, update_stats_workfn);
 
 static int process_notifier(struct notifier_block *self,
 			unsigned long cmd, void *v)
@@ -530,28 +607,7 @@ static int process_notifier(struct notifier_block *self,
 		return NOTIFY_OK;
 
 	uid = from_kuid_munged(current_user_ns(), task_uid(task));
-	if (!trylock_uid(uid)) {
-		struct update_stats_work *usw;
-
-		usw = kmalloc(sizeof(struct update_stats_work), GFP_KERNEL);
-		if (usw) {
-			usw->uid = uid;
-			/*
-			 * Copy task->ioac since task might be destroyed before
-			 * the work is later performed.
-			 */
-			usw->ioac = task->ioac;
-			task_cputime_adjusted(task, &usw->utime, &usw->stime);
-#ifdef CONFIG_ANDROID_VENDOR_OEM_DATA
-			usw->android_oem_data1 = 0;
-#endif
-			UPDATE_ANDROID_OEM_DATA(NULL, OEM_DATA_PTR(usw), task, 1);
-			llist_add(&usw->node, &work_usw);
-			schedule_work(&update_stats_work);
-		}
-		return NOTIFY_OK;
-	}
-
+	lock_uid(uid);
 	uid_entry = find_or_register_uid(uid);
 	if (!uid_entry) {
 		pr_err("%s: failed to find uid %d\n", __func__, uid);
@@ -563,7 +619,9 @@ static int process_notifier(struct notifier_block *self,
 	uid_entry->stime += stime;
 	UPDATE_ANDROID_OEM_DATA(OEM_DATA_PTR(uid_entry), NULL, task, 2);
 
-	add_uid_io_stats(uid_entry, task, UID_STATE_DEAD_TASKS);
+	add_task_io_stats(&uid_entry->io[UID_STATE_DEAD_TASKS], task);
+	uid_entry->exits = atomic64_inc_return(&uid_version);
+	task->flags |= PF_UID_CHARGED;	/* it is current */
 
 exit:
 	unlock_uid(uid);
