@@ -335,11 +335,6 @@ static int init_new_file(struct mount_info *mi, struct dentry *dentry,
 		goto out;
 	}
 
-	mutex_lock(&bfc->bc_mutex);
-	error = incfs_write_fh_to_backing_file(bfc, uuid, size);
-	if (error)
-		goto out;
-
 	block_count = (u32)get_blocks_count_for_size(size);
 
 	if (user_signature_info) {
@@ -358,12 +353,19 @@ static int init_new_file(struct mount_info *mi, struct dentry *dentry,
 			hash_tree = NULL;
 			goto out;
 		}
+	}
 
+	mutex_lock(&bfc->bc_mutex);
+	error = incfs_write_fh_to_backing_file(bfc, uuid, size);
+	if (error)
+		goto out_unlock;
+
+	if (hash_tree) {
 		error = incfs_write_signature_to_backing_file(bfc,
 				raw_signature, hash_tree->hash_tree_area_size,
 				NULL, NULL);
 		if (error)
-			goto out;
+			goto out_unlock;
 
 		block_count += get_blocks_count_for_size(
 			hash_tree->hash_tree_area_size);
@@ -372,14 +374,10 @@ static int init_new_file(struct mount_info *mi, struct dentry *dentry,
 	if (block_count)
 		error = incfs_write_blockmap_to_backing_file(bfc, block_count);
 
-	if (error)
-		goto out;
-
+out_unlock:
+	mutex_unlock(&bfc->bc_mutex);
 out:
-	if (bfc) {
-		mutex_unlock(&bfc->bc_mutex);
-		incfs_free_bfc(bfc);
-	}
+	incfs_free_bfc(bfc);
 	incfs_free_mtree(hash_tree);
 	kfree(raw_signature.data);
 
