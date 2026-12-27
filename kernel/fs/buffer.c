@@ -1181,12 +1181,18 @@ EXPORT_SYMBOL_NS(mark_buffer_dirty, "ANDROID_GKI_VFS_internal_I_am_really_a_file
 
 void mark_buffer_write_io_error(struct buffer_head *bh)
 {
+	struct address_space *mapping;
+
 	set_buffer_write_io_error(bh);
 	/* FIXME: do we need to set this in both places? */
 	if (bh->b_folio && bh->b_folio->mapping)
 		mapping_set_error(bh->b_folio->mapping, -EIO);
-	if (bh->b_assoc_map)
-		mapping_set_error(bh->b_assoc_map, -EIO);
+	/* The inode may be deleted meanwhile: RCU keeps its mapping */
+	rcu_read_lock();
+	mapping = READ_ONCE(bh->b_assoc_map);
+	if (mapping)
+		mapping_set_error(mapping, -EIO);
+	rcu_read_unlock();
 }
 EXPORT_SYMBOL_NS(mark_buffer_write_io_error, "ANDROID_GKI_VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
 
