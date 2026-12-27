@@ -69,7 +69,8 @@ Nothing newer than #119's source has ever run on the phone. Do this before any t
 | 15 | Alarms in sleep: unplug the phone, set two alarms 10 and 20 minutes away, screen off, do not touch it. Then `grep rtc_alarm /proc/interrupts` | both ring on the minute and the count went up for each (#151 clears the alarm in the clock chip; before, the second could stay silent) |
 | 16 | `grep . /sys/class/thermal/thermal_zone*/type`, find `quiet_therm`, `cpu_therm`, `wifi_therm`, `charger_therm0`, and read `temp` of each every second during a game for 5 minutes | all change slowly, no jump to the value of another one, no read error (#152 changed how long they wait) |
 | 17 | In a file manager that may open `Android/data` (or `adb shell` in `/sdcard/Android/data/<an app>`): make a folder, rename it, move it into another one, copy a file of 100 MB in, delete all; then start two games that keep their data there | all work, `dmesg \| grep -i fuse` is empty (#153 changed how names are created and moved there) |
-| 18 | 3 restarts, then a day of normal use | no reboot, no freeze |
+| 18 | Install and remove a large app from the Play Store, then a game over `adb install --incremental` if there is an APK with its `.idsig` file; pull and plug the USB cable a few times with `adb shell` open; USB tethering to the PC, cable out during a download and in again; Android Auto by cable if there is a car | all work, `dmesg \| grep -iE "incfs\|accessory\|scheduling while"` shows no error (#154 changed the locks of incfs and how a USB gadget is removed) |
+| 19 | 3 restarts, then a day of normal use | no reboot, no freeze |
 
 Watch check 8 in person the first time. Unplug if `temp` passes 450 or the current does not drop by then: the fast charge rules were only run on a
 PC with simulated temperatures (`build/tools/batt-test`). Never leave a first charge on a new battery module unattended.

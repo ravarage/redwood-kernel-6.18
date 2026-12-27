@@ -537,7 +537,7 @@ static netdev_tx_t eth_start_xmit(struct sk_buff *skb,
 	 * or the hardware can't use skb buffers.
 	 * or there's not enough space for extra headers we need
 	 */
-	if (dev->wrap) {
+	if (dev->wrap || !skb) {
 		unsigned long	flags;
 
 		spin_lock_irqsave(&dev->lock, flags);

@@ -856,6 +856,22 @@ invalid:
 }
 
 
+static void ncm_disconnect(struct f_ncm *ncm)
+{
+	ncm->netdev = NULL;
+	gether_disconnect(&ncm->port);
+
+	/*
+	 * No frame gets to ncm_wrap_ntb() any more. Drop the unfinished NTB:
+	 * its timer does not run in the next session, so the first frames
+	 * there would be added to it and wait until it is full.
+	 */
+	dev_kfree_skb_any(ncm->skb_tx_data);
+	ncm->skb_tx_data = NULL;
+	dev_kfree_skb_any(ncm->skb_tx_ndp);
+	ncm->skb_tx_ndp = NULL;
+}
+
 static int ncm_set_alt(struct usb_function *f, unsigned intf, unsigned alt)
 {
 	struct f_ncm		*ncm = func_to_ncm(f);
@@ -883,8 +899,7 @@ static int ncm_set_alt(struct usb_function *f, unsigned intf, unsigned alt)
 
 		if (ncm->netdev) {
 			DBG(cdev, "reset ncm\n");
-			ncm->netdev = NULL;
-			gether_disconnect(&ncm->port);
+			ncm_disconnect(ncm);
 			ncm_reset_values(ncm);
 		}
 
@@ -1409,10 +1424,8 @@ static void ncm_disable(struct usb_function *f)
 
 	DBG(cdev, "ncm deactivated\n");
 
-	if (ncm->netdev) {
-		ncm->netdev = NULL;
-		gether_disconnect(&ncm->port);
-	}
+	if (ncm->netdev)
+		ncm_disconnect(ncm);
 
 	if (ncm->notify->enabled) {
 		usb_ep_disable(ncm->notify);
