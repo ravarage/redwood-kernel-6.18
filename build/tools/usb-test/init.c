@@ -160,12 +160,14 @@ static int raw(const char *cls, const char *path)
 }
 static void serial(const char *udc)
 {
-	static char a[4000], b[4000]; int pid, f, r; struct stat gone;
+	static char a[4000], b[4000]; int pid, f, r, seen = 0; struct stat gone;
+	volatile int *opened = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);	/* how often the phone opened its end */
 
 	want("serial function", mkdir(G "functions/acm.gs7", 0755), 0); symlink("/cfg/usb_gadget/g1/functions/acm.gs7", G "configs/b.1/f1");
-	if (!(pid = fork())) { static char c[4096]; for (;;) { f = raw("tty/ttyGS0", "/dev/ttyGS0"); while (f >= 0 && (r = read(f, c, sizeof c)) > 0) for (int o = 0, w; o < r; o += w) if ((w = write(f, c + o, r - o)) <= 0) break; close(f); usleep(10000); } }
+	if (!(pid = fork())) { static char c[4096]; for (;;) { f = raw("tty/ttyGS0", "/dev/ttyGS0"); if (f >= 0) ++*opened; while (f >= 0 && (r = read(f, c, sizeof c)) > 0) for (int o = 0, w; o < r; o += w) if ((w = write(f, c + o, r - o)) <= 0) break; close(f); usleep(10000); } }
 	for (int k = 0; k < 4; k++) {
 		want("serial in", put(G "UDC", udc), 0); f = raw("tty/ttyACM0", "/dev/ttyACM0"); if (f < 0) { FAIL("ST BAD no ttyACM0\n"); break; }
+		for (int i = 0; i < 100 && *opened == seen; i++) usleep(50000);	/* until then the phone's end is no raw terminal */
 		{ struct pollfd p = { f, POLLIN }; while (poll(&p, 1, 300) > 0 && read(f, b, sizeof b) > 0) ; }	/* the port still had some of what was sent before the cable went */
 		for (int i = 0; i < 60; i++) {
 			int l = 1 + i * 997 % 4000, g = 0; struct pollfd p = { f, POLLIN };
@@ -173,7 +175,7 @@ static void serial(const char *udc)
 			while (g < l && poll(&p, 1, 3000) > 0 && (r = read(f, b + g, l - g)) > 0) g += r;
 			if (g != l || memcmp(a, b, l)) { FAIL("ST BAD serial %d: %d of %d bytes\n", i, g, l); break; }
 		}
-		write(f, a, 4000); want("serial out", put(G "UDC", "\n"), 0); close(f); for (int i = 0; i < 100 && !stat("/sys/class/tty/ttyACM0", &gone); i++) usleep(50000);
+		seen = *opened; write(f, a, 4000); want("serial out", put(G "UDC", "\n"), 0); close(f); for (int i = 0; i < 100 && !stat("/sys/class/tty/ttyACM0", &gone); i++) usleep(50000);
 	}
 	kill(pid, 9); want("serial user ends", exits(pid, 20) >= 0, 1); unlink(G "configs/b.1/f1"); want("serial away", rmdir(G "functions/acm.gs7"), 0);
 }
