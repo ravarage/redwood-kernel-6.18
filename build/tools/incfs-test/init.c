@@ -55,6 +55,24 @@ static void job(int id)
 	}
 	_exit(0);
 }
+/* a full disk: neither the folders of incfs nor one in it can be made */
+static void full(void)
+{
+	char o[24]; int mounts = 0, dirs = 0;
+
+	mkdir("/f", 0777); mount("f", "/f", "tmpfs", 0, 0);
+	for (int i = 0; i < 6000; i++) { close(open("/f/x", O_CREAT | O_RDWR, 0600)); unlink("/f/x"); }
+	for (int k = 1; k < 8 && !dirs; k++) {
+		snprintf(o, sizeof o, "nr_inodes=%d", k);
+		if (mount("f", "/f", "tmpfs", MS_REMOUNT, o)) continue;
+		if (mount("/f", M, INCFS_NAME, 0, 0)) { if (errno != ENOSPC) FAIL("ST BAD full, mount: %d\n", errno); mounts++; continue; }
+		if (!mkdir(M "/a", 0755)) FAIL("ST BAD full, but there is a folder\n"); else if (errno != ENOSPC) FAIL("ST BAD full, mkdir: %d\n", errno); else dirs++;
+		if (umount2(M, 0)) FAIL("ST BAD full, umount: %d\n", errno);
+	}
+	say("ST full disk: %d mounts, %d folders refused\n", mounts, dirs); if (!mounts || !dirs) FAIL("ST BAD full: not tried\n");
+	if (umount2("/f", 0)) FAIL("ST BAD full, umount of the disk: %d\n", errno);
+}
+
 int main(void)
 {
 	static char b[1 << 16]; int p[JOBS], st, in, wi, wd, l; long made[2] = {0, 0}, gone[2] = {0, 0}, lost = 0;
@@ -66,7 +84,7 @@ int main(void)
 	for (int i = 0; i < 6000; i++) {	/* incfs has the low inode numbers for itself */
 		close(open("/b/x", O_CREAT | O_RDWR, 0600)); unlink("/b/x");
 	}
-	if (mount("/b", M, INCFS_NAME, 0, "read_timeout_ms=50") || mkdir(M "/sub", 0755)) FAIL("ST BAD mount %d\n", errno);
+	if (mount("/b", M, INCFS_NAME, 0, "read_timeout_ms=50,sysfs_name=test") || mkdir(M "/sub", 0755)) FAIL("ST BAD mount %d\n", errno);
 	in = syscall(__NR_inotify_init1, (long)O_NONBLOCK);
 	wi = syscall(__NR_inotify_add_watch, in, M "/" INCFS_INDEX_NAME, (long)(IN_CREATE | IN_DELETE));
 	wd = syscall(__NR_inotify_add_watch, in, M "/" INCFS_INCOMPLETE_NAME, (long)(IN_CREATE | IN_DELETE));
@@ -90,6 +108,7 @@ int main(void)
 	if (!lost && (made[0] != n[FILES] || gone[0] != n[FILES] || made[1] != gone[1])) FAIL("ST BAD events\n");
 	close(in);
 	if (!n[BAD] && umount2(M, 0)) FAIL("ST BAD umount %d\n", errno);
+	if (!n[BAD]) full();
 	say("ST END bad=%ld\n", n[BAD]); usleep(300000); reboot(LINUX_REBOOT_CMD_POWER_OFF);
 	return 0;
 }

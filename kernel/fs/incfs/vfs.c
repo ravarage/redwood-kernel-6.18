@@ -515,10 +515,9 @@ static struct dentry *open_or_create_special_dir(struct dentry *backing_dir,
 	index_dentry = vfs_mkdir(&nop_mnt_idmap, backing_inode, index_dentry, 0777);
 	inode_unlock(backing_inode);
 
-	if (IS_ERR(index_dentry)) {
-		dput(index_dentry);
-		return ERR_CAST(index_dentry);
-	}
+	/* vfs_mkdir() has put the dentry if it failed */
+	if (IS_ERR(index_dentry))
+		return index_dentry;
 
 	if (!d_really_is_positive(index_dentry) ||
 		unlikely(d_unhashed(index_dentry))) {
@@ -1108,6 +1107,7 @@ static struct dentry *dir_mkdir(struct mnt_idmap *idmap, struct inode *dir, stru
 	struct inode_info *dir_node = get_incfs_node(dir);
 	struct dentry *backing_dentry = NULL;
 	struct path backing_path = {};
+	struct inode *inode;
 	int err = 0;
 
 
@@ -1138,24 +1138,28 @@ static struct dentry *dir_mkdir(struct mnt_idmap *idmap, struct inode *dir, stru
 		goto out;
 	}
 	inode_lock_nested(dir_node->n_backing_inode, I_MUTEX_PARENT);
+	/* on failure this puts the dentry, on success it may return another one */
 	backing_dentry = vfs_mkdir(idmap, dir_node->n_backing_inode, backing_dentry, mode | 0222);
 	inode_unlock(dir_node->n_backing_inode);
-	if (!IS_ERR(backing_dentry)) {
-		struct inode *inode = NULL;
-
-		if (d_really_is_negative(backing_dentry) ||
-			unlikely(d_unhashed(backing_dentry))) {
-			err = -EINVAL;
-			goto out;
-		}
-
-		inode = fetch_regular_inode(dir->i_sb, backing_dentry);
-		if (IS_ERR(inode)) {
-			err = PTR_ERR(inode);
-			goto out;
-		}
-		d_instantiate(dentry, inode);
+	if (IS_ERR(backing_dentry)) {
+		err = PTR_ERR(backing_dentry);
+		backing_path.dentry = NULL;
+		goto out;
 	}
+	backing_path.dentry = backing_dentry;
+
+	if (d_really_is_negative(backing_dentry) ||
+		unlikely(d_unhashed(backing_dentry))) {
+		err = -EINVAL;
+		goto out;
+	}
+
+	inode = fetch_regular_inode(dir->i_sb, backing_dentry);
+	if (IS_ERR(inode)) {
+		err = PTR_ERR(inode);
+		goto out;
+	}
+	d_instantiate(dentry, inode);
 
 out:
 	if (d_really_is_negative(dentry))
@@ -1954,6 +1958,7 @@ struct dentry *incfs_mount_fs(struct file_system_type *type, int flags,
 	if (error)
 		goto err_put_path;
 
+	free_options(&options);
 	path_put(&backing_dir_path);
 	sb->s_flags |= SB_ACTIVE;
 
