@@ -679,51 +679,38 @@ static int incfs_rmdir(struct dentry *dentry)
 	return error;
 }
 
-static void notify_unlink(struct dentry *dentry, const char *file_id_str,
-			  const char *special_directory)
+/*
+ * Tells watchers of .index or .incomplete that @name is gone. The caller may
+ * hold the locks of another directory, so do not lock this one: without an
+ * inode in memory it has no watchers and no dentries either.
+ */
+static void notify_unlink(struct inode *inode, struct dentry *backing_dir,
+			  const char *name)
 {
-	struct dentry *root = dentry;
-	struct dentry *file = NULL;
-	struct dentry *dir = NULL;
-	int error = 0;
-	bool take_lock = root->d_parent != root->d_parent->d_parent;
+	struct inode_search search = {
+		.ino = d_inode(backing_dir)->i_ino,
+		.backing_dentry = backing_dir,
+	};
+	struct inode *dir = ilookup5(inode->i_sb, search.ino, inode_test,
+				     &search);
+	struct qstr qname = QSTR(name);
+	struct dentry *dentry, *file;
 
-	while (root != root->d_parent)
-		root = root->d_parent;
+	if (!dir)
+		return;
 
-	if (take_lock)
-		dir = incfs_lookup_dentry(root, special_directory);
-	else
-		dir = lookup_noperm(&QSTR(special_directory), root);
+	fsnotify_name(FS_DELETE, inode, FSNOTIFY_EVENT_INODE, dir, &qname, 0);
 
-	if (IS_ERR(dir)) {
-		error = PTR_ERR(dir);
-		goto out;
+	dentry = d_find_alias(dir);
+	if (dentry) {
+		qname.hash = full_name_hash(dentry, qname.name, qname.len);
+		file = d_lookup(dentry, &qname);
+		if (file && d_is_positive(file))
+			d_delete(file);
+		dput(file);
+		dput(dentry);
 	}
-	if (d_is_negative(dir)) {
-		error = -ENOENT;
-		goto out;
-	}
-
-	file = incfs_lookup_dentry(dir, file_id_str);
-	if (IS_ERR(file)) {
-		error = PTR_ERR(file);
-		goto out;
-	}
-	if (d_is_negative(file)) {
-		error = -ENOENT;
-		goto out;
-	}
-
-	fsnotify_unlink(d_inode(dir), file);
-	d_delete(file);
-
-out:
-	if (error)
-		pr_warn("%s failed with error %d\n", __func__, error);
-
-	dput(dir);
-	dput(file);
+	iput(dir);
 }
 
 static void handle_file_completed(struct file *f, struct data_file *df)
@@ -774,7 +761,7 @@ static void handle_file_completed(struct file *f, struct data_file *df)
 		goto out;
 	}
 
-	notify_unlink(f->f_path.dentry, file_id_str, INCFS_INCOMPLETE_NAME);
+	notify_unlink(file_inode(f), mi->mi_incomplete_dir, file_id_str);
 
 out:
 	dput(incomplete_file_dentry);
@@ -1216,14 +1203,15 @@ static int file_delete(struct mount_info *mi, struct dentry *dentry,
 		error = incfs_unlink(index_file_dentry);
 		if (error)
 			goto out;
-		notify_unlink(dentry, file_id_str, INCFS_INDEX_NAME);
+		notify_unlink(d_inode(dentry), mi->mi_index_dir, file_id_str);
 	}
 
 	if (d_really_is_positive(incomplete_file_dentry)) {
 		error = incfs_unlink(incomplete_file_dentry);
 		if (error)
 			goto out;
-		notify_unlink(dentry, file_id_str, INCFS_INCOMPLETE_NAME);
+		notify_unlink(d_inode(dentry), mi->mi_incomplete_dir,
+			      file_id_str);
 	}
 
 just_unlink:
@@ -1430,6 +1418,10 @@ static int dir_rename(struct inode *old_dir, struct dentry *old_dentry,
 	}
 
 	trap = lock_rename(backing_old_dir_dentry, backing_new_dir_dentry);
+	if (IS_ERR(trap)) {
+		error = PTR_ERR(trap);
+		goto out;
+	}
 
 	if (trap == backing_old_dentry) {
 		error = -EINVAL;
@@ -1997,6 +1989,7 @@ void incfs_kill_sb(struct super_block *sb)
 			dinode = d_inode(mi->mi_backing_dir_path.dentry);
 
 		if (dinode) {
+			inode_lock_nested(dinode, I_MUTEX_PARENT);
 			if (mi->mi_index_dir && mi->mi_index_free)
 				vfs_rmdir(&nop_mnt_idmap, dinode,
 					  mi->mi_index_dir);
@@ -2004,6 +1997,7 @@ void incfs_kill_sb(struct super_block *sb)
 			if (mi->mi_incomplete_dir && mi->mi_incomplete_free)
 				vfs_rmdir(&nop_mnt_idmap, dinode,
 					  mi->mi_incomplete_dir);
+			inode_unlock(dinode);
 		}
 
 		incfs_free_mount_info(mi);

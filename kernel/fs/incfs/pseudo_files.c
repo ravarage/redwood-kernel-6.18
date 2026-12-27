@@ -678,9 +678,6 @@ static long ioctl_create_file(struct file *file,
 		incomplete_linked = true;
 	}
 
-	notify_create(file, u64_to_user_ptr(args.directory_path), file_name,
-		      file_id_str, args.size != 0);
-
 out:
 	if (error) {
 		pr_debug("incfs: %s err:%d\n", __func__, error);
@@ -692,15 +689,21 @@ out:
 			incfs_unlink(incomplete_file_dentry);
 	}
 
-	kfree(file_id_str);
-	kfree(file_name);
-	kfree(attr_value);
 	dput(named_file_dentry);
 	dput(index_file_dentry);
 	dput(incomplete_file_dentry);
 	path_put(&parent_dir_path);
 	if (locked)
 		mutex_unlock(&mi->mi_dir_struct_mutex);
+
+	/* Locks directories of this mount, which mkdir() etc. do before the mutex */
+	if (!error)
+		notify_create(file, u64_to_user_ptr(args.directory_path),
+			      file_name, file_id_str, args.size != 0);
+
+	kfree(file_id_str);
+	kfree(file_name);
+	kfree(attr_value);
 
 	return error;
 }
