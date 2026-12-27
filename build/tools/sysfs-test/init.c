@@ -115,8 +115,9 @@ static void lister(int id)
 		struct uffd_msg m; struct uffdio_zeropage z = { .range = g.range };
 
 		if (read(u, &m, sizeof m) != sizeof m) _exit(0);
-		usleep(100000); ioctl(u, UFFDIO_ZEROPAGE, &z);
+		do usleep(100000); while (ioctl(u, UFFDIO_ZEROPAGE, &z) && errno == ENOMEM);
 	}
+	if (h < 0) _exit(7);
 	for (; !n[0]; n[10 + id]++) {
 		int f = open("/sys/class/net", O_RDONLY | O_DIRECTORY), l, lo = 0;
 
