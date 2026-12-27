@@ -13,6 +13,7 @@
  */
 #include <linux/list.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/proc_fs.h>
 #include <linux/skbuff.h>
 #include <linux/spinlock.h>
@@ -67,7 +68,7 @@ static struct sock *nflognl;
 #endif
 
 static LIST_HEAD(counter_list);
-static DEFINE_SPINLOCK(counter_list_lock);
+static DEFINE_MUTEX(counter_list_lock);	/* also for the proc entries */
 
 static struct proc_dir_entry *proc_xt_quota;
 static unsigned int quota_list_perms = S_IRUGO | S_IWUSR;
@@ -107,8 +108,6 @@ static void quota2_log(unsigned int hooknum,
 	}
 	pm = nlmsg_data(nlh);
 	memset(pm, 0, sizeof(*pm));
-	if (skb->tstamp == 0)
-		__net_timestamp((struct sk_buff *)skb);
 	pm->hook = hooknum;
 	if (prefix != NULL)
 		strscpy(pm->prefix, prefix, sizeof(pm->prefix));
@@ -211,43 +210,27 @@ q2_get_counter(const struct xt_quota_mtinfo2 *q)
 	if (new_e == NULL)
 		return NULL;
 
-	spin_lock_bh(&counter_list_lock);
+	mutex_lock(&counter_list_lock);
 	list_for_each_entry(e, &counter_list, list)
 		if (strcmp(e->name, q->name) == 0) {
 			atomic_inc(&e->ref);
-			spin_unlock_bh(&counter_list_lock);
+			mutex_unlock(&counter_list_lock);
 			kfree(new_e);
 			pr_debug("xt_quota2: old counter name=%s", e->name);
 			return e;
 		}
 	e = new_e;
 	pr_debug("xt_quota2: new_counter name=%s", e->name);
-	list_add_tail(&e->list, &counter_list);
-	/* The entry having a refcount of 1 is not directly destructible.
-	 * This func has not yet returned the new entry, thus iptables
-	 * has not references for destroying this entry.
-	 * For another rule to try to destroy it, it would 1st need for this
-	 * func* to be re-invoked, acquire a new ref for the same named quota.
-	 * Nobody will access the e->procfs_entry either.
-	 * So release the lock. */
-	spin_unlock_bh(&counter_list_lock);
-
-	/* create_proc_entry() is not spin_lock happy */
 	p = e->procfs_entry = proc_create_data(e->name, quota_list_perms,
 	                      proc_xt_quota, &q2_counter_fops, e);
-
-	if (IS_ERR_OR_NULL(p)) {
-		spin_lock_bh(&counter_list_lock);
-		if (atomic_dec_and_test(&e->ref)) {
-			list_del(&e->list);
-			kfree(e);
-		} else {
-			e->procfs_entry = NULL;
-		}
-		spin_unlock_bh(&counter_list_lock);
+	if (!p) {
+		mutex_unlock(&counter_list_lock);
+		kfree(e);
 		return NULL;
 	}
 	proc_set_user(p, quota_list_uid, quota_list_gid);
+	list_add_tail(&e->list, &counter_list);
+	mutex_unlock(&counter_list_lock);
 	return e;
 }
 
@@ -285,15 +268,15 @@ static void quota_mt2_destroy(const struct xt_mtdtor_param *par)
 		return;
 	}
 
-	spin_lock_bh(&counter_list_lock);
+	mutex_lock(&counter_list_lock);
 	if (!atomic_dec_and_test(&e->ref)) {
-		spin_unlock_bh(&counter_list_lock);
+		mutex_unlock(&counter_list_lock);
 		return;
 	}
 
 	list_del(&e->list);
-	spin_unlock_bh(&counter_list_lock);
 	remove_proc_entry(e->name, proc_xt_quota);
+	mutex_unlock(&counter_list_lock);
 	kfree(e);
 }
 
