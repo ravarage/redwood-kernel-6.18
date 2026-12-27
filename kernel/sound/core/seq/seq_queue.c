@@ -400,13 +400,11 @@ int snd_seq_queue_set_owner(int queueid, int client, int locked)
  * q->use mutex should be down before calling this function to avoid
  * confliction with snd_seq_queue_use()
  */
-int snd_seq_queue_timer_open(int queueid)
+int snd_seq_queue_timer_open(struct snd_seq_queue *queue)
 {
 	int result = 0;
-	struct snd_seq_queue *queue __free(snd_seq_queue) = NULL;
 	struct snd_seq_timer *tmr;
 
-	queue = queueptr(queueid);
 	if (queue == NULL)
 		return -EINVAL;
 	tmr = queue->timer;
@@ -421,12 +419,10 @@ int snd_seq_queue_timer_open(int queueid)
 /* close timer -
  * q->use mutex should be down before calling this function
  */
-int snd_seq_queue_timer_close(int queueid)
+int snd_seq_queue_timer_close(struct snd_seq_queue *queue)
 {
-	struct snd_seq_queue *queue __free(snd_seq_queue) = NULL;
 	int result = 0;
 
-	queue = queueptr(queueid);
 	if (queue == NULL)
 		return -EINVAL;
 	snd_seq_timer_close(queue);
