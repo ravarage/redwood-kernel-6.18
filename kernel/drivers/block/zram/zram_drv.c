@@ -32,6 +32,7 @@
 #include <linux/sysfs.h>
 #include <linux/debugfs.h>
 #include <linux/cpuhotplug.h>
+#include <linux/completion.h>
 #include <linux/part_stat.h>
 #include <linux/scatterlist.h>
 #include <linux/kernel_read_file.h>
@@ -508,7 +509,7 @@ struct zram_wb_req {
 struct zram_prefetch_ctl {
 	atomic_t num_inflight;
 	atomic64_t processed_bytes;
-	wait_queue_head_t done_wait;
+	struct completion done;
 };
 
 struct zram_rb_req {
@@ -1044,6 +1045,10 @@ static int zram_prefetch_cache_pop(struct zram *zram, u32 index,
 {
 	void *val;
 
+	/* An entry of this slot was stored under the slot lock we hold */
+	if (xa_empty(&zram->prefetch_cache))
+		return -EINVAL;
+
 	val = xa_erase(&zram->prefetch_cache, index);
 
 	if (!xa_is_value(val))
@@ -1185,7 +1190,7 @@ static int zram_populate_table(struct zram *zram, struct page *page, u32 index)
 static inline void zram_prefetch_dec_and_wake(struct zram_prefetch_ctl *pf_ctl)
 {
 	if (atomic_dec_and_test(&pf_ctl->num_inflight))
-		wake_up(&pf_ctl->done_wait);
+		complete(&pf_ctl->done);
 }
 
 static void zram_deferred_prefetch(struct work_struct *w)
@@ -1272,9 +1277,10 @@ int zram_prefetch_slots(struct zram *zram, struct zram_pp_ctl *ctl,
 	struct page *page = NULL;
 	struct blk_plug plug;
 
-	atomic_set(&pf_ctl.num_inflight, 0);
+	/* One for us, so that it reaches zero only once */
+	atomic_set(&pf_ctl.num_inflight, 1);
 	atomic64_set(&pf_ctl.processed_bytes, 0);
-	init_waitqueue_head(&pf_ctl.done_wait);
+	init_completion(&pf_ctl.done);
 
 	blk_start_plug(&plug);
 	while ((pps = select_pp_slot(ctl))) {
@@ -1318,7 +1324,9 @@ unlock_next:
 	if (page)
 		__free_page(page);
 
-	wait_event(pf_ctl.done_wait, atomic_read(&pf_ctl.num_inflight) == 0);
+	/* pf_ctl is on the stack: complete() is done with it when we return */
+	zram_prefetch_dec_and_wake(&pf_ctl);
+	wait_for_completion(&pf_ctl.done);
 	*read_bytes = atomic64_read(&pf_ctl.processed_bytes);
 	return ret;
 }
@@ -2350,6 +2358,9 @@ static void slot_free(struct zram *zram, u32 index)
 {
 	unsigned long handle;
 
+	/* The block it was prefetched from does not hold what comes next */
+	zram_prefetch_cache_drop(zram, index);
+
 #ifdef CONFIG_ZRAM_TRACK_ENTRY_ACTIME
 	zram->table[index].attr.ac_time = 0;
 #endif
@@ -3202,7 +3213,6 @@ static void zram_slot_free_notify(struct block_device *bdev,
 	}
 
 	slot_free(zram, index);
-	zram_prefetch_cache_drop(zram, index);
 	slot_unlock(zram, index);
 }
 

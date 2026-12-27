@@ -402,14 +402,12 @@ int zram_ioctl(struct block_device *bdev, blk_mode_t mode,
 	} else if (cmd == ZRAM_ANDROID_IOC_PROCESS_WRITEBACK) {
 		/* Legacy: map to unlimited process_range_writeback */
 		struct zram_android_ioc_data ioc_data;
-		struct zram_android_ioc_process_range_writeback prwb;
+		struct zram_android_ioc_process_range_writeback prwb = {};
 
 		if (copy_from_user(&ioc_data, argp, sizeof(ioc_data)))
 			return -EFAULT;
 
 		prwb.pidfd = ioc_data.data.process_writeback.pidfd;
-		prwb.start_addr = 0;
-		prwb.size = 0;
 
 		ret = zram_ioctl_process_writeback(zram, &prwb);
 		ioc_data.data.process_writeback.written_bytes =
