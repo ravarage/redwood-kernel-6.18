@@ -15,4 +15,5 @@ grep -aoE "MMT .*" "$W/log" | tr -d '\r'
 E1=$(grep -aE "BUG:|BUG at|Oops|WARNING:|Unable to handle|Bad page|blocked for|detected stall|self-detected|Kernel panic" "$W/log"); [ -z "$E1" ] || { echo "$E1" | head; exit 1; }
 for c in pswpin pswpout pglazyfreed compact_isolated thp_split_page; do grep -qaE "MMT +$c [1-9]" "$W/log" || { echo "$c did not happen"; exit 1; }; done
 grep -qaE "cgroups [1-9]" "$W/log" || { echo "no cgroups"; exit 1; }
+grep -qaE "maps [1-9]" "$W/log" || { echo "/proc/PID/maps not read"; exit 1; }
 grep -qaE "MMT END bad=0 died=0" "$W/log"
