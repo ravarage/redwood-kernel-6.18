@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * The USB functions of the phone on a virtual cable (dummy_hcd): FunctionFS the way adb uses it and the accessory mode of
- * Android Auto, with a "PC" that talks to them through usbfs, and tethering (NCM). Every byte is compared. Then the cable is pulled again and
+ * Android Auto, with a "PC" that talks to them through usbfs, and tethering (NCM and RNDIS). Every byte is compared. Then the cable is pulled again and
  * again in the middle of transfers. Prints "ST END bad=<n>".
  */
 #include "nolibc.h"
@@ -197,14 +197,20 @@ int main(void)
 	unlink(G "configs/b.1/f1"); unlink(G "configs/b.1/f2"); want("ffs away", rmdir(G "functions/ffs.adb"), 0); want("accessory away", rmdir(G "functions/accessory.gs2"), 0); want("umount", umount2("/ffs", 0), 0);
 	rmdir(G "configs/b.1"); rmdir(G "strings/0x409"); want("gadget away", rmdir(G), 0);
 	/* tethering */
-	{ static const char *const mod[] = { "/mii.ko", "/usbnet.ko", "/cdc_ether.ko", "/cdc_ncm.ko" }; for (int i = 0; i < 4; i++) insmod(mod[i]); }
-	mkdir(G, 0755); put(G "idVendor", "0x18d1"); put(G "idProduct", "0x4eeb"); mkdir(G "configs/b.1", 0755); mkdir(G "functions/ncm.gs6", 0755); put(G "functions/ncm.gs6/host_addr", "02:00:00:00:00:01"); put(G "functions/ncm.gs6/dev_addr", "02:00:00:00:00:02");
-	symlink("/cfg/usb_gadget/g1/functions/ncm.gs6", G "configs/b.1/f1");
-	for (int k = 0; k < 5; k++) {
-		char pc[20], ph[20]; int a = -1, c = -1; want("tethering on", put(G "UDC", udc), 0); get(G "functions/ncm.gs6/ifname", ph, 20);
+	{ static const char *const mod[] = { "/mii.ko", "/usbnet.ko", "/cdc_ether.ko", "/cdc_ncm.ko", "/rndis_host.ko" }; for (int i = 0; i < 5; i++) insmod(mod[i]); }
+	mkdir(G, 0755); put(G "idVendor", "0x18d1"); put(G "idProduct", "0x4eeb"); mkdir(G "configs/b.1", 0755);
+	for (int k = 0; k < 10; k++) {
+		static const char *const fn[] = { "ncm.gs6", "rndis.rndis" }; const char *w = fn[k / 5]; char q[80];
+
+		if (k % 5 == 0) {
+			unlink(G "configs/b.1/f1"); rmdir(G "functions/ncm.gs6"); snprintf(q, 80, G "functions/%s", w); want(w, mkdir(q, 0755), 0);
+			snprintf(q, 80, G "functions/%s/host_addr", w); put(q, "02:00:00:00:00:01"); snprintf(q, 80, G "functions/%s/dev_addr", w); put(q, "02:00:00:00:00:02");
+			snprintf(q, 80, G "functions/%s", w); symlink(q, G "configs/b.1/f1");
+		}
+		char pc[20], ph[20]; int a = -1, c = -1; want("tethering on", put(G "UDC", udc), 0); snprintf(q, 80, G "functions/%s/ifname", w); get(q, ph, 20);
 		for (int i = 0; i < 100 && a < 0; i++) { usleep(100000); snprintf(pc, 20, "%s", "usb1"); a = eth(pc); if (a < 0) a = eth(strcpy(pc, "eth0")); }
 		c = eth(ph); if (a < 0 || c < 0) { FAIL("ST BAD no network device: %s %d, PC %d\n", ph, c, a); break; }
-		for (int i = 0; i < 60; i++) { char q[60]; snprintf(q, 60, "/sys/class/net/%s/carrier", pc); if (number(q) == 1) { snprintf(q, 60, "/sys/class/net/%s/carrier", ph); if (number(q) == 1) break; } usleep(100000); }
+		for (int i = 0; i < 60; i++) { snprintf(q, 80, "/sys/class/net/%s/carrier", pc); if (number(q) == 1) { snprintf(q, 80, "/sys/class/net/%s/carrier", ph); if (number(q) == 1) break; } usleep(100000); }
 		usleep(300000); tether(c, a, 0, 2000); tether(a, c, 1, 2000);
 		if (!(p[4] = fork())) { static unsigned char x[1500]; fill(x, 1500, 0, 2); while (write(k & 1 ? a : c, x, 1500) > 0) ; _exit(0); }
 		usleep(100000); want("tethering off under load", put(G "UDC", "\n"), 0); close(a); close(c); kill(p[4], 9); want("sender ends", exits(p[4], 20) >= 0, 1); if (n[BAD]) break;
