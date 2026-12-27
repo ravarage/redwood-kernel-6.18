@@ -4919,6 +4919,7 @@ static int evict_folios(unsigned long nr_to_scan, struct lruvec *lruvec,
 	int type;
 	int scanned;
 	int reclaimed;
+	int nr_isolated = 0;
 	LIST_HEAD(list);
 	LIST_HEAD(clean);
 	struct folio *folio;
@@ -4944,6 +4945,11 @@ static int evict_folios(unsigned long nr_to_scan, struct lruvec *lruvec,
 
 	if (list_empty(&list))
 		return scanned;
+
+	/* compaction holds back when too much is isolated */
+	list_for_each_entry(folio, &list, lru)
+		nr_isolated += folio_nr_pages(folio);
+	mod_node_page_state(pgdat, NR_ISOLATED_ANON + type, nr_isolated);
 retry:
 	reclaimed = shrink_folio_list(&list, pgdat, sc, &stat, false, memcg);
 	sc->nr.unqueued_dirty += stat.nr_unqueued_dirty;
@@ -5003,6 +5009,8 @@ retry:
 		skip_retry = true;
 		goto retry;
 	}
+
+	mod_node_page_state(pgdat, NR_ISOLATED_ANON + type, -nr_isolated);
 
 	return scanned;
 }
