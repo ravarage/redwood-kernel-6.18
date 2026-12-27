@@ -1063,15 +1063,20 @@ static bool binder_dec_node_nilocked(struct binder_node *node,
 	assert_spin_locked(&node->lock);
 	if (proc)
 		assert_spin_locked(&proc->inner_lock);
+	/*
+	 * binder_node_release() dropped all local references. A sender that
+	 * was still busy with a transaction must not drop its own again, or
+	 * the count is negative and the node is never freed.
+	 */
 	if (strong) {
 		if (internal)
 			node->internal_strong_refs--;
-		else
+		else if (proc)
 			node->local_strong_refs--;
 		if (node->local_strong_refs || node->internal_strong_refs)
 			return false;
 	} else {
-		if (!internal)
+		if (!internal && proc)
 			node->local_weak_refs--;
 		if (node->local_weak_refs || node->tmp_refs ||
 				!hlist_empty(&node->refs))

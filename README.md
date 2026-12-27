@@ -14,7 +14,8 @@ New in the last builds:
   while its rule went away could crash the phone; a request to a system partition could wait forever if the update service died
   at the wrong moment; removing a USB gadget slept with a lock held. adb, accessory mode (Android Auto by cable) and
   USB tethering now have a test on a virtual cable: after the cable was pulled during traffic, tethering could hold back its
-  first packets the next time. One more mainline fix (disk write errors).
+  first packets the next time. Binder, which carries every call between apps,
+  lost a little memory for good when an app was killed while another one called it. One more mainline fix (disk write errors).
 - **#153:** `/sdcard`. A new test (`build/tools/fuse-test`) found real faults in Android's direct path for `Android/data` and
   `Android/obb`: moving a folder onto the one it is in locked that part of the storage until a restart, a rename copied wrong
   flags, and a folder could be created under a name that had just been replaced. Also, on all of `/sdcard`, a file could keep
