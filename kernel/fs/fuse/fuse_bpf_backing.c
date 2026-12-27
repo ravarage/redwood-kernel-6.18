@@ -39,6 +39,16 @@ static void fuse_copyattr(struct file *dst_file, struct file *src_file)
 	i_size_write(dst, i_size_read(src));
 }
 
+/* fsstack_copy_attr_all() would also copy i_flags, which are not ours */
+static void fuse_copy_inode_attr(struct inode *dst, struct inode *src)
+{
+	dst->i_mode = src->i_mode;
+	dst->i_uid = src->i_uid;
+	dst->i_gid = src->i_gid;
+	fsstack_copy_attr_times(dst, src);
+	set_nlink(dst, src->i_nlink);
+}
+
 static void fuse_file_accessed(struct file *dst_file, struct file *src_file)
 {
 	struct inode *dst_inode;
@@ -103,11 +113,6 @@ int fuse_open_backing(struct fuse_bpf_args *fa,
 	struct fuse_dentry *fd = get_fuse_dentry(file->f_path.dentry);
 	struct file *backing_file;
 
-	ff = fuse_file_alloc(fm, true);
-	if (!ff)
-		return -ENOMEM;
-	file->private_data = ff;
-
 	switch (foi->flags & O_ACCMODE) {
 	case O_RDONLY:
 		mask = MAY_READ;
@@ -129,6 +134,11 @@ int fuse_open_backing(struct fuse_bpf_args *fa,
 				  get_fuse_inode(inode)->backing_inode, mask);
 	if (retval)
 		return retval;
+
+	ff = fuse_file_alloc(fm, true);
+	if (!ff)
+		return -ENOMEM;
+	file->private_data = ff;
 
 	backing_file = dentry_open(&fd->backing_path,
 				   foi->flags,
@@ -251,8 +261,9 @@ int fuse_create_open_backing(
 		return PTR_ERR(backing_dentry);
 	}
 
+	/* Created behind our back: the caller looks it up again */
 	if (d_really_is_positive(backing_dentry)) {
-		err = -EIO;
+		err = -ESTALE;
 		inode_unlock(dir_fuse_inode->backing_inode);
 		goto out;
 	}
@@ -612,6 +623,9 @@ int fuse_getxattr_backing(struct fuse_bpf_args *fa,
 		get_fuse_dentry(dentry)->backing_path.dentry,
 		fa->in_args[1].value, value, size);
 
+	if (ret < 0)
+		return ret;
+
 	if (fa->flags & FUSE_BPF_OUT_ARGVAR)
 		fa->out_args[0].size = ret;
 	else
@@ -626,13 +640,14 @@ void *fuse_getxattr_finalize(struct fuse_bpf_args *fa,
 {
 	struct fuse_getxattr_out *fgo;
 
+	if (fa->error_in)
+		return NULL;
+
 	if (fa->flags & FUSE_BPF_OUT_ARGVAR)
 		return ERR_PTR(fa->out_args[0].size);
 
 	fgo = fa->out_args[0].value;
-
 	return ERR_PTR(fgo->size);
-
 }
 
 int fuse_listxattr_initialize(struct fuse_bpf_args *fa,
@@ -785,10 +800,8 @@ static void fuse_bpf_aio_cleanup_handler(struct fuse_bpf_aio_req *aio_req)
 	struct kiocb *iocb = &aio_req->iocb;
 	struct kiocb *iocb_orig = aio_req->iocb_orig;
 
-	if (iocb->ki_flags & IOCB_WRITE) {
-		kiocb_end_write(iocb);
+	if (iocb->ki_flags & IOCB_WRITE)
 		fuse_copyattr(iocb_orig->ki_filp, iocb->ki_filp);
-	}
 	iocb_orig->ki_pos = iocb->ki_pos;
 	fuse_bpf_aio_put(aio_req);
 }
@@ -798,6 +811,10 @@ static void fuse_bpf_aio_rw_complete(struct kiocb *iocb, long res)
 	struct fuse_bpf_aio_req *aio_req =
 		container_of(iocb, struct fuse_bpf_aio_req, iocb);
 	struct kiocb *iocb_orig = aio_req->iocb_orig;
+
+	/* vfs_iocb_iter_write() ends the write itself unless it was queued */
+	if (iocb->ki_flags & IOCB_WRITE)
+		kiocb_end_write(iocb);
 
 	fuse_bpf_aio_cleanup_handler(aio_req);
 	iocb_orig->ki_complete(iocb_orig, res);
@@ -955,6 +972,8 @@ int fuse_file_write_iter_backing(struct fuse_bpf_args *fa,
 
 		aio_req->iocb_orig = iocb;
 		kiocb_clone(&aio_req->iocb, iocb, ff->backing_file);
+		/* Stacked filesystems do not support deferred completions */
+		aio_req->iocb.ki_flags &= ~IOCB_DIO_CALLER_COMP;
 		aio_req->iocb.ki_complete = fuse_bpf_aio_rw_complete;
 		refcount_set(&aio_req->ref, 2);
 		ret = vfs_iocb_iter_write(ff->backing_file, &aio_req->iocb, from);
@@ -1439,50 +1458,96 @@ int fuse_mknod_initialize(
 	return 0;
 }
 
+static struct dentry *fuse_backing_lookup_one(struct dentry *entry)
+{
+	return lookup_one(&nop_mnt_idmap,
+			  &QSTR_LEN(entry->d_name.name, entry->d_name.len),
+			  get_fuse_dentry(entry->d_parent)->backing_path.dentry);
+}
+
+/*
+ * Locks the backing directory and looks the new name up again: whatever the
+ * last lookup found may have been created, moved or deleted since then.
+ */
+static struct dentry *fuse_backing_start_creating(struct dentry *entry)
+{
+	struct dentry *dir = get_fuse_dentry(entry->d_parent)->backing_path.dentry;
+	struct dentry *backing;
+
+	if (!dir || !get_fuse_dentry(entry)->backing_path.dentry)
+		return ERR_PTR(-EBADF);
+
+	inode_lock_nested(d_inode(dir), I_MUTEX_PARENT);
+	backing = fuse_backing_lookup_one(entry);
+	if (!IS_ERR(backing) && d_is_positive(backing)) {
+		dput(backing);
+		backing = ERR_PTR(-EEXIST);
+	}
+	if (IS_ERR(backing))
+		inode_unlock(d_inode(dir));
+	return backing;
+}
+
+/* Unlocks the backing directory, consumes @backing and instantiates @entry */
+static int fuse_backing_end_creating(struct dentry *entry,
+				     struct dentry *backing, int err)
+{
+	struct fuse_dentry *fuse_entry = get_fuse_dentry(entry);
+	struct path *dir = &get_fuse_dentry(entry->d_parent)->backing_path;
+	struct inode *inode;
+
+	/* E.g. f2fs does not hash new dentries in a casefolded directory */
+	if (!err && (d_is_negative(backing) || d_unhashed(backing))) {
+		dput(backing);
+		backing = fuse_backing_lookup_one(entry);
+		if (IS_ERR(backing)) {
+			err = PTR_ERR(backing);
+			backing = NULL;
+		} else if (d_is_negative(backing)) {
+			err = -ENOENT;
+		}
+	}
+	inode_unlock(d_inode(dir->dentry));
+	if (err)
+		goto out;
+
+	inode = fuse_iget_backing(entry->d_sb, 0, d_inode(backing));
+	if (!inode) {
+		err = -ENOMEM;
+		goto out;
+	}
+
+	path_put(&fuse_entry->backing_path);
+	fuse_entry->backing_path = (struct path) {
+		.mnt = mntget(dir->mnt),
+		.dentry = dget(backing),
+	};
+	d_instantiate(entry, inode);
+	entry->d_time = atomic_read(&get_fuse_conn(inode)->epoch);
+out:
+	dput(backing);
+	return err;
+}
+
 int fuse_mknod_backing(
 		struct fuse_bpf_args *fa,
 		struct inode *dir, struct dentry *entry, umode_t mode, dev_t rdev)
 {
-	int err = 0;
 	const struct fuse_mknod_in *fmi = fa->in_args[0].value;
-	struct fuse_inode *fuse_inode = get_fuse_inode(dir);
-	struct inode *backing_inode = fuse_inode->backing_inode;
-	struct path backing_path = {};
-	struct inode *inode = NULL;
+	struct inode *backing_dir = get_fuse_inode(dir)->backing_inode;
+	struct dentry *backing;
+	int err;
 
-	//TODO Actually deal with changing the backing entry in mknod
-	get_fuse_backing_path(entry, &backing_path);
-	if (!backing_path.dentry)
-		return -EBADF;
+	backing = fuse_backing_start_creating(entry);
+	if (IS_ERR(backing))
+		return PTR_ERR(backing);
 
-	inode_lock_nested(backing_inode, I_MUTEX_PARENT);
 	mode = fmi->mode;
-	if (!IS_POSIXACL(backing_inode))
+	if (!IS_POSIXACL(backing_dir))
 		mode &= ~fmi->umask;
-	err = vfs_mknod(&nop_mnt_idmap, backing_inode, backing_path.dentry, mode,
+	err = vfs_mknod(&nop_mnt_idmap, backing_dir, backing, mode,
 			new_decode_dev(fmi->rdev));
-	inode_unlock(backing_inode);
-	if (err)
-		goto out;
-	if (d_really_is_negative(backing_path.dentry) ||
-		unlikely(d_unhashed(backing_path.dentry))) {
-		err = -EINVAL;
-		/**
-		 * TODO: overlayfs responds to this situation with a
-		 * lookupOneLen. Should we do that too?
-		 */
-		goto out;
-	}
-	inode = fuse_iget_backing(dir->i_sb, 0, d_inode(backing_path.dentry));
-	if (IS_ERR(inode)) {
-		err = PTR_ERR(inode);
-		goto out;
-	}
-	d_instantiate(entry, inode);
-	entry->d_time = atomic_read(&get_fuse_conn(dir)->epoch);
-out:
-	path_put(&backing_path);
-	return err;
+	return fuse_backing_end_creating(entry, backing, err);
 }
 
 void *fuse_mknod_finalize(
@@ -1519,61 +1584,36 @@ int fuse_mkdir_initialize(
 
 int fuse_mkdir_backing(
 		struct fuse_bpf_args *fa,
-		struct inode *dir_inode, struct dentry *entry, umode_t mode)
+		struct inode *dir, struct dentry *entry, umode_t mode)
 {
-	int err = 0;
 	const struct fuse_mkdir_in *fmi = fa->in_args[0].value;
-	struct fuse_inode *dir_fuse_inode = get_fuse_inode(dir_inode);
-	struct inode *dir_backing_inode = dir_fuse_inode->backing_inode;
-	struct path backing_path = {};
-	struct inode *inode = NULL;
+	struct inode *backing_dir = get_fuse_inode(dir)->backing_inode;
+	struct dentry *backing;
+	struct bpf_prog *old;
+	int err = 0;
 
-	//TODO Actually deal with changing the backing entry in mkdir
-	get_fuse_backing_path(entry, &backing_path);
-	if (!backing_path.dentry)
-		return -EBADF;
+	backing = fuse_backing_start_creating(entry);
+	if (IS_ERR(backing))
+		return PTR_ERR(backing);
 
-	inode_lock_nested(dir_backing_inode, I_MUTEX_PARENT);
 	mode = fmi->mode;
-	if (!IS_POSIXACL(dir_backing_inode))
+	if (!IS_POSIXACL(backing_dir))
 		mode &= ~fmi->umask;
-	backing_path.dentry = vfs_mkdir(&nop_mnt_idmap, dir_backing_inode,
-					backing_path.dentry, mode);
-	if (IS_ERR(backing_path.dentry)) {
-		err = PTR_ERR(backing_path.dentry);
-		backing_path.dentry = NULL;  // Safe - vfs_mkdir already did dput!
-		goto out;
+	backing = vfs_mkdir(&nop_mnt_idmap, backing_dir, backing, mode);
+	if (IS_ERR(backing)) {	/* vfs_mkdir() has put the dentry */
+		err = PTR_ERR(backing);
+		backing = NULL;
 	}
-	if (d_really_is_negative(backing_path.dentry) ||
-		unlikely(d_unhashed(backing_path.dentry))) {
-		struct dentry *d = lookup_one(&nop_mnt_idmap,
-				&(struct qstr) QSTR_INIT(entry->d_name.name,
-					entry->d_name.len),
-				backing_path.dentry->d_parent);
+	err = fuse_backing_end_creating(entry, backing, err);
+	if (err)
+		return err;
 
-		if (IS_ERR(d)) {
-			err = PTR_ERR(d);
-			goto out;
-		}
-		dput(backing_path.dentry);
-		backing_path.dentry = d;
-	}
-	inode = fuse_iget_backing(dir_inode->i_sb, 0,
-				  backing_path.dentry->d_inode);
-	if (IS_ERR(inode)) {
-		err = PTR_ERR(inode);
-		goto out;
-	}
-	d_instantiate(entry, inode);
-	entry->d_time = atomic_read(&get_fuse_conn(dir_inode)->epoch);
-	if (get_fuse_inode(inode)->bpf)
-		bpf_prog_put(get_fuse_inode(inode)->bpf);
-	get_fuse_inode(inode)->bpf = get_fuse_dentry(entry)->bpf;
+	old = get_fuse_inode(d_inode(entry))->bpf;
+	if (old)
+		bpf_prog_put(old);
+	get_fuse_inode(d_inode(entry))->bpf = get_fuse_dentry(entry)->bpf;
 	get_fuse_dentry(entry)->bpf = NULL;
-out:
-	inode_unlock(dir_backing_inode);
-	path_put(&backing_path);
-	return err;
+	return 0;
 }
 
 void *fuse_mkdir_finalize(
@@ -1660,75 +1700,79 @@ static int fuse_rename_backing_common(
 			 struct inode *newdir, struct dentry *newent,
 			 unsigned int flags)
 {
-	int err = 0;
-	struct path old_backing_path;
-	struct path new_backing_path;
-	struct dentry *old_backing_dir_dentry;
-	struct dentry *old_backing_dentry;
-	struct dentry *new_backing_dir_dentry;
-	struct dentry *new_backing_dentry;
-	struct dentry *trap = NULL;
-	struct inode *target_inode;
+	struct path *old_dir = &get_fuse_dentry(oldent->d_parent)->backing_path;
+	struct path *new_dir = &get_fuse_dentry(newent->d_parent)->backing_path;
+	struct path *old_path = &get_fuse_dentry(oldent)->backing_path;
+	struct path *new_path = &get_fuse_dentry(newent)->backing_path;
+	struct dentry *old_backing, *new_backing, *trap;
+	struct inode *target_inode = d_inode(newent);
 	struct renamedata rd;
+	int err;
 
 	//TODO Actually deal with changing anything that isn't a flag
-	get_fuse_backing_path(oldent, &old_backing_path);
-	if (!old_backing_path.dentry)
+	if (!old_dir->dentry || !old_path->dentry)
 		return -EBADF;
-	get_fuse_backing_path(newent, &new_backing_path);
-	if (!new_backing_path.dentry) {
-		/*
-		 * TODO A file being moved from a backing path to another
-		 * backing path which is not yet instrumented with FUSE-BPF.
-		 * This may be slow and should be substituted with something
-		 * more clever.
-		 */
-		err = -EXDEV;
-		goto put_old_path;
-	}
-	if (new_backing_path.mnt != old_backing_path.mnt) {
-		err = -EXDEV;
-		goto put_new_path;
-	}
-	old_backing_dentry = old_backing_path.dentry;
-	new_backing_dentry = new_backing_path.dentry;
-	old_backing_dir_dentry = dget_parent(old_backing_dentry);
-	new_backing_dir_dentry = dget_parent(new_backing_dentry);
-	target_inode = d_inode(newent);
+	/*
+	 * TODO A file being moved from a backing path to another
+	 * backing path which is not yet instrumented with FUSE-BPF.
+	 * This may be slow and should be substituted with something
+	 * more clever.
+	 */
+	if (!new_dir->dentry || !new_path->dentry ||
+	    new_dir->mnt != old_dir->mnt)
+		return -EXDEV;
 
-	trap = lock_rename(old_backing_dir_dentry, new_backing_dir_dentry);
-	if (trap == old_backing_dentry) {
-		err = -EINVAL;
-		goto put_parents;
+	trap = lock_rename(old_dir->dentry, new_dir->dentry);
+	if (IS_ERR(trap))
+		return PTR_ERR(trap);
+
+	/* If a name stands for something else by now, the caller looks again */
+	old_backing = fuse_backing_lookup_one(oldent);
+	if (IS_ERR(old_backing)) {
+		err = PTR_ERR(old_backing);
+		goto unlock;
 	}
-	if (trap == new_backing_dentry) {
-		err = -ENOTEMPTY;
-		goto put_parents;
+	new_backing = fuse_backing_lookup_one(newent);
+	if (IS_ERR(new_backing)) {
+		err = PTR_ERR(new_backing);
+		goto put_old;
 	}
+	err = -ESTALE;
+	if (old_backing != old_path->dentry || d_is_negative(old_backing))
+		goto put_new;
+	if (target_inode || d_is_positive(new_backing)) {
+		if (new_backing != new_path->dentry || !target_inode ||
+		    d_is_negative(new_backing))
+			goto put_new;
+	}
+	err = -EINVAL;
+	if (trap == old_backing)
+		goto put_new;
+	err = -ENOTEMPTY;
+	if (trap == new_backing)
+		goto put_new;
+
 	rd = (struct renamedata) {
 		.mnt_idmap = &nop_mnt_idmap,
-		.old_parent = old_backing_dir_dentry,
-		.old_dentry = old_backing_dentry,
-		.new_parent = new_backing_dir_dentry,
-		.new_dentry = new_backing_dentry,
+		.old_parent = old_dir->dentry,
+		.old_dentry = old_backing,
+		.new_parent = new_dir->dentry,
+		.new_dentry = new_backing,
 		.flags = flags,
 	};
 	err = vfs_rename(&rd);
 	if (err)
-		goto unlock;
+		goto put_new;
 	if (target_inode)
-		fsstack_copy_attr_all(target_inode,
+		fuse_copy_inode_attr(target_inode,
 				get_fuse_inode(target_inode)->backing_inode);
-	fsstack_copy_attr_all(d_inode(oldent), d_inode(old_backing_dentry));
+	fuse_copy_inode_attr(d_inode(oldent), d_inode(old_backing));
+put_new:
+	dput(new_backing);
+put_old:
+	dput(old_backing);
 unlock:
-	unlock_rename(old_backing_dir_dentry, new_backing_dir_dentry);
-put_parents:
-	dput(new_backing_dir_dentry);
-	dput(old_backing_dir_dentry);
-put_new_path:
-	path_put(&new_backing_path);
-put_old_path:
-	path_put(&old_backing_path);
+	unlock_rename(old_dir->dentry, new_dir->dentry);
 	return err;
 }
 
@@ -1919,58 +1963,20 @@ int fuse_link_initialize(struct fuse_bpf_args *fa, struct fuse_link_in *fli,
 int fuse_link_backing(struct fuse_bpf_args *fa, struct dentry *entry,
 		      struct inode *dir, struct dentry *newent)
 {
-	int err = 0;
-	struct path backing_old_path = {};
-	struct path backing_new_path = {};
-	struct dentry *backing_dir_dentry;
-	struct inode *fuse_new_inode = NULL;
-	struct fuse_inode *fuse_dir_inode = get_fuse_inode(dir);
-	struct inode *backing_dir_inode = fuse_dir_inode->backing_inode;
+	struct dentry *old_backing = get_fuse_dentry(entry)->backing_path.dentry;
+	struct dentry *backing;
+	int err;
 
-	get_fuse_backing_path(entry, &backing_old_path);
-	if (!backing_old_path.dentry)
+	if (!old_backing)
 		return -EBADF;
 
-	get_fuse_backing_path(newent, &backing_new_path);
-	if (!backing_new_path.dentry) {
-		err = -EBADF;
-		goto err_dst_path;
-	}
+	backing = fuse_backing_start_creating(newent);
+	if (IS_ERR(backing))
+		return PTR_ERR(backing);
 
-	backing_dir_dentry = dget_parent(backing_new_path.dentry);
-	backing_dir_inode = d_inode(backing_dir_dentry);
-
-	inode_lock_nested(backing_dir_inode, I_MUTEX_PARENT);
-	err = vfs_link(backing_old_path.dentry, &nop_mnt_idmap,
-		       backing_dir_inode, backing_new_path.dentry, NULL);
-	inode_unlock(backing_dir_inode);
-	if (err)
-		goto out;
-
-	if (d_really_is_negative(backing_new_path.dentry) ||
-	    unlikely(d_unhashed(backing_new_path.dentry))) {
-		err = -EINVAL;
-		/**
-		 * TODO: overlayfs responds to this situation with a
-		 * lookupOneLen. Should we do that too?
-		 */
-		goto out;
-	}
-
-	fuse_new_inode = fuse_iget_backing(dir->i_sb, 0, d_inode(backing_new_path.dentry));
-	if (IS_ERR(fuse_new_inode)) {
-		err = PTR_ERR(fuse_new_inode);
-		goto out;
-	}
-	d_instantiate(newent, fuse_new_inode);
-	newent->d_time = atomic_read(&get_fuse_conn(dir)->epoch);
-
-out:
-	dput(backing_dir_dentry);
-	path_put(&backing_new_path);
-err_dst_path:
-	path_put(&backing_old_path);
-	return err;
+	err = vfs_link(old_backing, &nop_mnt_idmap,
+		       get_fuse_inode(dir)->backing_inode, backing, NULL);
+	return fuse_backing_end_creating(newent, backing, err);
 }
 
 void *fuse_link_finalize(struct fuse_bpf_args *fa, struct dentry *entry,
@@ -2189,8 +2195,7 @@ int fuse_statfs_initialize(
 		.nodeid = get_node_id(d_inode(dentry)),
 		.opcode = FUSE_STATFS,
 		.out_numargs = 1,
-		.out_numargs = 1,
-		.out_args[0].size = sizeof(fso),
+		.out_args[0].size = sizeof(*fso),
 		.out_args[0].value = fso,
 	};
 
@@ -2324,41 +2329,16 @@ int fuse_symlink_backing(
 		struct fuse_bpf_args *fa,
 		struct inode *dir, struct dentry *entry, const char *link, int len)
 {
-	int err = 0;
-	struct fuse_inode *fuse_inode = get_fuse_inode(dir);
-	struct inode *backing_inode = fuse_inode->backing_inode;
-	struct path backing_path = {};
-	struct inode *inode = NULL;
+	struct dentry *backing;
+	int err;
 
-	//TODO Actually deal with changing the backing entry in symlink
-	get_fuse_backing_path(entry, &backing_path);
-	if (!backing_path.dentry)
-		return -EBADF;
+	backing = fuse_backing_start_creating(entry);
+	if (IS_ERR(backing))
+		return PTR_ERR(backing);
 
-	inode_lock_nested(backing_inode, I_MUTEX_PARENT);
-	err = vfs_symlink(&nop_mnt_idmap, backing_inode, backing_path.dentry, link);
-	inode_unlock(backing_inode);
-	if (err)
-		goto out;
-	if (d_really_is_negative(backing_path.dentry) ||
-		unlikely(d_unhashed(backing_path.dentry))) {
-		err = -EINVAL;
-		/**
-		 * TODO: overlayfs responds to this situation with a
-		 * lookupOneLen. Should we do that too?
-		 */
-		goto out;
-	}
-	inode = fuse_iget_backing(dir->i_sb, 0, d_inode(backing_path.dentry));
-	if (IS_ERR(inode)) {
-		err = PTR_ERR(inode);
-		goto out;
-	}
-	d_instantiate(entry, inode);
-	entry->d_time = atomic_read(&get_fuse_conn(dir)->epoch);
-out:
-	path_put(&backing_path);
-	return err;
+	err = vfs_symlink(&nop_mnt_idmap, get_fuse_inode(dir)->backing_inode,
+			  backing, link);
+	return fuse_backing_end_creating(entry, backing, err);
 }
 
 void *fuse_symlink_finalize(
