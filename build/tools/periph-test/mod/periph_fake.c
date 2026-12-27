@@ -176,8 +176,8 @@ enum { SYSINT = 2, SYSINTM, PLAYCFG3 = 8, PLAYCFG4, WAVCFG1, WAVCFG9 = 0x12, RTP
 static u8 hr[256], ram[65536];
 static u16 raddr;
 static int fifo, fifo_max;
-static ktime_t t_go, t_end, t_fifo;
-static u32 starts, stops, last_ms, rtp_bytes, rtp_sum;
+static ktime_t t_go, t_end, t_fifo, t_low;	/* t_low: the chip asked for data and got none yet */
+static u32 starts, stops, last_ms, rtp_bytes, rtp_sum, late;
 static struct hrtimer hap_timer;
 static u8 pmic[65536];
 static u64 rtc_start;
@@ -219,10 +219,16 @@ static void hap_run(void)
 			return;
 		t_fifo = now;
 		fifo = max(0, fifo - ms * 24);
-		if (fifo < fifo_low())
+		if (fifo < fifo_low()) {
 			hr[SYSINT] |= BIT(4);
-		if (!fifo && ktime_ms_delta(now, t_go) > 60)
+			if (!t_low)
+				t_low = ktime_sub_ms(now, (fifo_low() - fifo) / 24);
+		}
+		if (!fifo && ktime_ms_delta(now, t_go) > 60) {
+			if (!rtp_bytes)		/* not even the first data came */
+				late = 60;
 			hap_idle();
+		}
 	} else if (hr[GLBRD5] && ktime_after(now, t_end)) {
 		hap_idle();
 	}
@@ -251,6 +257,9 @@ static void hap_write(u8 r, u8 v)
 	case RAMADDRH: raddr = (raddr & 0xff) | v << 8; break;
 	case RAMADDRL: raddr = (raddr & 0xff00) | v; break;
 	case RTPDATA:
+		if (t_low)
+			late = max_t(u32, late, ktime_ms_delta(ktime_get(), t_low));
+		t_low = 0;
 		fifo++;
 		fifo_max = max(fifo_max, fifo);
 		rtp_bytes++;
@@ -380,8 +389,8 @@ static int periph_show(struct seq_file *s, void *v)
 	u8 *f = pmic + 0xee00;
 
 	raw_spin_lock_irq(&lock);
-	seq_printf(s, "hap state=%d starts=%u stops=%u last_ms=%u seq=%d gain=%d rtp=%u sum=%u fifo_max=%d\n", hr[GLBRD5], starts,
-		   stops, last_ms, hr[WAVCFG1], hr[7], rtp_bytes, rtp_sum, fifo_max);
+	seq_printf(s, "hap state=%d starts=%u stops=%u last_ms=%u seq=%d gain=%d rtp=%u sum=%u fifo_max=%d late=%u\n", hr[GLBRD5], starts,
+		   stops, last_ms, hr[WAVCFG1], hr[7], rtp_bytes, rtp_sum, fifo_max, late);
 	seq_printf(s, "nfc ven=%d firm=%d writes=%d queued=%d\n", test_bit(NFC_VEN, &level), test_bit(NFC_FIRM, &level),
 		   nfc_writes, (nq_head - nq_tail + 8) % 8);
 	seq_printf(s, "flash timer=%*ph target=%*ph module=%02x leds=%02x ires=%02x lmh=%02x\n", 4, f + 0x3e, 4, f + 0x42,
@@ -435,7 +444,8 @@ static ssize_t periph_write(struct file *file, const char __user *u, size_t n, l
 	raw_spin_lock_irq(&lock);
 	if (sscanf(b, "nfc mute=%d", &nfc_mute) != 1)
 		n = -EINVAL;
-	starts = stops = rtp_bytes = rtp_sum = fifo_max = 0;
+	starts = stops = rtp_bytes = rtp_sum = fifo_max = late = 0;
+	t_low = 0;
 	raw_spin_unlock_irq(&lock);
 	return n;
 }

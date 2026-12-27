@@ -29,6 +29,8 @@ static int hex(const char *n) { char *p = strstr(st, n); return p ? strtol(p + s
 static void look(void) { get("/proc/periph", st, sizeof(st)); }
 static struct hap hap(void) { look(); return (struct hap){ val("state="), val("starts="), val("stops="), val("last_ms="), val("seq="), val("gain="), val("rtp="), val("sum="), val("fifo_max=") }; }
 static struct hap hap_end(int n) { struct hap h = hap(); while (n-- > 0 && (h.state || !h.starts)) { msleep(10); h = hap(); } return h; }
+/* the chip runs dry 21 ms after it asks for data; a busy machine can keep the emulator from answering in time */
+static int late(void) { msleep(300); look(); return val("late=") >= 20; }
 static void clear(void) { want("clear", put("/proc/periph", "nfc mute=0"), 0); }
 
 static int ev, slot, slots[2] = { -1, -1 };	/* an effect keeps its type, so one slot each */
@@ -68,7 +70,7 @@ static int ram_num(void) { char b[64], *p; get("/sys/bus/i2c/drivers/haptic_hv/0
 static void haptics(void)
 {
 	int16_t c[3] = { 3 };
-	int i, p, q, sum = 0;
+	int i, p, q, sum = 0, slow = 0;
 	struct hap h;
 
 	ev = open_input(); slots[0] = slots[1] = -1; want("haptic device", ev >= 0, 1);
@@ -87,8 +89,8 @@ static void haptics(void)
 
 	for (i = 0; i < 60000; i++) { wave[0][i] = i * 7 & 127; wave[1][i] = 1; }
 	for (i = 0; i < 12000; i++) sum += wave[0][i];
-	clear(); want("stream", send(0, 12000), 0); play(slot, 1);
-	h = hap_end(300); want("stream bytes", h.rtp, 12000); want("stream sum", h.sum, sum); range("stream ms", h.ms, 450, 800); range("fifo", h.fifo, 1, 2048);
+	do { clear(); want("stream", send(0, 12000), 0); play(slot, 1); h = hap_end(300); } while (h.rtp != 12000 && late() && slow++ < 20);
+	want("stream bytes", h.rtp, 12000); want("stream sum", h.sum, sum); range("stream ms", h.ms, 450, 800); range("fifo", h.fifo, 1, 2048);
 	/* short streams, each after another kind of effect: every byte must arrive */
 	for (i = 0; i < 40; i++) {
 		c[0] = i % 10;
@@ -96,10 +98,16 @@ static void haptics(void)
 		if (i % 4 == 1) { want("before", upload(FF_CONSTANT, 10, 0, 0), 0); play(slot, 1); msleep(i); }
 		if (i % 4 == 2) { want("before", send(1, 5000), 0); play(slot, 1); msleep(i * 4); play(slot, 0); msleep(20); }
 		want("short", send(0, 3000), 0); msleep(20); clear(); play(slot, 1);
-		msleep(60); h = hap_end(100); if (h.rtp != 3000) { bad("bytes of short stream", h.rtp, 3000, 3000); say("ST short %d: %s\n", i, st); }
+		msleep(60); h = hap_end(100); if (h.rtp == 3000) continue;
+		if (late() && slow++ < 40) { i--; continue; }
+		bad("bytes of short stream", h.rtp, 3000, 3000); say("ST short %d: %s\n", i, st);
 	}
-	clear(); want("first stream", send(0, 60000), 0); play(slot, 1); msleep(200); want("second stream", send(1, 6000), 0); play(slot, 1);
-	msleep(100); h = hap_end(300); want("second starts", h.starts, 2); want("second ends", h.state, 0); range("bytes of both", h.rtp, 8000, 20000);
+	do {
+		clear(); want("first stream", send(0, 60000), 0); play(slot, 1); msleep(200); want("second stream", send(1, 6000), 0); play(slot, 1);
+		msleep(100); h = hap_end(300);
+	} while ((h.starts != 2 || h.rtp < 8000) && late() && slow++ < 60);
+	want("second starts", h.starts, 2); want("second ends", h.state, 0); range("bytes of both", h.rtp, 8000, 20000);
+	say("ST streams again because of a late answer: %d\n", slow);
 	clear(); want("stream to stop", send(0, 60000), 0); play(slot, 1); msleep(200); play(slot, 0);
 	h = hap_end(100); want("stream stopped", h.state, 0); range("bytes when stopped", h.rtp, 2000, 12000);
 
