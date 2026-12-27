@@ -12,6 +12,7 @@
 #define NF 24		/* checked files, node 2.. */
 #define NT 8		/* files that come and go, node 100.. */
 #define GROW 50		/* its size changes behind the kernel's back */
+#define NS_FILES 64	/* looked up in it by several at once */
 #define TREE 60		/* a directory that the kernel serves itself from a backing one (FUSE-BPF) */
 #define NP 64		/* pages a file */
 #define NW 4
@@ -593,11 +594,27 @@ static void fight(int me)
 	}
 	_exit(0);
 }
+/* the same files looked up by several at once: a file that exists must never have the path of a deleted one */
+static void seer(int me)
+{
+	char p[32], q[32], x[64]; long r;
+
+	while (sh->state != 1)
+		for (u i = 0; i < NS_FILES && sh->state != 1; i++) {
+			sprintf(p, "/m/d/r%lu", i); int f = open(p, O_PATH);
+
+			if (f < 0) { FAIL("tree look", errno, me, i); continue; }
+			sprintf(q, "/proc/self/fd/%d", f); r = readlink(q, x, sizeof x);
+			if (r != (long)strlen(p)) FAIL("tree path of a deleted file", r, me, i);
+			close(f); sh->work[11]++;
+		}
+	_exit(0);
+}
 
 static int start(void (*f)(int), int a){ int p = fork(); if (!p) { f(a); _exit(0); } return p; }
 static void round_(int writeback)
 {
-	int srv[NS + 1], use[NW + 12], n = 0, died = 0; char o[80]; void *users[] = { lister, churn, grown, killed };
+	int srv[NS + 1], use[NW + 15], n = 0, died = 0; char o[80]; void *users[] = { lister, churn, grown, killed };
 
 	memset((void *)sh->lookups, 0, sizeof sh->lookups); memset((void *)sh->there, 0, sizeof sh->there);
 	memset((void *)sh->opens, 0, sizeof sh->opens); sh->lock = 0;
@@ -610,6 +627,7 @@ static void round_(int writeback)
 	for (int i = 0; i < NW; i++) use[n++] = start(worker, i);
 	for (int i = 0; i < 4; i++) use[n++] = start((void (*)(int))users[i], 0);
 	for (int i = 0; i < 4; i++) { use[n++] = start(tree, i); use[n++] = start(fight, i); }
+	for (int i = 0; i < 3; i++) use[n++] = start(seer, i);
 	for (int i = 0; i < SECS; i++) sleep(1);
 	sh->state = 2;	/* errors are fine from here */
 	/* first the notifier: it may wait for a directory that waits for the servers */
@@ -634,8 +652,8 @@ static void round_(int writeback)
 	    sh->work[3], sh->work[4], sh->work[5], sh->work[6], sh->work[7]);
 	say("ST server: read %lu (%lu spliced), write %lu, passed opens %lu, announced size %lu\n", sh->ops[FUSE_READ], sh->splices,
 	    sh->ops[FUSE_WRITE], sh->passes, sh->seen);
-	say("ST tree: %lu, fights %lu, behind its back %lu\n", sh->work[8], sh->work[9], sh->work[10]);
-	for (int i = 0; i < 11; i++) if (!sh->work[i]) bad("no work", i, 0, 0);
+	say("ST tree: %lu, fights %lu, behind its back %lu, looked up %lu\n", sh->work[8], sh->work[9], sh->work[10], sh->work[11]);
+	for (int i = 0; i < 12; i++) if (!sh->work[i]) bad("no work", i, 0, 0);
 	if (!sh->splices || !sh->passes || !sh->ops[FUSE_WRITE] || !sh->seen) bad("no server work", 0, 0, 0);
 }
 int main(void)
@@ -649,6 +667,7 @@ int main(void)
 	for (int i = 2; i < 128; i++)
 		if (i < NF + 2 || (i >= 100 && i < 100 + NT)) back[i] = open(name(p, "/b", i), O_CREAT | O_RDWR, 0644);
 	mkdir("/b/d", 0755); back[TREE] = open("/b/d", O_RDONLY | O_DIRECTORY);
+	for (int i = 0; i < NS_FILES; i++) { sprintf(p, "/b/d/r%d", i); close(open(p, O_CREAT | O_RDWR, 0644)); }
 	round_(0); round_(1);
 	for (int i = 2; i < 128; i++) if (back[i]) close(back[i]);
 	msleep(500); if (umount2("/b", 0)) bad("a backing file is still held", errno, 0, 0);

@@ -297,6 +297,8 @@ int fuse_create_open_backing(
 	get_fuse_inode(inode)->bpf = fuse_entry->bpf;
 	fuse_entry->bpf = NULL;
 
+	/* Set before the dentry is visible, or a racing lookup invalidates it */
+	entry->d_time = atomic_read(&get_fuse_conn(dir)->epoch);
 	newent = d_splice_alias(inode, entry);
 	inode = NULL;
 	if (IS_ERR(newent)) {
@@ -1375,12 +1377,12 @@ struct dentry *fuse_lookup_finalize(struct fuse_bpf_args *fa, struct inode *dir,
 		}
 
 		get_fuse_inode(inode)->nodeid = feo->nodeid;
+		/* Set before the dentry is visible, or a racing lookup invalidates it */
+		entry->d_time = atomic_read(&get_fuse_conn(dir)->epoch);
 		ret = d_splice_alias(inode, entry);
 		inode = NULL;
-		if (!IS_ERR(ret)) {
-			struct dentry *d = ret ? ret : entry;
-			d->d_time = atomic_read(&get_fuse_conn(dir)->epoch);
-		}
+		if (!IS_ERR_OR_NULL(ret))
+			ret->d_time = entry->d_time;
 	}
 
 out:
@@ -1522,8 +1524,8 @@ static int fuse_backing_end_creating(struct dentry *entry,
 		.mnt = mntget(dir->mnt),
 		.dentry = dget(backing),
 	};
-	d_instantiate(entry, inode);
 	entry->d_time = atomic_read(&get_fuse_conn(inode)->epoch);
+	d_instantiate(entry, inode);
 out:
 	dput(backing);
 	return err;
