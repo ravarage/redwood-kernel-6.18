@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * The USB functions of the phone on a virtual cable (dummy_hcd): FunctionFS the way adb uses it and the accessory mode of
- * Android Auto, with a "PC" that talks to them through usbfs, and tethering (NCM and RNDIS). Every byte is compared. Then the cable is pulled again and
+ * Android Auto, with a "PC" that talks to them through usbfs, tethering in its four kinds,
+ * the serial port and storage. The PC uses the drivers of the phone, which it has for adapters and other phones. Every byte is compared. Then the cable is pulled again and
  * again in the middle of transfers. Prints "ST END bad=<n>".
  */
 #include "nolibc.h"
@@ -9,6 +10,8 @@
 #include <linux/usbdevice_fs.h>
 #include <linux/usb/android_accessory.h>
 #include <linux/input.h>
+#include <asm/termbits.h>
+#include <asm/ioctls.h>
 #define AF_PACKET 17
 struct ifreq_ { char name[16]; union { int index; short flags; char pad[24]; }; };
 struct sockaddr_ll_ { unsigned short family, proto; int index; unsigned short type; unsigned char pkt, alen, addr[8]; };
@@ -139,11 +142,59 @@ static void tether(int from, int to, int dir, int count)
 			if (poll(&p, 1, 2000) <= 0) { FAIL("ST BAD tethering %d: %u of %u frames\n", dir, seen, k); return; }
 			l = read(to, c, sizeof c); if (l < 24 || c[14] != dir) continue;	/* our own, seen on the way out */
 			memcpy(&no, c + 16, 4); fill(b, 60 + no * 131 % 1455, no, dir);
+			if (l % 512 == 1 && l == (int)(61 + no * 131 % 1455)) l--;	/* usbnet makes a full packet one byte longer, so that the transfer ends */
 			if (no != seen || l != (int)(60 + no * 131 % 1455) || memcmp(b, c, l)) { FAIL("ST BAD tethering %d: frame %u is %u, %d bytes\n", dir, seen, no, l); return; }
 			seen++;
 		}
 	}
 	say("ST ok %d frames %s\n", count, dir ? "to the phone" : "to the PC");
+}
+/* the serial port: the phone sends back what it gets */
+static int raw(const char *cls, const char *path)
+{
+	struct termios t; int f = -1;
+
+	for (int i = 0; i < 100 && f < 0; i++) { char b[80]; struct stat s; snprintf(b, 80, "/sys/class/%s/dev", cls); if (!stat(b, &s)) { node(cls, path); f = open(path, O_RDWR | O_NOCTTY); } if (f < 0) usleep(50000); }
+	if (f < 0 || ioctl(f, TCGETS, &t)) return -1;
+	t.c_iflag = t.c_oflag = t.c_lflag = 0; t.c_cflag = CS8 | CREAD | CLOCAL | B115200; t.c_cc[VMIN] = 1; t.c_cc[VTIME] = 0; return ioctl(f, TCSETS, &t) ? -1 : f;
+}
+static void serial(const char *udc)
+{
+	static char a[4000], b[4000]; int pid, f, r; struct stat gone;
+
+	want("serial function", mkdir(G "functions/acm.gs7", 0755), 0); symlink("/cfg/usb_gadget/g1/functions/acm.gs7", G "configs/b.1/f1");
+	if (!(pid = fork())) { static char c[4096]; for (;;) { f = raw("tty/ttyGS0", "/dev/ttyGS0"); while (f >= 0 && (r = read(f, c, sizeof c)) > 0) for (int o = 0, w; o < r; o += w) if ((w = write(f, c + o, r - o)) <= 0) break; close(f); usleep(10000); } }
+	for (int k = 0; k < 4; k++) {
+		want("serial in", put(G "UDC", udc), 0); f = raw("tty/ttyACM0", "/dev/ttyACM0"); if (f < 0) { FAIL("ST BAD no ttyACM0\n"); break; } usleep(200000);
+		for (int i = 0; i < 60; i++) {
+			int l = 1 + i * 997 % 4000, g = 0; struct pollfd p = { f, POLLIN };
+			for (int j = 0; j < l; j++) a[j] = j * 3 + i + k; if ((r = write(f, a, l)) != l) { FAIL("ST BAD serial write %d of %d\n", r, l); break; }
+			while (g < l && poll(&p, 1, 3000) > 0 && (r = read(f, b + g, l - g)) > 0) g += r;
+			if (g != l || memcmp(a, b, l)) { FAIL("ST BAD serial %d: %d of %d bytes\n", i, g, l); break; }
+		}
+		write(f, a, 4000); want("serial out", put(G "UDC", "\n"), 0); close(f); for (int i = 0; i < 100 && !stat("/sys/class/tty/ttyACM0", &gone); i++) usleep(50000);
+	}
+	kill(pid, 9); want("serial user ends", exits(pid, 20) >= 0, 1); unlink(G "configs/b.1/f1"); want("serial away", rmdir(G "functions/acm.gs7"), 0);
+}
+/* storage: a disk of 8 MB for the PC */
+#define DISK (8 << 20)
+static void storage(const char *udc)
+{
+	static char b[65536], c[65536]; int f, d, r, pid; char q[80]; struct stat s;
+
+	f = open("/disk.img", O_RDWR | O_CREAT, 0600); syscall(__NR_ftruncate, f, DISK); want("storage function", mkdir(G "functions/mass_storage.0", 0755), 0);
+	want("medium", put(G "functions/mass_storage.0/lun.0/file", "/disk.img"), 0); symlink("/cfg/usb_gadget/g1/functions/mass_storage.0", G "configs/b.1/f1");
+	for (int k = 0; k < 4; k++) {
+		want("storage in", put(G "UDC", udc), 0); snprintf(q, 80, "/sys/class/block/sd%c/size", 'a'); for (int i = 0; i < 200 && number(q) != DISK / 512; i++) usleep(50000);
+		if (number(q) != DISK / 512) { FAIL("ST BAD no disk\n"); break; }
+		get("/sys/class/block/sda/dev", b, 20); unlink("/dev/sda"); mknod("/dev/sda", S_IFBLK | 0600, makedev(atoi(b), 0)); d = open("/dev/sda", O_RDWR);
+		for (int i = 0; i < DISK / 65536; i++) { memset(b, i + k + 1, 65536); *(int *)b = i; if (write(d, b, 65536) != 65536) { FAIL("ST BAD storage write %d\n", errno); break; } }
+		want("storage flush", fsync(d), 0); ioctl(d, 0x1261, 0); lseek(d, 0, SEEK_SET); lseek(f, 0, SEEK_SET);
+		for (int i = 0; i < DISK / 65536; i++) { memset(b, i + k + 1, 65536); *(int *)b = i; if (read(d, c, 65536) != 65536 || memcmp(b, c, 65536) || read(f, c, 65536) != 65536 || memcmp(b, c, 65536)) { FAIL("ST BAD storage block %d\n", i); break; } }
+		if (!(pid = fork())) { for (r = 1; r > 0;) { lseek(d, 0, SEEK_SET); r = write(d, c, 65536); if (fsync(d)) r = 0; } _exit(0); }
+		close(d); usleep(50000 + k * 30000); want("storage out", put(G "UDC", "\n"), 0); want("writer ends", exits(pid, 40) >= 0, 1); for (int i = 0; i < 100 && !stat("/sys/class/block/sda", &s); i++) usleep(50000);
+	}
+	close(f); unlink(G "configs/b.1/f1"); want("storage away", rmdir(G "functions/mass_storage.0"), 0);
 }
 int main(void)
 {
@@ -197,13 +248,12 @@ int main(void)
 	unlink(G "configs/b.1/f1"); unlink(G "configs/b.1/f2"); want("ffs away", rmdir(G "functions/ffs.adb"), 0); want("accessory away", rmdir(G "functions/accessory.gs2"), 0); want("umount", umount2("/ffs", 0), 0);
 	rmdir(G "configs/b.1"); rmdir(G "strings/0x409"); want("gadget away", rmdir(G), 0);
 	/* tethering */
-	{ static const char *const mod[] = { "/mii.ko", "/usbnet.ko", "/cdc_ether.ko", "/cdc_ncm.ko", "/rndis_host.ko" }; for (int i = 0; i < 5; i++) insmod(mod[i]); }
 	mkdir(G, 0755); put(G "idVendor", "0x18d1"); put(G "idProduct", "0x4eeb"); mkdir(G "configs/b.1", 0755);
-	for (int k = 0; k < 10; k++) {
-		static const char *const fn[] = { "ncm.gs6", "rndis.rndis" }; const char *w = fn[k / 5]; char q[80];
+	for (int k = 0; k < 12; k++) {
+		static const char *const fn[] = { "ncm.gs6", "rndis.rndis", "ecm.gs8", "eem.gs9" }; const char *w = fn[k / 3]; char q[80];
 
-		if (k % 5 == 0) {
-			unlink(G "configs/b.1/f1"); rmdir(G "functions/ncm.gs6"); snprintf(q, 80, G "functions/%s", w); want(w, mkdir(q, 0755), 0);
+		if (k % 3 == 0) {
+			if (k) { unlink(G "configs/b.1/f1"); snprintf(q, 80, G "functions/%s", fn[k / 3 - 1]); rmdir(q); } snprintf(q, 80, G "functions/%s", w); want(w, mkdir(q, 0755), 0);
 			snprintf(q, 80, G "functions/%s/host_addr", w); put(q, "02:00:00:00:00:01"); snprintf(q, 80, G "functions/%s/dev_addr", w); put(q, "02:00:00:00:00:02");
 			snprintf(q, 80, G "functions/%s", w); symlink(q, G "configs/b.1/f1");
 		}
@@ -215,6 +265,7 @@ int main(void)
 		if (!(p[4] = fork())) { static unsigned char x[1500]; fill(x, 1500, 0, 2); while (write(k & 1 ? a : c, x, 1500) > 0) ; _exit(0); }
 		usleep(100000); want("tethering off under load", put(G "UDC", "\n"), 0); close(a); close(c); kill(p[4], 9); want("sender ends", exits(p[4], 20) >= 0, 1); if (n[BAD]) break;
 	}
+	unlink(G "configs/b.1/f1"); rmdir(G "functions/eem.gs9"); serial(udc); storage(udc);
 end:
 	say("ST END bad=%ld\n", n[BAD]); usleep(300000); reboot(LINUX_REBOOT_CMD_POWER_OFF);
 	return 0;
