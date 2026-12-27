@@ -295,6 +295,8 @@ enum {
 	FUSE_I_BTIME,
 	/* Wants or already has page cache IO */
 	FUSE_I_CACHE_IO_MODE,
+	/* Attributes may be from before an eviction, not opened since */
+	FUSE_I_STALE_ATTR,
 };
 
 struct fuse_conn;
@@ -1478,6 +1480,7 @@ u64 fuse_lock_owner_id(struct fuse_conn *fc, fl_owner_t id);
 void fuse_flush_time_update(struct inode *inode);
 void fuse_update_ctime(struct inode *inode);
 
+int fuse_refresh_attributes(struct inode *inode);
 int fuse_update_attributes(struct inode *inode, struct file *file, u32 mask);
 
 void fuse_flush_writepages(struct inode *inode);

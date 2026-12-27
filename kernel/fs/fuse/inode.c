@@ -377,7 +377,8 @@ u32 fuse_get_cache_mask(struct inode *inode)
 {
 	struct fuse_conn *fc = get_fuse_conn(inode);
 
-	if (!fc->writeback_cache || !S_ISREG(inode->i_mode))
+	if (!fc->writeback_cache || !S_ISREG(inode->i_mode) ||
+	    test_bit(FUSE_I_STALE_ATTR, &get_fuse_inode(inode)->state))
 		return 0;
 
 	return STATX_MTIME | STATX_CTIME | STATX_SIZE;
@@ -417,6 +418,13 @@ static void fuse_change_attributes_i(struct inode *inode, struct fuse_attr *attr
 		spin_unlock(&fi->lock);
 		return;
 	}
+
+	/* A new inode, and maybe a reply from before the old one was evicted */
+	if (evict_ctr && !fi->attr_version &&
+	    evict_ctr != fuse_get_evict_ctr(fc))
+		set_bit(FUSE_I_STALE_ATTR, &fi->state);
+	else
+		clear_bit(FUSE_I_STALE_ATTR, &fi->state);
 
 	old_mtime = inode_get_mtime(inode);
 	fuse_change_attributes_common(inode, attr, sx, attr_valid, cache_mask,

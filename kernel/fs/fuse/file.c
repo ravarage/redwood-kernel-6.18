@@ -292,6 +292,12 @@ static int fuse_open(struct inode *inode, struct file *file)
 	}
 #endif
 
+	/* From here on the size may be changed locally: start from the real one */
+	if (test_bit(FUSE_I_STALE_ATTR, &fi->state)) {
+		fuse_refresh_attributes(inode);
+		clear_bit(FUSE_I_STALE_ATTR, &fi->state);
+	}
+
 	if (is_wb_truncate || dax_truncate)
 		inode_lock(inode);
 

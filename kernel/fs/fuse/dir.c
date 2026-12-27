@@ -1684,6 +1684,11 @@ retry:
 	return err;
 }
 
+int fuse_refresh_attributes(struct inode *inode)
+{
+	return fuse_do_getattr(&nop_mnt_idmap, inode, NULL, NULL);
+}
+
 int fuse_update_attributes(struct inode *inode, struct file *file, u32 mask)
 {
 	/* Do *not* need to get atime for internal purposes */
