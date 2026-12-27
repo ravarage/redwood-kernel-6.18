@@ -1597,7 +1597,7 @@ static int l2cap_sock_new_connection_cb(struct l2cap_chan *chan,
 
 	if (parent->sk_state != BT_LISTEN) {
 		release_sock(parent);
-		return NULL;
+		return -EINVAL;
 	}
 
 	/* Check for backlog size */
