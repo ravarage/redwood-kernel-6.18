@@ -84,7 +84,7 @@ static void daemon(int z, int *pid)
 			r = ioctl(z, ZRAM_ANDROID_IOC_PROCESS_PREFETCH, &f) < 0 ? errno : 0; if (!r) { add(PF, 1); add(PBYTES, f.read_bytes); }
 		}
 		if (r == EAGAIN) add(AGAIN, 1); else if (r == ENOSPC) add(FULL, 1); else if (r && !n[STOP]) FAIL("ioctl: %d\n", r);
-		close(fd); msleep(rnd() % 20);	/* leaves time for the one below */
+		close(fd); msleep(n[WB] && n[PBYTES] && !n[RECOMP] ? 200 : rnd() % 20);	/* only one can run: leaves time for the one below */
 	}
 	_exit(0);
 }
@@ -96,7 +96,7 @@ static void sysfs(void)
 	while (!n[STOP]) {
 		int r; msleep(rnd() % 60);
 		if (rnd() % 2) must(Z "idle", "all");
-		if (rnd() % 2) { r = put(Z "writeback", what[rnd() % 3]); if (!r) add(SYSWB, 1); } else { r = put(Z "recompress", what[rnd() % 3]); if (!r) add(RECOMP, 1); }
+		if (n[RECOMP] && rnd() % 2) { r = put(Z "writeback", what[rnd() % 3]); if (!r) add(SYSWB, 1); } else { r = put(Z "recompress", what[rnd() % 3]); if (!r) add(RECOMP, 1); }
 		if (r == -EAGAIN) add(AGAIN, 1); else if (r == -ENOSPC) add(FULL, 1); else if (r && r != -ENOMEM) FAIL("sysfs: %d\n", r);
 		if (rnd() % 8 == 0) put(Z "compact", "1");
 	}
