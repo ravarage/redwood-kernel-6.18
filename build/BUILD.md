@@ -46,7 +46,7 @@ The same tests on a kernel that checks every memory access and every lock (KASAN
 `make Image modules_prepare` in a second output directory, copy `vmlinux.symvers` there to `Module.symvers`, and give that
 directory to the tests. `f2fs-test` also needs its `virtio_pci` and `virtio_blk` modules.
 
-Mainline fixes: #154 has 215, each listed with its mainline hash in the commit that adds it. Take a fix only if the
+Mainline fixes: #156 has 219, each listed with its mainline hash in the commit that adds it. Take a fix only if the
 commit in its `Fixes:` line is in this tree, look for later fixes or a revert of it in mainline, and run
 `check-modules.py` afterwards. Drivers that the phone loads as modules (display, GPU, sound, i2c/spi, touch, Bluetooth) do
 not change with the Image.
