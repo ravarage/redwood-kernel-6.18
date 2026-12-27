@@ -414,6 +414,9 @@ static inline bool bio_may_need_split(struct bio *bio,
 		return true;
 	if (bio->bi_vcnt != 1)
 		return true;
+	if ((bio->bi_io_vec->bv_offset | bio->bi_io_vec->bv_len) &
+	    lim->dma_alignment)
+		return true;
 	return bio->bi_io_vec->bv_len + bio->bi_io_vec->bv_offset >
 		lim->min_segment_size;
 }
