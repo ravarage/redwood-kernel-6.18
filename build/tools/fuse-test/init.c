@@ -41,7 +41,7 @@ static void say(const char *f, ...)
 }
 static void bad(const char *w, long a, long b, long c)
 {
-	if (__sync_fetch_and_add(&sh->bad, 1) < 20)
+	if (__sync_fetch_and_add(&sh->bad, 1) < 200)
 		say("ST BAD %s %ld %ld %ld\n", w, a, b, c);
 }
 #define FAIL(...) do { if (!sh->state) bad(__VA_ARGS__); else _exit(0); } while (0)
@@ -77,8 +77,13 @@ static void reply(u unique, int err, u n)
 	struct fuse_out_header *h = (void *)out;
 
 	h->len = sizeof(*h) + n; h->error = err; h->unique = unique;
-	if (write(fd, out, h->len) < 0 && errno != ENOENT && sh->state < 2)
-		bad("reply", errno, err, n);
+	while (write(fd, out, h->len) < 0 && errno != ENOENT && sh->state < 2) {
+		int e = errno;
+
+		bad("reply", e, err, n);
+		if (e != ENOMEM) break;	/* a request without an answer blocks its user for ever */
+		msleep(1);
+	}
 }
 static void attr(struct fuse_attr *a, int id)
 {
@@ -180,6 +185,7 @@ static int splice_reply(int id, u unique, u n, u off)
 		if (errno != ENOENT && sh->state < 2)
 			bad("splice reply", r, errno, n);
 		close(p[0]); close(p[1]); p[0] = 0;
+		return 0;	/* answer again without the pipe */
 	}
 	sh->splices++;
 	return 1;
@@ -493,6 +499,7 @@ static void killed(void)	/* a reader that dies during its request */
 	while (sh->state != 1) {
 		int c = fork();
 
+		if (c < 0) continue;	/* kill(-1) would end every process */
 		if (!c)
 			for (;;) {
 				int f = open(name(p, "/m", 2 + rnd(NF)), O_RDONLY);
@@ -567,7 +574,7 @@ static void tree(int me)
 			T("tree opendir", (f = open(d, O_RDONLY | O_DIRECTORY)) >= 0); static c8 e[512]; int c = 0;
 
 			while ((r = syscall(__NR_getdents64, f, e, 100 + rnd(400))) > 0) for (int i = 0; i < r; i += *(unsigned short *)(e + i + 16)) c++;
-			T("tree getdents", !r && c >= 3 && c <= 14); close(f);
+			if (r || c < 3 || c > 14) FAIL("tree getdents", r, c, n); close(f);
 		}
 		sh->work[8]++;
 	}
@@ -611,7 +618,7 @@ static void seer(int me)
 	_exit(0);
 }
 
-static int start(void (*f)(int), int a){ int p = fork(); if (!p) { f(a); _exit(0); } return p; }
+static int start(void (*f)(int), int a){ int p; while ((p = fork()) < 0) msleep(10); if (!p) { f(a); _exit(0); } return p; }
 static void round_(int writeback)
 {
 	int srv[NS + 1], use[NW + 15], n = 0, died = 0; char o[80]; void *users[] = { lister, churn, grown, killed };

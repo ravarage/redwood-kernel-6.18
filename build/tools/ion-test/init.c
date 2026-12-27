@@ -78,7 +78,7 @@ static void trouble(void)
 			for (r = v = 0; v < 60; v++) { int fd = get(4096 << (v % 9), v % 5 == 4 ? 1 << (j & 1 ? 7 : 1) : SYSTEM, v & 1); if (fd < 0) { if (v % 5 != 4) r = 1; continue; } if (use(fd, 4096 << (v % 9), v * j)) r = 1; if (v % 7) close(fd); }
 			_exit(r);
 		}
-		if (i % 3 == 0) { msleep(30); kill(f, 9); }
+		if (i % 3 == 0 && f > 0) { msleep(30); kill(f, 9); }
 		for (j = 0; j < 4; j++) { r = wait(&st); if (r != f || i % 3) want("process", st, 0); }
 	}
 }
