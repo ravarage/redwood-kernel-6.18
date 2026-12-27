@@ -29,7 +29,7 @@ Boot image: `tools/pack-boot.py <boot image with the right ramdisk and DTB> <Ima
 Given the #118 kernel it reproduces the released #118 image exactly. `../kernel`'s own redwood `.dtb` is only the bring-up
 one; the full device tree is in the boot image.
 
-`tools/f2fs-test/` runs the F2FS crash test (needs f2fs-tools), `tools/mm-test/` the memory stress test, `tools/zram-test/` zram with a backing disk and
+`tools/f2fs-test/` runs the F2FS crash test (needs f2fs-tools), `tools/mm-test/` the memory stress test, `tools/ashmem-test/` ashmem while memory is taken back, `tools/uid-test/` the statistics of each app, `tools/zram-test/` zram with a backing disk and
 `tools/core-test/` network, userfaultfd and `/proc` checks and `tools/file-test/` hole punching, direct I/O, loop device,
 inotify and guard page checks, `tools/dcvs-test/` the memory speed votes, `tools/compr-test/` the end of a compressed
 stream with a fake sound device, `tools/batt-test/` battery readings and fast charge (heat, cold, unplugging, limits, lost
