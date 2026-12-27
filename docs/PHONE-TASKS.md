@@ -68,7 +68,8 @@ Nothing newer than #119's source has ever run on the phone. Do this before any t
 | 14 | Battery limiter: below 20 % battery, play a game with full brightness for 10 minutes, then leave the phone alone for a minute: `grep . /sys/class/thermal/thermal_zone*/type \| grep bcl` gives the zones, read `temp` and `trip_point_0_hyst` in each, then `cat /sys/devices/system/cpu/cpufreq/policy*/scaling_max_freq` | hyst 0 and temp 0 in all three, the CPU maximum is back at its normal value (before #146 it stayed low until a restart once `grep bcl-lvl /proc/interrupts` had counted) |
 | 15 | Alarms in sleep: unplug the phone, set two alarms 10 and 20 minutes away, screen off, do not touch it. Then `grep rtc_alarm /proc/interrupts` | both ring on the minute and the count went up for each (#151 clears the alarm in the clock chip; before, the second could stay silent) |
 | 16 | `grep . /sys/class/thermal/thermal_zone*/type`, find `quiet_therm`, `cpu_therm`, `wifi_therm`, `charger_therm0`, and read `temp` of each every second during a game for 5 minutes | all change slowly, no jump to the value of another one, no read error (#152 changed how long they wait) |
-| 17 | 3 restarts, then a day of normal use | no reboot, no freeze |
+| 17 | In a file manager that may open `Android/data` (or `adb shell` in `/sdcard/Android/data/<an app>`): make a folder, rename it, move it into another one, copy a file of 100 MB in, delete all; then start two games that keep their data there | all work, `dmesg \| grep -i fuse` is empty (#153 changed how names are created and moved there) |
+| 18 | 3 restarts, then a day of normal use | no reboot, no freeze |
 
 Watch check 8 in person the first time. Unplug if `temp` passes 450 or the current does not drop by then: the fast charge rules were only run on a
 PC with simulated temperatures (`build/tools/batt-test`). Never leave a first charge on a new battery module unattended.

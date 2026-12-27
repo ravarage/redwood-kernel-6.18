@@ -63,6 +63,8 @@ int main(void){ mkdir("/proc",0755); mkdir("/sys",0755); mount("proc","/proc","p
 	mkdir("/cg",0755); if(mount("cg","/cg","cgroup2",0,0)) say("MMT no cgroup2 %d\n",errno); put("/cg/cgroup.subtree_control","+memory"); for(int w=0;w<10;w++) if(!fork()){ rs=0x9e3779b97f4a7c15UL*(w+3); if(w<2) anon(w+1,0); else if(w<4) anon(w+1,1); else if(w<6) lazy(w+1); else if(w<7) shm(w+1); else if(w<9) cgroups(w+1); else poke(); _exit(0); }
 	for(int i=0;i<SECS;i++) sleep(1);
 	sh[1]=1; int st,died=0; while(waitpid(-1,&st,0)>0) if(st) died++;
+	sleep(2); /* all is quiet: nothing may stay counted as isolated */
 	static char b[8192]; int f=open("/proc/vmstat",O_RDONLY),n=read(f,b,sizeof b-1); if(n>0) b[n]=0; static const char*w[]={"pswpin","pswpout","pglazyfreed","compact_isolated","thp_fault_alloc","thp_split_page","pgmigrate_success","oom_kill",0};
 	for(int i=0;w[i];i++){ for(char*l=b;*l;){ char*e=strchr(l,'\n'); if(!e)break; if(!strncmp(l,w[i],strlen(w[i]))&&l[strlen(w[i])]==' ') say("MMT %s\n",strndup(l,e-l)); l=e+1; } }
+	static const char*iso[]={"\nnr_isolated_anon ","\nnr_isolated_file "}; for(int i=0;i<2;i++){ char*l=strstr(b,iso[i]); u v=l?(u)atol(l+strlen(iso[i])):0; if(!l||v>1024) bad("isolated",i,v,0); }
 	say("MMT pages anon=%lu thp=%lu lazy=%lu shmem=%lu, cgroups %lu\n",sh[2],sh[3],sh[4],sh[5],sh[6]); say("MMT END bad=%lu died=%d\n",sh[0],died); sleep(1); reboot(RB_POWER_OFF); return 0; }
