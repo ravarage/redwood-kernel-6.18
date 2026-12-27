@@ -746,6 +746,10 @@ static int dummy_queue(struct usb_ep *_ep, struct usb_request *_req,
 	_req->status = -EINPROGRESS;
 	_req->actual = 0;
 	spin_lock_irqsave(&dum->lock, flags);
+	if (!ep->desc && _ep->name != ep0name) {
+		spin_unlock_irqrestore(&dum->lock, flags);
+		return -ESHUTDOWN;
+	}
 
 	/* implement an emulated single-request FIFO */
 	if (ep->desc && (ep->desc->bEndpointAddress & USB_DIR_IN) &&
