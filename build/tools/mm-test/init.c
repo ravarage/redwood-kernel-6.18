@@ -62,7 +62,8 @@ static u hex(char**s){ u v=0; for(;;(*s)++){ char c=**s; if(c>='0'&&c<='9') v=v*
 static void maps(void){ static char b[65536]; char*a=mmap((void*)0x7000000000UL,MAPN*PG,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0); int c=fork(); if(c<0) return;
 	if(!c){ while(!sh[1]){ u s=rnd()%(MAPN-1),l=1+rnd()%(MAPN-s); mprotect(a+s*PG,l*PG,PROT_READ); mprotect(a+s*PG,l*PG,PROT_READ|PROT_WRITE); } _exit(0); }
 	char f[32]; snprintf(f,sizeof f,"/proc/%d/maps",c); while(!sh[1]){ int d=open(f,O_RDONLY),n=0,r; if(d<0) break; while(n<(int)sizeof b-200&&(r=read(d,b+n,200))>0) n+=r; close(d); b[n]=0;
-		u at=(u)a,end=at+MAPN*PG; for(char*l=b;*l;){ u x=hex(&l); l++; u y=hex(&l); if(y>at&&x<end){ if(x>at) bad("maps gap",(at-(u)a)/PG,x,at); at=y; } l=strchr(l,'\n'); if(!l) break; l++; } if(at<end) bad("maps end",(at-(u)a)/PG,at,end); __sync_fetch_and_add(&sh[7],1); }
+		u at=(u)a,end=at+MAPN*PG; for(char*l=b;*l;){ u x=hex(&l); l++; u y=hex(&l); if(y>at&&x<end){ if(x>at) bad("maps gap",(at-(u)a)/PG,x,at); at=y; } l=strchr(l,'\n'); if(!l) break; l++; } if(at<end) bad("maps end",(at-(u)a)/PG,at,end); __sync_fetch_and_add(&sh[7],1);
+		snprintf(b,64,"/proc/%d/smaps_rollup",c); if((d=open(b,O_RDONLY))>=0){ if((r=read(d,b,sizeof b))<=0) bad("smaps_rollup",0,r,errno); close(d); } }
 	waitpid(c,0,0); }
 int main(void){ mkdir("/proc",0755); mkdir("/sys",0755); mount("proc","/proc","proc",0,0); mount("sysfs","/sys","sysfs",0,0); mount("dev","/dev","devtmpfs",0,0); mknod("/dev/kmsg",S_IFCHR|0600,makedev(1,11)); k=open("/dev/kmsg",O_WRONLY);
 	sh=mmap(0,PG,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0);
