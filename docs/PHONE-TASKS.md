@@ -215,6 +215,17 @@ Their fixed timeouts are therefore one sixth shorter than written (5 s GPU waits
 wait of 30 s is 25 s). Nothing seen on the phone points to a problem. A rebuild of these modules corrects it; do not
 change `CONFIG_HZ` for it, because `goodix`, `camera.ko` and the kernel itself are built and tested with 300.
 
+### 2.9 Background resume of devices during suspend: `4fb352df14de` together with `b2f6648c7356`
+
+A device that is asked to wake up while the phone is going to sleep waits until the phone is awake again, because the
+work queue for it is frozen. If the storage queue is what is being woken, the suspend can hang. The first commit stops
+freezing that queue; the second keeps the USB host on a frozen one, which it needs. The vendor drivers were written for
+the frozen queue, so this can also wake a device too late in the suspend.
+
+Test: screen off without a charger, 50 suspends and resumes with `/sys/power/wakeup_count` or an alarm, music over
+Bluetooth, a USB stick plugged in while the screen is off, then one night. `dmesg` must show no `PM: failed`, no
+warning from `runtime.c`, and the deep-sleep share must not be lower than before.
+
 ## Reporting back
 
 For each task write into `docs/PHONE-RESULTS.md`: date, image sha256, the commit, the test with its numbers, kept or
