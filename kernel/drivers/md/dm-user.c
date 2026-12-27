@@ -27,6 +27,8 @@ module_param_named(dm_user_daemon_timeout_msec, daemon_timeout_msec, uint,
 MODULE_PARM_DESC(dm_user_daemon_timeout_msec,
 		 "IO Timeout in msec if daemon does not process");
 
+static struct workqueue_struct *dm_user_wq;
+
 /*
  * dm-user uses four structures:
  *
@@ -207,9 +209,11 @@ static void process_delayed_work(struct work_struct *work)
 	mutex_lock(&t->lock);
 
 	/*
-	 * There is at least one thread to process the IO.
+	 * There is at least one thread to process the IO.  Should it go away
+	 * before it does, target_put() queues the message again.
 	 */
 	if (is_user_space_thread_present(t)) {
+		msg->delayed = false;
 		mutex_unlock(&t->lock);
 		return;
 	}
@@ -266,7 +270,7 @@ static void enqueue_delayed_work(struct message *m, bool is_delay)
 	if (is_delay)
 		delay = msecs_to_jiffies(daemon_timeout_msec);
 
-	queue_delayed_work(system_wq, &m->work, delay);
+	queue_delayed_work(dm_user_wq, &m->work, delay);
 }
 
 static inline struct target *target_from_target(struct dm_target *target)
@@ -486,7 +490,7 @@ static ssize_t bio_copy_from_iter(struct bio *bio, struct iov_iter *iter)
 			break;
 
 		if (ret < bvec.bv_len)
-			return ret;
+			break;
 	}
 
 	return out;
@@ -512,7 +516,7 @@ static ssize_t bio_copy_to_iter(struct bio *bio, struct iov_iter *iter)
 			break;
 
 		if (ret < bvec.bv_len)
-			return ret;
+			break;
 	}
 
 	return out;
@@ -563,19 +567,6 @@ static ssize_t msg_copy_from_iov(struct message *msg, struct iov_iter *from)
 
 	msg->posn_from_user += copied;
 	return copied;
-}
-
-static struct message *msg_get_map(struct target *t)
-{
-	struct message *m;
-
-	lockdep_assert_held(&t->lock);
-
-	m = mempool_alloc(&t->message_pool, GFP_NOIO);
-	m->msg.seq = t->next_seq_to_map++;
-	INIT_LIST_HEAD(&m->to_user);
-	INIT_LIST_HEAD(&m->from_user);
-	return m;
 }
 
 static struct message *msg_get_to_user(struct target *t)
@@ -667,6 +658,7 @@ static void target_release(struct kref *ref)
 	mempool_exit(&t->message_pool);
 	mutex_unlock(&t->lock);
 	mutex_destroy(&t->lock);
+	kfree(t->miscdev.name);
 	kfree(t);
 }
 
@@ -923,16 +915,13 @@ static ssize_t dev_write(struct kiocb *iocb, struct iov_iter *from)
 			goto cleanup_unlock;
 
 		old = c->cur_from_user;
-		mutex_lock(&c->target->lock);
 		msg = msg_get_from_user(c, c->cur_from_user->msg.seq);
 		if (msg == NULL) {
 			pr_info("user provided an invalid messag seq of %llx\n",
 				old->msg.seq);
-			mutex_unlock(&c->target->lock);
 			c->from_user_error = -EINVAL;
 			goto cleanup_unlock;
 		}
-		mutex_unlock(&c->target->lock);
 
 		WARN_ON(old->posn_from_user != sizeof(struct dm_user_message));
 		msg->posn_from_user = sizeof(struct dm_user_message);
@@ -971,13 +960,14 @@ static ssize_t dev_write(struct kiocb *iocb, struct iov_iter *from)
 	    c->cur_from_user->total_from_user)
 		goto cleanup_unlock;
 
-finish_bio:
 	/*
 	 * When we set up this message the BIO's size matched the
 	 * message size, if that's not still the case then something
 	 * has gone off the rails.
 	 */
 	WARN_ON(bio_size(c->cur_from_user->bio) != 0);
+
+finish_bio:
 	bio_endio(c->cur_from_user->bio);
 
 	/*
@@ -1112,6 +1102,9 @@ static void user_dtr(struct dm_target *ti)
 	 */
 	misc_deregister(&t->miscdev);
 
+	/* No BIO is left, but the work that failed the last one may still run. */
+	flush_workqueue(dm_user_wq);
+
 	/*
 	 * We are now free to take the target's lock and drop our reference to
 	 * the target.  There are almost certainly tasks sleeping in read on at
@@ -1165,7 +1158,6 @@ static int user_map(struct dm_target *ti, struct bio *bio)
 	 * DM_MAPIO_REQUEUE, but if someone has a better idea of how to fix
 	 * this I'm all ears.
 	 */
-	mutex_lock(&t->lock);
 
 	/*
 	 * FIXME
@@ -1204,17 +1196,15 @@ static int user_map(struct dm_target *ti, struct bio *bio)
 	 * backed up.
 	 */
 	if (unlikely((bio_type_to_user_type(bio) < 0) ||
-		     (bio_flags_to_user_flags(bio) < 0))) {
-		mutex_unlock(&t->lock);
+		     (bio_flags_to_user_flags(bio) < 0)))
 		return DM_MAPIO_KILL;
-	}
 
-	entry = msg_get_map(t);
-	if (unlikely(entry == NULL)) {
-		mutex_unlock(&t->lock);
-		return DM_MAPIO_REQUEUE;
-	}
-
+	/*
+	 * With the pool empty this waits until userspace has answered some
+	 * message, for which it must be able to take the target lock.
+	 */
+	entry = mempool_alloc(&t->message_pool, GFP_NOIO);
+	INIT_LIST_HEAD(&entry->from_user);
 	entry->msg.type = bio_type_to_user_type(bio);
 	entry->msg.flags = bio_flags_to_user_flags(bio);
 	entry->msg.sector = bio->bi_iter.bi_sector;
@@ -1226,6 +1216,9 @@ static int user_map(struct dm_target *ti, struct bio *bio)
 	entry->total_from_user = bio_bytes_needed_from_user(bio);
 	entry->delayed = false;
 	entry->t = t;
+
+	mutex_lock(&t->lock);
+	entry->msg.seq = t->next_seq_to_map++;
 	/* Pairs with the barrier in dev_read() */
 	smp_wmb();
 	list_add_tail(&entry->to_user, &t->to_user);
@@ -1256,21 +1249,23 @@ static int __init dm_user_init(void)
 {
 	int r;
 
+	dm_user_wq = alloc_workqueue("dm_user", WQ_MEM_RECLAIM, 0);
+	if (!dm_user_wq)
+		return -ENOMEM;
+
 	r = dm_register_target(&user_target);
 	if (r) {
 		DMERR("register failed %d", r);
-		goto error;
+		destroy_workqueue(dm_user_wq);
 	}
 
-	return 0;
-
-error:
 	return r;
 }
 
 static void __exit dm_user_exit(void)
 {
 	dm_unregister_target(&user_target);
+	destroy_workqueue(dm_user_wq);
 }
 
 module_init(dm_user_init);
