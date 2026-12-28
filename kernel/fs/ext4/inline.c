@@ -852,6 +852,8 @@ int ext4_write_inline_data_end(struct inode *inode, loff_t pos, unsigned len,
 		kaddr = kmap_local_folio(folio, 0);
 		ext4_write_inline_data(inode, &iloc, kaddr, pos, copied);
 		kunmap_local(kaddr);
+		/* the data is in the inode, so fdatasync() has to commit it */
+		ext4_update_inode_fsync_trans(handle, inode, 1);
 		folio_mark_uptodate(folio);
 		/* clear dirty flag so that writepages wouldn't work for us. */
 		folio_clear_dirty(folio);
