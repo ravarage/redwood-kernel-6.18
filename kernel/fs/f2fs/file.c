@@ -363,6 +363,7 @@ static int f2fs_do_sync_file(struct file *file, loff_t start, loff_t end,
 		.nr_to_write = LONG_MAX,
 	};
 	unsigned int seq_id = 0;
+	const bool commit = atomic;
 
 	if (unlikely(f2fs_readonly(inode->i_sb)))
 		return 0;
@@ -412,20 +413,19 @@ static int f2fs_do_sync_file(struct file *file, loff_t start, loff_t end,
 				f2fs_exist_written_data(sbi, ino, UPDATE_INO))
 			goto flush_out;
 		goto out;
-	} else {
-		/*
-		 * for OPU case, during fsync(), node can be persisted before
-		 * data when lower device doesn't support write barrier, result
-		 * in data corruption after SPO.
-		 * So for strict fsync mode, force to use atomic write semantics
-		 * to keep write order in between data/node and last node to
-		 * avoid potential data corruption.
-		 */
-		if (F2FS_OPTION(sbi).fsync_mode ==
-				FSYNC_MODE_STRICT && !atomic)
-			atomic = true;
 	}
 go_write:
+	/*
+	 * for OPU case, during fsync(), node can be persisted before data when
+	 * lower device doesn't support write barrier, result in data corruption
+	 * after SPO.
+	 * So for strict fsync mode, force to use atomic write semantics to keep
+	 * write order in between data/node and last node to avoid potential
+	 * data corruption.
+	 */
+	if (F2FS_OPTION(sbi).fsync_mode == FSYNC_MODE_STRICT)
+		atomic = true;
+
 	/*
 	 * Both of fdatasync() and fsync() are able to be recovered from
 	 * sudden-power-off.
@@ -467,14 +467,14 @@ sync_nodes:
 	}
 
 	/*
-	 * If it's atomic_write, it's just fine to keep write ordering. So
-	 * here we don't need to wait for node write completion, since we use
-	 * node chain which serializes node blocks. If one of node writes are
+	 * If it's the commit of an atomic_write, it's just fine to keep write
+	 * ordering. So here we don't need to wait for node write completion,
+	 * since we use node chain which serializes node blocks. If one of node writes are
 	 * reordered, we can see simply broken chain, resulting in stopping
 	 * roll-forward recovery. It means we'll recover all or none node blocks
 	 * given fsync mark.
 	 */
-	if (!atomic) {
+	if (!commit) {
 		/* nothing written here: a commit may have done it, see above */
 		if (!seq_id)
 			seq_id = READ_ONCE(sbi->fsync_seg_id);
@@ -487,7 +487,7 @@ sync_nodes:
 	f2fs_remove_ino_entry(sbi, ino, APPEND_INO);
 	clear_inode_flag(inode, FI_APPEND_WRITE);
 flush_out:
-	if (!atomic && F2FS_OPTION(sbi).fsync_mode != FSYNC_MODE_NOBARRIER)
+	if (!commit && F2FS_OPTION(sbi).fsync_mode != FSYNC_MODE_NOBARRIER)
 		ret = f2fs_issue_flush(sbi, inode->i_ino);
 	if (!ret) {
 		f2fs_remove_ino_entry(sbi, ino, UPDATE_INO);
