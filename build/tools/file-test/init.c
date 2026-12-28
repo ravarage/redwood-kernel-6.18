@@ -1,5 +1,5 @@
 /* Checks for QEMU: holes punched in huge tmpfs files, direct I/O page pins, short writes of a loop device, inotify, guard pages with userfaultfd,
- * open/close races on one file descriptor. "FT FIX <name> 1" is a fix that shows from user space, 0 is the old behaviour.
+ * open/close races on one file descriptor, close_range(). "FT FIX <name> 1" is a fix that shows from user space, 0 is the old behaviour.
  * Prints "FT END bad=<n> died=<n> fixes=<n>/4". */
 #include "nolibc.h"
 #include <linux/userfaultfd.h>
@@ -67,9 +67,16 @@ static void user(u x){ static c8 b[4][64]; while(!rstop){ long r=pr(rf,b[x],64,0
 static void reopen(void){ c8 b[64]; memset(b,7,64); int f=open("/t/a",O_CREAT|O_RDWR,0600); write(f,b,64); close(f); rf=open("/t/a",O_RDONLY); for(u i=0;i<3;i++) thread(user,i);
 	for(u i=0;!sh[1];i++){ close(rf); int n=i&1?open("/t/a",O_RDONLY):open("/dev/zero",O_RDONLY); if(n!=rf) bad("descriptor number",n,rf); } rstop=1; while(rstop<4) msleep(1); _exit(0); }
 
+/* close_range() closes what is in the range and nothing else, also with large gaps and at the ends of the table */
+static void ranges(void){ enum { N=1000 }; static c8 is[N]; u x=88172645463325252UL; int z=open("/dev/zero",O_RDONLY); struct rlimit l={N,N}; if(syscall(__NR_prlimit64,0,7,&l,0)) bad("rlimit",errno,0);
+	for(int i=0;i<300;i++){ int many=i%3?20:400; for(int j=0;j<many;j++){ x^=x<<13; x^=x>>7; x^=x<<17; int d=100+x%(N-100); if(syscall(__NR_dup3,z,d,0)!=d) bad("dup3",errno,d); is[d]=1; }
+		x^=x<<13; x^=x>>7; x^=x<<17; u a=100+x%(N-100),e=x>>60?a+(x>>32)%200:~0U; if(!(i%5)) a=100; if(syscall(__NR_close_range,a,e,0)) bad("close_range",errno,a); for(u j=a;j<N&&j<=e;j++) is[j]=0;
+		for(int j=100;j<N;j++) if((syscall(__NR_fcntl,j,F_GETFD,0)>=0)!=is[j]) bad("close_range left the wrong one",j,is[j]); }
+	syscall(__NR_close_range,100,~0U,0); close(z); }
+
 int main(void){ mkdir("/proc",0755); mkdir("/dev",0755); mkdir("/t",0755); mount("proc","/proc","proc",0,0); mount("dev","/dev","devtmpfs",0,0); mknod("/dev/kmsg",S_IFCHR|0600,makedev(1,11)); mknod("/dev/zero",S_IFCHR|0600,makedev(1,5)); k=open("/dev/kmsg",O_WRONLY);
 	sh=mmap(0,PG,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0); if(mount("t","/t","tmpfs",0,"huge=always")) bad("tmpfs",errno,0);
-	pins(); loop_short(); inot(); guard_test(); long th=vmstat("thp_file_alloc ");
+	pins(); loop_short(); inot(); guard_test(); ranges(); long th=vmstat("thp_file_alloc ");
 	int n=0,pid[9]; for(u i=0;i<3;i++) if(!(pid[n++]=fork())) punch(i); for(u i=0;i<2;i++) if(!(pid[n++]=fork())) noise(i); if(!(pid[n++]=fork())) compact(0); if(!(pid[n++]=fork())) reopen();
 	for(int i=0;i<SECS;i++) sleep(1); sh[1]=1; int died=0; for(int i=0;i<n;i++){ int st=1,t=0; while(waitpid(pid[i],&st,WNOHANG)<=0&&t++<150) msleep(100); if(t>=150){ say("FT stuck %d\n",i); died++; } else if(st){ say("FT died %d status %x\n",i,st); died++; } }
 	th=vmstat("thp_file_alloc ")-th; say("FT holes checked %lu, huge pages %ld, noise rounds %lu, racing reads %lu\n",sh[2],th,sh[3],sh[4]); if(!sh[2]||!th||!sh[3]||!sh[4]) bad("no work",th,0);

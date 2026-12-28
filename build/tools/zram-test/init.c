@@ -122,6 +122,8 @@ static void run(int compressed)
 	/* the workers are gone: nothing but the swap header may be left, on the disk neither */
 	say("ZT left: %lu pages on the disk, %lu bytes stored, %lu huge pages; read %lu, written %lu\n", v[0], m[0], m[7], v[1], v[2]);
 	if (v[0] > 10) FAIL("the disk was not given back\n");	/* a slot that was busy when it was freed stays until it is used again */
+	/* m: stored, compressed, used, limit, most used, filled with one value, compacted, huge, huge ever */
+	if (m[0] > 10 * PG || m[1] > m[0] || m[5] > 10 || m[7] > 10 || !m[8]) FAIL("the counters are wrong: %lu %lu %lu %lu %lu\n", m[0], m[1], m[5], m[7], m[8]);
 	if (died) FAIL("%d processes died\n", died);
 	if (syscall(__NR_swapoff, "/zram0")) FAIL("swapoff: %d\n", errno);
 	must(Z "reset", "1"); if (!n[WB] || !n[PBYTES] || !n[RECOMP] || !n[PAGES]) FAIL("something was never done\n");
