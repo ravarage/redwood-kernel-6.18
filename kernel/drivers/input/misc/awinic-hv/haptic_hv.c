@@ -1393,7 +1393,7 @@ static ssize_t state_show(struct device *dev, struct device_attribute *attr, cha
 {
 	struct aw_haptic *aw_haptic = dev_get_drvdata(dev);
 
-	return snprintf(buf, PAGE_SIZE, "state = %d\n", aw_haptic->state);
+	return sysfs_emit(buf, "state = %d\n", aw_haptic->state);
 }
 
 static ssize_t state_store(struct device *dev, struct device_attribute *attr,
@@ -1413,7 +1413,7 @@ static ssize_t duration_show(struct device *dev, struct device_attribute *attr, 
 		time_ms = ktime_to_ms(time_rem);
 	}
 
-	return snprintf(buf, PAGE_SIZE, "duration = %lldms\n", time_ms);
+	return sysfs_emit(buf, "duration = %lldms\n", time_ms);
 }
 
 static ssize_t duration_store(struct device *dev, struct device_attribute *attr,
@@ -1439,7 +1439,7 @@ static ssize_t activate_show(struct device *dev, struct device_attribute *attr, 
 {
 	struct aw_haptic *aw_haptic = dev_get_drvdata(dev);
 
-	return snprintf(buf, PAGE_SIZE, "activate = %d\n", aw_haptic->state);
+	return sysfs_emit(buf, "activate = %d\n", aw_haptic->state);
 }
 
 static ssize_t activate_store(struct device *dev, struct device_attribute *attr,
@@ -1470,7 +1470,8 @@ static ssize_t activate_mode_show(struct device *dev, struct device_attribute *a
 {
 	struct aw_haptic *aw_haptic = dev_get_drvdata(dev);
 
-	return snprintf(buf, PAGE_SIZE, "activate_mode = %d\n", aw_haptic->activate_mode);
+	return sysfs_emit(buf, "activate_mode = %d\n",
+			  aw_haptic->activate_mode);
 }
 
 static ssize_t activate_mode_store(struct device *dev, struct device_attribute *attr,
@@ -1499,7 +1500,7 @@ static ssize_t index_show(struct device *dev, struct device_attribute *attr, cha
 	aw_haptic->index = aw_haptic->seq[0];
 	mutex_unlock(&aw_haptic->lock);
 
-	return snprintf(buf, PAGE_SIZE, "index = %d\n", aw_haptic->index);
+	return sysfs_emit(buf, "index = %d\n", aw_haptic->index);
 }
 
 static ssize_t index_store(struct device *dev, struct device_attribute *attr,
@@ -1529,7 +1530,7 @@ static ssize_t vmax_show(struct device *dev, struct device_attribute *attr, char
 {
 	struct aw_haptic *aw_haptic = dev_get_drvdata(dev);
 
-	return snprintf(buf, PAGE_SIZE, "vmax = %dmV\n", aw_haptic->vmax);
+	return sysfs_emit(buf, "vmax = %dmV\n", aw_haptic->vmax);
 }
 
 static ssize_t vmax_store(struct device *dev, struct device_attribute *attr,
@@ -1556,7 +1557,7 @@ static ssize_t custom_gain_show(struct device *dev, struct device_attribute *att
 {
 	struct aw_haptic *aw_haptic = dev_get_drvdata(dev);
 
-	return snprintf(buf, PAGE_SIZE, "0x%02X\n", aw_haptic->custom_gain);
+	return sysfs_emit(buf, "0x%02X\n", aw_haptic->custom_gain);
 }
 
 static ssize_t custom_gain_store(struct device *dev, struct device_attribute *attr,
@@ -1583,7 +1584,7 @@ static ssize_t gain_show(struct device *dev, struct device_attribute *attr, char
 {
 	struct aw_haptic *aw_haptic = dev_get_drvdata(dev);
 
-	return snprintf(buf, PAGE_SIZE, "gain = 0x%02X\n", aw_haptic->gain);
+	return sysfs_emit(buf, "gain = 0x%02X\n", aw_haptic->gain);
 }
 
 static ssize_t gain_store(struct device *dev, struct device_attribute *attr,
@@ -2174,7 +2175,7 @@ static ssize_t gun_type_show(struct device *dev, struct device_attribute *attr, 
 {
 	struct aw_haptic *aw_haptic = dev_get_drvdata(dev);
 
-	return snprintf(buf, PAGE_SIZE, "0x%02x\n", aw_haptic->gun_type);
+	return sysfs_emit(buf, "0x%02x\n", aw_haptic->gun_type);
 }
 
 static ssize_t gun_type_store(struct device *dev, struct device_attribute *attr,
@@ -2200,7 +2201,7 @@ static ssize_t bullet_nr_show(struct device *dev, struct device_attribute *attr,
 {
 	struct aw_haptic *aw_haptic = dev_get_drvdata(dev);
 
-	return snprintf(buf, PAGE_SIZE, "0x%02x\n", aw_haptic->bullet_nr);
+	return sysfs_emit(buf, "0x%02x\n", aw_haptic->bullet_nr);
 }
 
 static ssize_t bullet_nr_store(struct device *dev, struct device_attribute *attr,
@@ -2608,21 +2609,18 @@ static void aw_remove(struct i2c_client *i2c)
 
 static int aw_i2c_suspend(struct device *dev)
 {
-	int ret = 0;
 	struct aw_haptic *aw_haptic = dev_get_drvdata(dev);
 
 	mutex_lock(&aw_haptic->lock);
 	aw_haptic->func->play_stop(aw_haptic);
 	mutex_unlock(&aw_haptic->lock);
 
-	return ret;
+	return 0;
 }
 
 static int aw_i2c_resume(struct device *dev)
 {
-	int ret = 0;
-
-	return ret;
+	return 0;
 }
 
 static SIMPLE_DEV_PM_OPS(aw_pm_ops, aw_i2c_suspend, aw_i2c_resume);
@@ -2642,7 +2640,6 @@ static const struct of_device_id aw_dt_match[] = {
 static struct i2c_driver aw_i2c_driver = {
 	.driver = {
 		   .name = AW_I2C_NAME,
-		   .owner = THIS_MODULE,
 		   .of_match_table = of_match_ptr(aw_dt_match),
 #ifdef CONFIG_PM_SLEEP
 		   .pm = &aw_pm_ops,
