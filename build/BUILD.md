@@ -46,7 +46,7 @@ The same tests on a kernel that checks every memory access and every lock (KASAN
 `make Image modules_prepare` in a second output directory, copy `vmlinux.symvers` there to `Module.symvers`, and give that
 directory to the tests. `f2fs-test` also needs its `virtio_pci` and `virtio_blk` modules.
 
-`tools/f2fs-damage-test/` changes random bytes of a small F2FS image, mounts and uses it, about once a second. The kernel
+`tools/fs-damage-test/` changes random bytes of a small disk image (`FS=f2fs`, `exfat`, `vfat`, `ext4`, `erofs`), mounts and uses it, about once a second. The kernel
 may refuse the image but must not crash or hang; `seed` and `rounds` repeat a round.
 
 `tools/fuzz-test/` fuzzes the system calls with syzkaller: `build.sh <work dir>` fetches and builds it (needs Go and an
