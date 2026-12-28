@@ -399,6 +399,15 @@ static int f2fs_do_sync_file(struct file *file, loff_t start, loff_t end,
 		if (need_inode_page_update(sbi, ino))
 			goto go_write;
 
+		/*
+		 * An atomic commit does not wait for its last node block, so
+		 * it may still be on its way.
+		 */
+		ret = f2fs_wait_on_node_pages_writeback(sbi,
+					READ_ONCE(sbi->fsync_seg_id));
+		if (ret)
+			goto out;
+
 		if (is_inode_flag_set(inode, FI_UPDATE_WRITE) ||
 				f2fs_exist_written_data(sbi, ino, UPDATE_INO))
 			goto flush_out;
@@ -466,6 +475,9 @@ sync_nodes:
 	 * given fsync mark.
 	 */
 	if (!atomic) {
+		/* nothing written here: a commit may have done it, see above */
+		if (!seq_id)
+			seq_id = READ_ONCE(sbi->fsync_seg_id);
 		ret = f2fs_wait_on_node_pages_writeback(sbi, seq_id);
 		if (ret)
 			goto out;
@@ -5810,6 +5822,10 @@ static int f2fs_preallocate_blocks(struct kiocb *iocb, struct iov_iter *iter,
 
 	/* No-wait I/O can't allocate blocks. */
 	if (iocb->ki_flags & IOCB_NOWAIT)
+		return 0;
+
+	/* Atomic writes go to the COW inode, this one must stay as it is. */
+	if (f2fs_is_atomic_file(inode))
 		return 0;
 
 	/* If it will be a short write, don't bother. */

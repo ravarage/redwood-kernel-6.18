@@ -358,7 +358,8 @@ static unsigned int f2fs_add_fsync_node_entry(struct f2fs_sb_info *sbi,
 
 	spin_lock_irqsave(&sbi->fsync_node_lock, flags);
 	list_add_tail(&fn->list, &sbi->fsync_node_list);
-	fn->seq_id = sbi->fsync_seg_id++;
+	/* never 0, which is "nothing to wait for" */
+	fn->seq_id = ++sbi->fsync_seg_id;
 	seq_id = fn->seq_id;
 	sbi->fsync_node_num++;
 	spin_unlock_irqrestore(&sbi->fsync_node_lock, flags);
@@ -1978,6 +1979,18 @@ continue_unlock:
 			}
 
 			f2fs_folio_wait_writeback(folio, NODE, true, true);
+
+			/* the flush before the last one has to cover the others */
+			if (atomic && folio == last_folio && nwritten) {
+				ret = f2fs_wait_on_node_pages_writeback(sbi,
+								*seq_id);
+				if (ret) {
+					folio_unlock(folio);
+					f2fs_folio_put(last_folio, false);
+					folio_batch_release(&fbatch);
+					goto out;
+				}
+			}
 
 			if (!atomic || folio == last_folio) {
 				do_fsync = true;
