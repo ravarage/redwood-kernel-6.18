@@ -6218,6 +6218,15 @@ static void dequeue_throttled_task(struct task_struct *p, int flags)
 		detach_task_cfs_rq(p);
 }
 
+/*
+ * The state must not outlive the fair class. Bandwidth can be switched off
+ * while @p is in another class, then nothing clears it before @p comes back.
+ */
+static void forget_throttled_task(struct task_struct *p)
+{
+	p->throttled = false;
+}
+
 static bool enqueue_throttled_task(struct task_struct *p)
 {
 	struct cfs_rq *cfs_rq = cfs_rq_of(&p->se);
@@ -7116,6 +7125,7 @@ static __always_inline void return_cfs_rq_runtime(struct cfs_rq *cfs_rq) {}
 static void task_throttle_setup_work(struct task_struct *p) {}
 static bool task_is_throttled(struct task_struct *p) { return false; }
 static void dequeue_throttled_task(struct task_struct *p, int flags) {}
+static void forget_throttled_task(struct task_struct *p) {}
 static bool enqueue_throttled_task(struct task_struct *p) { return false; }
 static void record_throttle_clock(struct cfs_rq *cfs_rq) {}
 
@@ -14035,6 +14045,7 @@ static void attach_task_cfs_rq(struct task_struct *p)
 
 static void switched_from_fair(struct rq *rq, struct task_struct *p)
 {
+	forget_throttled_task(p);
 	detach_task_cfs_rq(p);
 }
 
