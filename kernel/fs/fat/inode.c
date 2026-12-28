@@ -936,12 +936,31 @@ int fat_sync_inode(struct inode *inode)
 EXPORT_SYMBOL_GPL(fat_sync_inode);
 
 static int fat_show_options(struct seq_file *m, struct dentry *root);
+
+/*
+ * For sync() and unmounting: without a flush the files may still be in the
+ * cache of a drive that is about to be unplugged.
+ */
+static int fat_sync_fs(struct super_block *sb, int wait)
+{
+	int err;
+
+	if (!wait)
+		return 0;
+
+	err = sync_blockdev(sb->s_bdev);
+	if (err)
+		return err;
+	return blkdev_issue_flush(sb->s_bdev);
+}
+
 static const struct super_operations fat_sops = {
 	.alloc_inode	= fat_alloc_inode,
 	.free_inode	= fat_free_inode,
 	.write_inode	= fat_write_inode,
 	.evict_inode	= fat_evict_inode,
 	.put_super	= fat_put_super,
+	.sync_fs	= fat_sync_fs,
 	.statfs		= fat_statfs,
 	.show_options	= fat_show_options,
 };

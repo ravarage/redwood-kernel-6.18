@@ -204,12 +204,30 @@ static void exfat_free_inode(struct inode *inode)
 	kmem_cache_free(exfat_inode_cachep, EXFAT_I(inode));
 }
 
+/*
+ * For sync() and unmounting: without a flush the files may still be in the
+ * cache of a drive that is about to be unplugged.
+ */
+static int exfat_sync_fs(struct super_block *sb, int wait)
+{
+	int err;
+
+	if (!wait)
+		return 0;
+
+	err = sync_blockdev(sb->s_bdev);
+	if (err)
+		return err;
+	return blkdev_issue_flush(sb->s_bdev);
+}
+
 static const struct super_operations exfat_sops = {
 	.alloc_inode	= exfat_alloc_inode,
 	.free_inode	= exfat_free_inode,
 	.write_inode	= exfat_write_inode,
 	.evict_inode	= exfat_evict_inode,
 	.put_super	= exfat_put_super,
+	.sync_fs	= exfat_sync_fs,
 	.statfs		= exfat_statfs,
 	.show_options	= exfat_show_options,
 	.shutdown	= exfat_shutdown,
