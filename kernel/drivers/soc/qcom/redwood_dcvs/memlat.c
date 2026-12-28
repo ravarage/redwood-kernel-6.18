@@ -516,6 +516,12 @@ static u64 ctr_delta(u64 curr, u64 prev)
 	return curr >= prev ? curr - prev : curr;
 }
 
+/* A cpu that slept since the last sample has counted nothing. */
+static u32 ctr_pct(u64 part, u64 whole)
+{
+	return whole ? mult_frac(100, part, whole) : 0;
+}
+
 static void calculate_sampling_stats(void)
 {
 	int i, grp, cpu, level = 0;
@@ -576,15 +582,13 @@ static void calculate_sampling_stats(void)
 		if (!memlat_data->common_ev_ids[FE_STALL_IDX])
 			stats->fe_stall_pct = 100;
 		else
-			stats->fe_stall_pct = mult_frac(100,
-					       delta->common_ctrs[FE_STALL_IDX],
-					       delta->common_ctrs[CYC_IDX]);
+			stats->fe_stall_pct = ctr_pct(delta->common_ctrs[FE_STALL_IDX],
+						      delta->common_ctrs[CYC_IDX]);
 		if (!memlat_data->common_ev_ids[BE_STALL_IDX])
 			stats->be_stall_pct = 100;
 		else
-			stats->be_stall_pct = mult_frac(100,
-					       delta->common_ctrs[BE_STALL_IDX],
-					       delta->common_ctrs[CYC_IDX]);
+			stats->be_stall_pct = ctr_pct(delta->common_ctrs[BE_STALL_IDX],
+						      delta->common_ctrs[CYC_IDX]);
 		for (grp = 0; grp < MAX_MEMLAT_GRPS; grp++) {
 			memlat_grp = memlat_data->groups[grp];
 			if (!memlat_grp) {
@@ -601,9 +605,8 @@ static void calculate_sampling_stats(void)
 					|| !memlat_grp->grp_ev_ids[ACC_IDX])
 				stats->wb_pct[grp] = 0;
 			else
-				stats->wb_pct[grp] = mult_frac(100,
-						delta->grp_ctrs[grp][WB_IDX],
-						delta->grp_ctrs[grp][ACC_IDX]);
+				stats->wb_pct[grp] = ctr_pct(delta->grp_ctrs[grp][WB_IDX],
+							     delta->grp_ctrs[grp][ACC_IDX]);
 
 			/* one meas event per memlat_group with group name */
 			trace_memlat_dev_meas(dev_name(memlat_grp->dev), cpu,
@@ -660,7 +663,8 @@ static void calculate_mon_sampling_freq(struct memlat_mon *mon)
 	struct cpu_stats *stats;
 	int cpu, max_cpu = cpumask_first(&mon->cpus);
 	u32 max_memfreq, max_cpufreq = 0;
-	u32 max_cpufreq_scaled = 0, ipm_diff;
+	u32 max_cpufreq_scaled, ipm_diff;
+	u64 boost;
 	u32 hw = mon->memlat_grp->hw_type;
 
 	if (hw >= NUM_DCVS_HW_TYPES)
@@ -680,10 +684,10 @@ static void calculate_mon_sampling_freq(struct memlat_mon *mon)
 			     stats->freq_mhz < mon->freq_scale_ceil_mhz) &&
 			    (stats->fe_stall_pct >= mon->fe_stall_floor ||
 			     stats->be_stall_pct >= mon->be_stall_floor)) {
-				max_cpufreq_scaled += (stats->freq_mhz * ipm_diff *
-					mon->freq_scale_pct) / (mon->ipm_ceil * 100);
-				max_cpufreq_scaled = min(mon->freq_scale_ceil_mhz,
-							 max_cpufreq_scaled);
+				boost = (u64)stats->freq_mhz * ipm_diff *
+					mon->freq_scale_pct / (mon->ipm_ceil * 100);
+				max_cpufreq_scaled = min_t(u64, mon->freq_scale_ceil_mhz,
+							   stats->freq_mhz + boost);
 			}
 			set_higher_freq(&max_cpu, cpu, &max_cpufreq,
 					max_cpufreq_scaled);
