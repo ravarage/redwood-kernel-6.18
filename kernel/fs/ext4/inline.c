@@ -2017,6 +2017,11 @@ int ext4_convert_inline_data(struct inode *inode)
 			return 0;
 	}
 
+	/* truncate() by name comes here without an open file */
+	error = ext4_inode_attach_jinode(inode);
+	if (error)
+		return error;
+
 	needed_blocks = ext4_chunk_trans_extent(inode, 1);
 
 	iloc.bh = NULL;
