@@ -74,7 +74,9 @@ Nothing newer than #119's source has ever run on the phone. Do this before any t
 | 20 | With a USB-C hub or adapter, if there is one: a network adapter (Ethernet), a memory stick, a mouse; also a second phone with USB tethering on, connected by cable | Ethernet appears in the settings and has internet (#155 builds these drivers in; before, they were modules that the ROM does not have) |
 | 21 | Memory: `cat /sys/block/zram0/{backing_dev,compressed_writeback,bd_stat,mm_stat}` after a day of use | only to know: a file or loop device in the first one means that Android moves memory of idle apps to the storage, and that the fix of #156 matters (before, an app could get back an old page of another one) |
 | 22 | USB charging from a PC: connect 5 times, each time `cat /sys/class/power_supply/usb/{online,current_max,input_current_limit}` after 1, 3 and 10 s and `dmesg \| grep -iE "dwc3\|suspend"` | file transfer works each time, and the current does not fall to almost nothing for a moment after the PC has recognised the phone (#162 ignores a false suspend report of the USB controller) |
-| 23 | 3 restarts, then a day of normal use | no reboot, no freeze |
+| 23 | USB-C headphones or a USB-C to 3.5 mm adapter, if there is one: `cat /proc/asound/cards`, two songs, a pause of a minute with the screen off, another song, volume up and down | every song starts and nothing skips (#164 has the workarounds of 60 more devices, among them many cheap adapters whose sound fails after a suspend) |
+| 24 | A gamepad, if there is one, by Bluetooth or cable: buttons, vibration in a game, battery level in the Bluetooth settings | all work (#164: vibration of Switch pads of other makers such as 8BitDo, HORI and PDP pads, extra buttons of the DualSense Edge) |
+| 25 | 3 restarts, then a day of normal use | no reboot, no freeze |
 
 Watch check 8 in person the first time. Unplug if `temp` passes 450 or the current does not drop by then: the fast charge rules were only run on a
 PC with simulated temperatures (`build/tools/batt-test`). Never leave a first charge on a new battery module unattended.
