@@ -1591,6 +1591,12 @@ static int ext4_fc_replay_inode(struct super_block *sb,
 	ino = le32_to_cpu(fc_inode.fc_ino);
 	trace_ext4_fc_replay(sb, tag, ino, 0, 0);
 
+	/* Deleted, and only kept by a process that had it open: that is over. */
+	raw_fc_inode = (struct ext4_inode *)
+		(val + offsetof(struct ext4_fc_inode, fc_raw_inode));
+	if (!raw_fc_inode->i_links_count)
+		return 0;
+
 	inode = ext4_iget(sb, ino, EXT4_IGET_NORMAL);
 	if (!IS_ERR(inode)) {
 		ret = ext4_ext_clear_bb(inode);
@@ -1605,14 +1611,25 @@ static int ext4_fc_replay_inode(struct super_block *sb,
 	if (ret)
 		goto out;
 
-	raw_fc_inode = (struct ext4_inode *)
-		(val + offsetof(struct ext4_fc_inode, fc_raw_inode));
 	ret = ext4_get_fc_inode_loc(sb, ino, &iloc);
 	if (ret)
 		goto out;
 
 	inode_len = tl->fc_len - sizeof(struct ext4_fc_inode);
 	raw_inode = ext4_raw_inode(&iloc);
+
+	/*
+	 * Another file had this inode before: its blocks are not the ones of
+	 * the new file, whose ranges all follow. Its tree is set up below.
+	 */
+	if (raw_inode->i_generation != raw_fc_inode->i_generation)
+		memset(raw_inode->i_block, 0, sizeof(raw_inode->i_block));
+	else if (S_ISDIR(le16_to_cpu(raw_fc_inode->i_mode)))
+		/*
+		 * The full commit has it already, with its blocks. The log
+		 * does not have those, so the size in it would be wrong.
+		 */
+		goto out_brelse;
 
 	memcpy(raw_inode, raw_fc_inode, offsetof(struct ext4_inode, i_block));
 	memcpy((u8 *)raw_inode + off_gen, (u8 *)raw_fc_inode + off_gen,
@@ -1693,26 +1710,37 @@ static int ext4_fc_replay_create(struct super_block *sb,
 	struct inode *inode = NULL;
 	struct inode *dir = NULL;
 	struct dentry_info_args darg;
+	struct ext4_map_blocks map = { .m_len = 1 };
 
 	tl_to_darg(&darg, tl, val);
 
 	trace_ext4_fc_replay(sb, EXT4_FC_TAG_CREAT, darg.ino,
 			darg.parent_ino, darg.dname_len);
 
+	inode = ext4_iget(sb, darg.ino, EXT4_IGET_NORMAL);
+	if (IS_ERR(inode)) {
+		ext4_debug("inode %d not found.", darg.ino);
+		/* deleted later on, see ext4_fc_replay_inode() */
+		ret = PTR_ERR(inode) == -ESTALE ? 0 : -EINVAL;
+		inode = NULL;
+		goto out;
+	}
+
 	/* This takes care of update group descriptor and other metadata */
 	ret = ext4_mark_inode_used(sb, darg.ino);
 	if (ret)
 		goto out;
 
-	inode = ext4_iget(sb, darg.ino, EXT4_IGET_NORMAL);
-	if (IS_ERR(inode)) {
-		ext4_debug("inode %d not found.", darg.ino);
-		inode = NULL;
-		ret = -EINVAL;
-		goto out;
-	}
-
 	if (S_ISDIR(inode->i_mode)) {
+		ret = 0;
+		if (!ext4_has_inline_data(inode))
+			ret = ext4_map_blocks(NULL, inode, &map, 0);
+		if (ret < 0)
+			goto out;
+		if (ret > 0) {	/* see ext4_fc_replay_inode() */
+			ret = ext4_fc_replay_link_internal(sb, &darg, inode);
+			goto out;
+		}
 		/*
 		 * If we are creating a directory, we need to make sure that the
 		 * dot and dot dot dirents are setup properly.
@@ -1723,6 +1751,8 @@ static int ext4_fc_replay_create(struct super_block *sb,
 			ret = PTR_ERR(dir);
 			goto out;
 		}
+		/* It starts with one block again, whatever it had become. */
+		ext4_clear_inode_flag(inode, EXT4_INODE_INDEX);
 		ret = ext4_init_new_dir(NULL, dir, inode);
 		iput(dir);
 		if (ret) {
