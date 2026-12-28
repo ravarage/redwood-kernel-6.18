@@ -97,7 +97,7 @@ static struct vfsmount *shm_mnt __ro_after_init;
 #include "../drivers/staging/android/ashmem.h"
 #endif
 
-#define VM_ACCT(size)    (PAGE_ALIGN(size) >> PAGE_SHIFT)
+#define VM_ACCT(size)    DIV_ROUND_UP_POW2(size, PAGE_SIZE)
 
 /* Pretend that each entry is of this size in directory's i_size */
 #define BOGO_DIRENT_SIZE 20
@@ -738,6 +738,14 @@ static unsigned long shmem_unused_huge_shrink(struct shmem_sb_info *sbinfo,
 	spin_lock(&sbinfo->shrinklist_lock);
 	list_for_each_safe(pos, next, &sbinfo->shrinklist) {
 		info = list_entry(pos, struct shmem_inode_info, shrinklist);
+
+		/*
+		 * Do not grab temporary inode references if eviction is
+		 * disallowed, as we might later put the last remaining one
+		 * and deadlock (e.g., swapoff).
+		 */
+		if (atomic_read(&info->stop_eviction))
+			continue;
 
 		/* pin the inode */
 		inode = igrab(&info->vfs_inode);
