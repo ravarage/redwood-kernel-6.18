@@ -6,7 +6,7 @@ H=$(cd "$(dirname "$0")" && pwd); K=$H/../../../kernel; W=$(mktemp -d); trap 'rm
 [ "$(stat -c %s "$1")" = "$(stat -c %s "$2")" ]
 : "${UAPI:?UAPI = usr/include of a prepared kernel build (make headers)}"
 cp "$1" "$W/old.ko"; cp "$2" "$W/new.ko"; cp "$3" "$W/q6.ko"
-clang --target=aarch64-linux-gnu -O2 -static -nostdlib -ffreestanding -fuse-ld=lld -Wl,-s -I"$K/tools/include/nolibc" -I"$UAPI" \
+clang --target=aarch64-linux-gnu -mno-outline-atomics -O2 -static -nostdlib -ffreestanding -fuse-ld=lld -Wl,-s -I"$K/tools/include/nolibc" -I"$UAPI" \
 	-include nolibc.h -o "$W/bootpatch" "$H/bootpatch.c"
 M=META-INF/com/google/android; mkdir -p "$W/$M"; cp "$H/update-binary" "$W/$M/"; echo "#MAGISK" > "$W/$M/updater-script"
 cp "$H/customize-patch.sh" "$W/customize.sh"; cp "$H/service.sh" "$H/anykernel.sh" "$W/"

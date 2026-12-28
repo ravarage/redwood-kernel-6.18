@@ -6,7 +6,7 @@ set -u
 H=$(cd "$(dirname "$0")" && pwd); K=$(realpath "$1"); O=$(realpath "$2"); mkdir -p "$3"; W=$(realpath "$3"); N=${4:-15}; IMG=${5:-$O/arch/arm64/boot/Image}
 M=900M; X=1; ! grep -qs "^CONFIG_K[AC]SAN=y" "$O/.config" || { M=2G; X=5; }	# a debug kernel needs more of both
 make -s -C "$K" O="$O" ARCH=arm64 LLVM=1 headers >/dev/null || exit 1
-clang --target=aarch64-linux-gnu -static -nostdlib -ffreestanding -fuse-ld=lld -O2 -fno-stack-protector -fno-builtin \
+clang --target=aarch64-linux-gnu -mno-outline-atomics -static -nostdlib -ffreestanding -fuse-ld=lld -O2 -fno-stack-protector -fno-builtin \
   -fno-asynchronous-unwind-tables -DSECS="$N" -I"$K/tools/include/nolibc" -I"$O/usr/include" -o "$W/init" "$H/init.c" || exit 1
 printf '%s\n' "dir /dev 0755 0 0" "nod /dev/console 0600 0 0 c 5 1" "file /init $W/init 0755 0 0" > "$W/list"
 "$O/usr/gen_init_cpio" "$W/list" > "$W/rd"
