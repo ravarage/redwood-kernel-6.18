@@ -58,18 +58,23 @@ with a copy in memory: `FS=ext4`, `f2fs`, `exfat` or `vfat`, `OPTS=` mount optio
 synced file is still there and right after the next mount. Same `FS=`, `OPTS=` and `MKFS=`; `ENC=1` encrypts the files, `FULL=1`
 keeps the disk nearly full, `UNDO=1` turns the checkpoints of F2FS off and on, as Android does at the first start after an update.
 `USERS=4` lets four processes write at once, `CHURN=1` reuses metadata blocks all the time, `CLEAN=1` is as above. `SLOW=1`
-answers some writes late and out of order, as a real disk does: a missing wait for a write shows only with it.
+answers some writes late and out of order, as a real disk does: a missing wait for a write shows only with it. `SYNCER=1` has
+somebody else sync the same files all the time. `FSCK=16` gives 16 of the disks to the fsck of the computer; use it for F2FS and
+ext4, as FAT and exFAT have no journal and always leave something for it.
+
+`tools/fs-race-test/` syncs one file from two tasks and looks whether each block was safe when `fdatasync()` returned.
 
 `tools/fs-tree-test/` makes, links, renames, swaps and deletes files and folders, also in folders that ignore case and are
 encrypted, and compares the names, link counts and attributes with a list; `CUT=1` looks at them after power cuts. What
-the last three share is in `tools/fs-lib.h` and `tools/fs-lib.sh`.
+the last four share is in `tools/fs-lib.h` and `tools/fs-lib.sh`.
 
 `tools/erofs-test/` reads compressed EROFS images behind dm-verity, as `/system` is, from several processes with little memory
 and compares every byte. `MKFS=` gives the options of mkfs.erofs; with `DAMAGE=1` a read of a damaged block must fail.
 
 `tools/fuzz-test/` fuzzes the system calls with syzkaller: `build.sh <work dir>` fetches and builds it (needs Go and an
 arm64 gcc), `run.sh` boots the debug kernel with KCOV added (`CONFIG_KCOV`, `KCOV_INSTRUMENT_ALL`,
-`KCOV_ENABLE_COMPARISONS`) and keeps the programs that reached new code.
+`KCOV_ENABLE_COMPARISONS`) and keeps the programs that reached new code. `DISK=f2fs` or `ext4` lets them work on
+such a file system.
 
 Mainline fixes: #170 has 790, each listed with its mainline hash in the commit that adds it. Take a fix only if the
 commit in its `Fixes:` line is in this tree, look for later fixes or a revert of it in mainline, and run

@@ -198,6 +198,7 @@ static void power_cut(void)
 		BAD("cut %d (%s): file %s/%s with %08x is lost%s\n", cuts, what, top[at].name, nm, in[n].data, in[n].kept ? " after fsync" : "");
 	}
 	if (umount("/cut")) BAD("umount %d\n", errno);
+	keep_disk();
 }
 
 static void op(void)

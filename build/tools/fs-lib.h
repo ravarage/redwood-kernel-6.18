@@ -15,6 +15,7 @@
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <sys/syscall.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -70,6 +71,26 @@ static int loop(int f)
 
 	mknod("/dev/loop0", S_IFBLK | 0600, makedev(7, 0)); d = open("/dev/loop0", O_RDWR); r = ioctl(d, LOOP_SET_FD, f); close(d);
 	return r;
+}
+
+/* FSCK=1: keep some of the disks as they are after a power cut and a mount on /dev/nvme0n1, for the fsck of the host. A random choice of all. */
+static void keep_disk(void)
+{
+	static int cuts, keep = -1; static char b[65536]; int from, to, slot = cuts++, ma = 0, mi = 0;
+
+	if (keep < 0) {
+		keep = arg("fsck", 0);
+		if (keep) { from = open("/sys/block/nvme0n1/dev", O_RDONLY); if (read(from, b, 20) > 0) sscanf(b, "%d:%d", &ma, &mi); close(from); mknod("/dev/keep", S_IFBLK | 0600, makedev(ma, mi)); }
+	}
+	if (slot >= keep && (slot = rnd(cuts)) >= keep) return;
+	from = open("/dev/loop0", O_RDONLY); to = open("/dev/keep", O_WRONLY);
+	for (off_t o = 0; o < SIZE; o += sizeof(b)) {
+		int r = pread(from, b, sizeof(b), o) == sizeof(b), empty = cuts <= keep && !b[0] && !memcmp(b, b + 1, sizeof(b) - 1);
+
+		if (r && !empty) r = pwrite(to, b, sizeof(b), (off_t)slot * SIZE + o) == sizeof(b);
+		if (!r) { say("keep_disk: errno %d\n", errno); break; }
+	}
+	fsync(to); close(to); close(from);
 }
 
 /* Give the file system of @dir the key, and @dir a policy with it, as every folder of /data on the phone has one. The key goes away with the mount. */

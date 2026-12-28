@@ -7,6 +7,7 @@
  */
 #include "../fs-lib.h"
 #include <sys/statfs.h>
+#include <linux/aio_abi.h>
 #include <linux/fs.h>
 #include <linux/fsverity.h>
 
@@ -22,7 +23,7 @@
 #define F2FS_IOC(n) _IO(0xf5, n)
 
 struct ver { uint32_t size; uint8_t d[CAP]; };
-struct file { int n, synced, verity; struct ver v[VERS]; char what[VERS][60]; };
+struct file { int n, synced, verity; uint32_t at, len /* of the last version are safe although other changes are not */; struct ver v[VERS]; char what[VERS][60]; };
 
 struct shared {
 	volatile int exp_lock, stop;
@@ -74,7 +75,7 @@ static struct ver *next_version(struct file *f, const char *fmt, ...)
 {
 	struct ver *o, *v; va_list a;
 
-	lock(&sh->exp_lock);
+	lock(&sh->exp_lock); f->len = 0;
 	o = &f->v[f->n - 1]; v = &f->v[f->n]; v->size = o->size; memcpy(v->d, o->d, CAP);
 	va_start(a, fmt); vsnprintf(f->what[f->n], 60, fmt, a); va_end(a);
 	return v;
@@ -85,7 +86,7 @@ static void is_safe(struct file *f)	/* only the last version may be found from n
 {
 	lock(&sh->exp_lock);
 	if (f->n > 1) { memmove(&f->v[0], &f->v[f->n - 1], sizeof(f->v[0])); memcpy(f->what[0], f->what[f->n - 1], 60); }
-	f->n = 1; f->synced = 1; sh->syncs++;
+	f->n = 1; f->synced = 1; f->len = 0; sh->syncs++;
 	unlock(&sh->exp_lock);
 }
 
@@ -127,6 +128,17 @@ static int undo_step(void)
 	if (!on) for (int i = 0; i < 6 * users; i++) is_safe(&sh->f[i]);
 	lock(&sh->exp_lock); sh->undo = on; sh->undos += on; unlock(&sh->exp_lock);
 	return 0;
+}
+
+static ssize_t aio_write(int fd, void *b, size_t n, off_t o, int flags)
+{
+	static aio_context_t ctx; struct iocb cb = { .aio_fildes = fd, .aio_lio_opcode = IOCB_CMD_PWRITE, .aio_buf = (uintptr_t)b, .aio_nbytes = n, .aio_offset = o, .aio_rw_flags = flags }, *p = &cb;
+	struct io_event e;
+
+	if (!ctx && syscall(__NR_io_setup, 1, &ctx)) return -1;
+	if (syscall(__NR_io_submit, ctx, 1, &p) != 1 || syscall(__NR_io_getevents, ctx, 1, 1, &e, 0) != 1) return -1;
+	if (e.res < 0) errno = -e.res;
+	return e.res;
 }
 
 static void user(int me)
@@ -207,18 +219,18 @@ static void user(int me)
 		}
 		case 9: sync_file_range(fd, 0, 0, SYNC_FILE_RANGE_WRITE); break;	/* writes without a flush */
 		case 10: if (rnd(4)) break; sync(); for (int j = 6 * me; j < 6 * me + 6; j++) is_safe(&sh->f[j]); break;
-		case 12 ... 15: {	/* past the page cache, and writes that are safe when they return: those only if nothing else is left to sync */
-			static uint8_t big[CAP + 4096]; uint8_t *a = (void *)(((uintptr_t)big + 4095) & ~4095ul); int dio = k < 14, safe = k > 12 && f->n == 1 && !renamed[i], g;
+		case 12 ... 15: {	/* past the page cache, with io_submit() too, and writes that are safe when they return: at least what they wrote */
+			static uint8_t big[CAP + 4096]; uint8_t *a = (void *)(((uintptr_t)big + 4095) & ~4095ul); int dio = k < 14, aio = dio && rnd(2), safe = k > 12, g;
 			struct iovec io = { b, n };
 
 			if (dio) { o &= ~4095u; n = (n + 4095) & ~4095u; if (o + n > cap) n = (cap - o) & ~4095u; io = (struct iovec){ a, n }; }
 			if (!n) break;
 			if (dio) for (uint32_t j = 0; j < n; j++) a[j] = 1 + rnd(255);
 			g = open(p, O_RDWR | (dio ? O_DIRECT : 0)); if (g < 0) { if (errno == EINVAL) break; BAD("open %s: %d\n", p, errno); return; }
-			v = next_version(f, "%s%swrite %u+%u (size %u)", dio ? "direct " : "", safe ? "synced " : "", o, n, size);
+			v = next_version(f, "%s%s%swrite %u+%u (size %u)", aio ? "async " : "", dio ? "direct " : "", safe ? "synced " : "", o, n, size);
 			memcpy(v->d + o, io.iov_base, n); if (o + n > v->size) v->size = o + n; ready(f);
-			r = pwritev2(g, &io, 1, o, safe ? RWF_DSYNC : 0) != n;
-			if (safe && !r) is_safe(f);
+			r = (aio ? aio_write(g, a, n, o, safe ? RWF_DSYNC : 0) : pwritev2(g, &io, 1, o, safe ? RWF_DSYNC : 0)) != n;
+			if (safe && !r && !renamed[i]) { if (f->n == 2) is_safe(f); else { lock(&sh->exp_lock); f->at = o; f->len = n; unlock(&sh->exp_lock); } }
 			close(g);
 			break;
 		}
@@ -278,6 +290,10 @@ static void power_cut(int nr)
 			}
 			goto tell;
 		}
+		if (f->len && ((uint64_t)l < f->at + f->len || memcmp(got + f->at, f->v[n - 1].d + f->at, f->len))) {
+			for (at = f->at; at < l && got[at] == f->v[n - 1].d[at]; at++) ;
+			BAD("cut %d: %s (size %ld): byte %u is not what the synced write %u+%u wrote\n", nr, p, (long)st.st_size, at, f->at, f->len); goto tell;
+		}
 		/* its index can reach the disk before its data while fsync runs, except in strict mode */
 		if (n > 1 && !strcmp(fs, "f2fs") && (slow || (how > 2 && !strstr(opts, "strict")))) continue;
 		if (n > 1 && strstr(opts, "data=writeback")) continue;	/* that is what this mode gives up */
@@ -298,11 +314,24 @@ tell:
 	close(r);
 out:
 	if (umount("/cut")) BAD("umount %d\n", errno);
+	keep_disk();
+}
+
+/* syncer=1: somebody else syncs the same files all the time, which must not make the fsync() of their writer believe that nothing is left */
+static void syncer(void)
+{
+	while (!sh->stop) {
+		char p[32]; int fd;
+
+		snprintf(p, 32, "/mnt/e/f%d", rnd(6 * users)); fd = open(p, O_RDONLY); if (fd < 0) continue;
+		for (int i = rnd(20); i; i--) rnd(2) ? fsync(fd) : fdatasync(fd);
+		close(fd);
+	}
 }
 
 int main(void)
 {
-	int fd, cuts = 0, pu[FILES / 6], pf = 0, pc = 0, pl = 0, st; unsigned long sd; time_t end;
+	int fd, cuts = 0, pu[FILES / 6], pf = 0, pc = 0, ps = 0, pl = 0, st; unsigned long sd; time_t end;
 
 	start(); enc = arg("enc", 0); full = arg("full", 0); undo = arg("undo", 0); users = undo ? 1 : arg("users", 1); sd = arg("seed", 1);
 	sh = mem(sizeof(*sh)); snap = mem(sizeof(*sh));
@@ -324,10 +353,11 @@ int main(void)
 	if (full && !(pf = fork())) { seed(sd + 77); filler(); exit(0); }
 	pl = cleaner("/mnt/e", 6 * users);
 	if (arg("churn", 0) && !(pc = fork())) { seed(sd + 99); churn(); exit(0); }
+	if (arg("syncer", 0) && !(ps = fork())) { seed(sd + 111); syncer(); exit(0); }
 	for (int i = 0; i < users; i++) if (!(pu[i] = fork())) { seed(sd + 1000 * i); user(i); exit(0); }
 	seed(sd + 1000003);
 	for (end = time(0) + arg("secs", 60); time(0) < end && sh->bad < 5; cuts++) { usleep(rnd(rnd(2) ? 30000 : 600000)); power_cut(cuts); }
-	sh->stop = 1; for (int i = 0; i < users; i++) waitpid(pu[i], &st, 0); if (pf) waitpid(pf, &st, 0); if (pc) waitpid(pc, &st, 0); if (pl) { cl->stop = 1; waitpid(pl, &st, 0); }
+	sh->stop = 1; for (int i = 0; i < users; i++) waitpid(pu[i], &st, 0); if (pf) waitpid(pf, &st, 0); if (pc) waitpid(pc, &st, 0); if (ps) waitpid(ps, &st, 0); if (pl) { cl->stop = 1; waitpid(pl, &st, 0); }
 	if (umount("/mnt")) BAD("last umount %d\n", errno);
 	if (dk->bad) BAD("the disk got a request it does not know\n");
 out:
