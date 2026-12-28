@@ -124,3 +124,14 @@
  func (ctx *Context) Next() *queue.Request {
  	if *flagGlob != "" {
  		idx := int(ctx.resultIndex.Add(1) - 1)
+--- a/pkg/mgrconfig/load.go
++++ b/pkg/mgrconfig/load.go
+@@ -577,7 +577,7 @@ func ParseNoMutateSyscalls(target *prog.Target, syscalls []string) (map[int]bool
+ }
+ 
+ func MatchSyscall(name, pattern string) bool {
+-	if pattern == name || strings.HasPrefix(name, pattern+"$") {
++	if pattern == name || pattern == name+"$" || strings.HasPrefix(name, pattern+"$") {
+ 		return true
+ 	}
+ 	if len(pattern) > 1 && pattern[len(pattern)-1] == '*' &&

@@ -55,6 +55,19 @@ static void nodes(const char *dir, mode_t type)
 	}
 }
 
+/* The programs work in /tmp: on the disk, if there is one */
+static void mount_disk(void)
+{
+	int i;
+
+	for (i = 0; i < 50 && access("/sys/block/nvme0n1", F_OK); i++)
+		usleep(100000);
+	nodes("/sys/dev/block", S_IFBLK);
+	if (mount("/dev/nvme0n1", "/tmp", "f2fs", 0, 0) && mount("/dev/nvme0n1", "/tmp", "ext4", 0, 0))
+		perror("disk");
+	chmod("/tmp", 0777);
+}
+
 int main(void)
 {
 	char *argv[32], line[2048], *p;
@@ -70,6 +83,8 @@ int main(void)
 	mkdir("/dev/pts", 0755); mkdir("/dev/shm", 0777);
 	mount("devpts", "/dev/pts", "devpts", 0, 0);
 	mount("tmp", "/tmp", "tmpfs", 0, 0);
+	if (getenv("disk"))
+		mount_disk();
 	mount("debugfs", "/sys/kernel/debug", "debugfs", 0, 0);
 	mount("tracefs", "/sys/kernel/tracing", "tracefs", 0, 0);
 	mount("cgroup", "/sys/fs/cgroup", "cgroup2", 0, 0);
