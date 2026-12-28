@@ -1941,7 +1941,8 @@ static int uvc_ctrl_clear_handle(struct uvc_control *ctrl)
 }
 
 void uvc_ctrl_status_event(struct uvc_video_chain *chain,
-			   struct uvc_control *ctrl, const u8 *data)
+			   struct uvc_control *ctrl, const u8 *data,
+			   size_t size)
 {
 	struct uvc_control_mapping *mapping;
 	struct uvc_fh *handle;
@@ -1961,6 +1962,9 @@ void uvc_ctrl_status_event(struct uvc_video_chain *chain,
 
 		if (uvc_ctrl_mapping_is_compound(mapping))
 			value = 0;
+		else if (DIV_ROUND_UP(mapping->offset + mapping->size, 8) >
+			 size)
+			continue;
 		else
 			value = uvc_mapping_get_s32(mapping, UVC_GET_CUR, data);
 
@@ -1990,7 +1994,7 @@ static void uvc_ctrl_status_event_work(struct work_struct *work)
 	struct uvc_ctrl_work *w = &dev->async_ctrl;
 	int ret;
 
-	uvc_ctrl_status_event(w->chain, w->ctrl, w->data);
+	uvc_ctrl_status_event(w->chain, w->ctrl, w->data, w->size);
 
 	/* The barrier is needed to synchronize with uvc_status_stop(). */
 	if (smp_load_acquire(&dev->flush_status))
@@ -2005,7 +2009,8 @@ static void uvc_ctrl_status_event_work(struct work_struct *work)
 }
 
 bool uvc_ctrl_status_event_async(struct urb *urb, struct uvc_video_chain *chain,
-				 struct uvc_control *ctrl, const u8 *data)
+				 struct uvc_control *ctrl, const u8 *data,
+				 size_t size)
 {
 	struct uvc_device *dev = chain->dev;
 	struct uvc_ctrl_work *w = &dev->async_ctrl;
@@ -2017,6 +2022,7 @@ bool uvc_ctrl_status_event_async(struct urb *urb, struct uvc_video_chain *chain,
 	w->urb = urb;
 	w->chain = chain;
 	w->ctrl = ctrl;
+	w->size = size;
 
 	schedule_work(&w->work);
 

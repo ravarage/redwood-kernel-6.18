@@ -1247,11 +1247,14 @@ static int uvc_parse_control(struct uvc_device *dev)
 	 */
 
 	while (buflen > 2) {
-		if (uvc_parse_vendor_control(dev, buffer, buflen) ||
+		if (buflen < buffer[0] || buffer[0] < 3)
+			return -EINVAL;
+
+		if (uvc_parse_vendor_control(dev, buffer, buffer[0]) ||
 		    buffer[1] != USB_DT_CS_INTERFACE)
 			goto next_descriptor;
 
-		ret = uvc_parse_standard_control(dev, buffer, buflen);
+		ret = uvc_parse_standard_control(dev, buffer, buffer[0]);
 		if (ret < 0)
 			return ret;
 
@@ -1301,7 +1304,7 @@ static void uvc_gpio_event(struct uvc_device *dev)
 
 	/* GPIO entities are always on the first chain. */
 	chain = list_first_entry(&dev->chains, struct uvc_video_chain, list);
-	uvc_ctrl_status_event(chain, unit->controls, &new_val);
+	uvc_ctrl_status_event(chain, unit->controls, &new_val, sizeof(new_val));
 }
 
 static int uvc_gpio_get_cur(struct uvc_device *dev, struct uvc_entity *entity,
@@ -1972,7 +1975,6 @@ static void uvc_delete(struct kref *kref)
 		struct uvc_streaming *streaming;
 
 		streaming = list_entry(p, struct uvc_streaming, list);
-		usb_driver_release_interface(&uvc_driver, streaming->intf);
 		uvc_stream_delete(streaming);
 	}
 
@@ -1988,9 +1990,9 @@ static void uvc_release(struct video_device *vdev)
 }
 
 /*
- * Unregister the video devices.
+ * Unregister the device and release the streaming interfaces.
  */
-static void uvc_unregister_video(struct uvc_device *dev)
+static void uvc_unregister_device(struct uvc_device *dev)
 {
 	struct uvc_streaming *stream;
 
@@ -2020,6 +2022,14 @@ static void uvc_unregister_video(struct uvc_device *dev)
 	if (media_devnode_is_registered(dev->mdev.devnode))
 		media_device_unregister(&dev->mdev);
 #endif
+
+	/*
+	 * Release the streaming interfaces here, not in uvc_delete(): after a
+	 * USB reset, a new uvc_device may already have claimed the same
+	 * interfaces.
+	 */
+	list_for_each_entry(stream, &dev->streams, list)
+		usb_driver_release_interface(&uvc_driver, stream->intf);
 }
 
 int uvc_register_video_device(struct uvc_device *dev,
@@ -2351,7 +2361,7 @@ static int uvc_probe(struct usb_interface *intf,
 	return 0;
 
 error:
-	uvc_unregister_video(dev);
+	uvc_unregister_device(dev);
 	kref_put(&dev->ref, uvc_delete);
 	return ret;
 }
@@ -2370,7 +2380,7 @@ static void uvc_disconnect(struct usb_interface *intf)
 	    UVC_SC_VIDEOSTREAMING)
 		return;
 
-	uvc_unregister_video(dev);
+	uvc_unregister_device(dev);
 	kref_put(&dev->ref, uvc_delete);
 }
 
