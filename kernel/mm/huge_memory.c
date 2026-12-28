@@ -1822,11 +1822,13 @@ int copy_huge_pmd(struct mm_struct *dst_mm, struct mm_struct *src_mm,
 		dst_ptl = pmd_lock(dst_mm, dst_pmd);
 		src_ptl = pmd_lockptr(src_mm, src_pmd);
 		spin_lock_nested(src_ptl, SINGLE_DEPTH_NESTING);
+		/* unmap_mapping_range() may have zapped it before the lock */
+		ret = -EAGAIN;
+		pmd = *src_pmd;
+		if (unlikely(!pmd_present(pmd) || !pmd_special(pmd)))
+			goto out_unlock;
 		/*
-		 * No need to recheck the pmd, it can't change with write
-		 * mmap lock held here.
-		 *
-		 * Meanwhile, making sure it's not a CoW VMA with writable
+		 * Making sure it's not a CoW VMA with writable
 		 * mapping, otherwise it means either the anon page wrongly
 		 * applied special bit, or we made the PRIVATE mapping be
 		 * able to wrongly write to the backend MMIO.
