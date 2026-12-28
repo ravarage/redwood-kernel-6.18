@@ -1310,7 +1310,7 @@ static int __cgroup_bpf_query(struct cgroup *cgrp, const union bpf_attr *attr,
 	enum cgroup_bpf_attach_type from_atype, to_atype;
 	enum cgroup_bpf_attach_type atype;
 	struct bpf_prog_array *effective;
-	int cnt, ret = 0, i;
+	int cnt, err, ret = 0, i;
 	int total_cnt = 0;
 	u64 revision = 0;
 	u32 flags;
@@ -1377,7 +1377,9 @@ static int __cgroup_bpf_query(struct cgroup *cgrp, const union bpf_attr *attr,
 			effective = rcu_dereference_protected(cgrp->bpf.effective[atype],
 							      lockdep_is_held(&cgroup_mutex));
 			cnt = min_t(int, bpf_prog_array_length(effective), total_cnt);
-			ret = bpf_prog_array_copy_to_user(effective, prog_ids, cnt);
+			err = bpf_prog_array_copy_to_user(effective, prog_ids, cnt);
+			if (err && err != -ENOSPC)
+				return err;
 		} else {
 			struct hlist_head *progs;
 			struct bpf_prog_list *pl;
