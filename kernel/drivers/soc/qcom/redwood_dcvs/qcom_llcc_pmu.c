@@ -178,13 +178,11 @@ static unsigned long read_cnt(int cpu)
 
 static int qcom_llcc_event_init(struct perf_event *event)
 {
-	u64 config = event->attr.config;
-
-	if (config == LLCC_RD_EV) {
-		event->hw.config_base = event->attr.config;
-		return 0;
-	} else
+	if (event->attr.type != event->pmu->type || event->attr.config != LLCC_RD_EV)
 		return -ENOENT;
+
+	event->hw.config_base = event->attr.config;
+	return 0;
 }
 
 static void qcom_llcc_event_read(struct perf_event *event)
@@ -292,6 +290,7 @@ static void qcom_llcc_event_del(struct perf_event *event, int flags)
 static int qcom_llcc_pmu_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
+	struct llcc_pmu *pmu;
 	struct resource *res;
 	int pcpu, ret, len;
 	uint32_t cpu;
@@ -305,18 +304,17 @@ static int qcom_llcc_pmu_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "Only one LLCC PMU allowed!\n");
 		return -ENODEV;
 	}
-	llccpmu = devm_kzalloc(&pdev->dev, sizeof(struct llcc_pmu), GFP_KERNEL);
-	if (!llccpmu)
+	pmu = devm_kzalloc(&pdev->dev, sizeof(*pmu), GFP_KERNEL);
+	if (!pmu)
 		return -ENOMEM;
 
-	llccpmu->ver = (enum llcc_pmu_version)
-			of_device_get_match_data(&pdev->dev);
-	if (!llccpmu->ver) {
+	pmu->ver = (enum llcc_pmu_version)of_device_get_match_data(&pdev->dev);
+	if (!pmu->ver) {
 		pr_err("Unknown device type!\n");
 		return -ENODEV;
 	}
 
-	llccpmu->pmu = (struct pmu) {
+	pmu->pmu = (struct pmu) {
 		.task_ctx_nr = perf_invalid_context,
 		.type		= 0,
 		.event_init	= qcom_llcc_event_init,
@@ -328,11 +326,11 @@ static int qcom_llcc_pmu_probe(struct platform_device *pdev)
 	};
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "lagg-base");
-	llccpmu->lagg_base = devm_ioremap_resource(&pdev->dev, res);
-	if (IS_ERR(llccpmu->lagg_base)) {
+	pmu->lagg_base = devm_ioremap_resource(&pdev->dev, res);
+	if (IS_ERR(pmu->lagg_base)) {
 		dev_err(&pdev->dev, "Can't map PMU lagg base: @%pa\n",
 			&res->start);
-		return PTR_ERR(llccpmu->lagg_base);
+		return PTR_ERR(pmu->lagg_base);
 	}
 
 	raw_spin_lock_init(&counter_lock);
@@ -362,14 +360,16 @@ static int qcom_llcc_pmu_probe(struct platform_device *pdev)
 	}
 
 	/* Registered last: an event uses the index table as soon as it exists */
-	ret = perf_pmu_register(&llccpmu->pmu, "llcc-pmu", -1);
+	llccpmu = pmu;
+	ret = perf_pmu_register(&pmu->pmu, "llcc-pmu", -1);
 	if (ret < 0) {
+		llccpmu = NULL;
 		dev_err(&pdev->dev, "Failed to register LLCC PMU (%d)\n", ret);
 		goto out;
 	}
 
 	dev_info(&pdev->dev, "Registered llcc_pmu, type: %d\n",
-		 llccpmu->pmu.type);
+		 pmu->pmu.type);
 
 out:
 	kfree(idx_tbl);

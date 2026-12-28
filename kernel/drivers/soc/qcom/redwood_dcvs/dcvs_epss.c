@@ -148,10 +148,11 @@ static int commit_epss_l3_percpu(struct dcvs_path *path,
 static int init_epss_data(struct device *dev)
 {
 	int idx, ret = 0;
+	struct epss_dev_data *data;
 	struct resource res;
 
-	epss_data = devm_kzalloc(dev, sizeof(*epss_data), GFP_KERNEL);
-	if (!epss_data)
+	data = devm_kzalloc(dev, sizeof(*data), GFP_KERNEL);
+	if (!data)
 		return -ENOMEM;
 
 	idx = of_property_match_string(dev->parent->of_node, "reg-names",
@@ -167,15 +168,14 @@ static int init_epss_data(struct device *dev)
 		return ret;
 	}
 
-	epss_data->l3_base = devm_ioremap(dev->parent, res.start,
-							resource_size(&res));
-	if (!epss_data->l3_base) {
+	data->l3_base = devm_ioremap(dev->parent, res.start, resource_size(&res));
+	if (!data->l3_base) {
 		dev_err(dev, "Unable to map l3-base!\n");
 		return -ENOMEM;
 	}
 
-	return ret;
-
+	epss_data = data;
+	return 0;
 }
 
 static int populate_shared_offset(struct device *dev, u32 *offset)

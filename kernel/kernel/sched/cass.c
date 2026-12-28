@@ -6,6 +6,8 @@
  * cass_fits_cpu() replace helpers that do not exist here.
  */
 
+#include <linux/cpufreq.h>
+
 /**
  * DOC: Capacity Aware Superset Scheduler (CASS) description
  *
@@ -39,8 +41,6 @@ struct cass_cpu_cand {
 	unsigned long hard_util;
 	unsigned long util;
 };
-
-#include <linux/cpufreq.h>
 
 /* Idle, or only SCHED_IDLE tasks queued (unless @p is SCHED_IDLE) */
 static __always_inline int cass_choose_idle_cpu(int cpu, struct task_struct *p)
