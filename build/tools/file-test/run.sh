@@ -1,6 +1,6 @@
 #!/bin/bash
 # run.sh <kernel source> <out dir of the build> <work dir> [seconds] [other Image]
-# Punched holes, direct I/O, loop device, inotify, guard page and descriptor checks in QEMU (see init.c). Good: "bad=0 died=0 fixes=4/4" and no kernel warning.
+# Punched holes, direct I/O, loop device, inotify, guard page, descriptor and folder listing checks in QEMU (see init.c). Good: "bad=0 died=0 fixes=5/5" and no kernel warning.
 set -u
 H=$(cd "$(dirname "$0")" && pwd); K=$(realpath "$1"); O=$(realpath "$2"); mkdir -p "$3"; W=$(realpath "$3"); N=${4:-30}; IMG=${5:-$O/arch/arm64/boot/Image}
 M=900M; X=1; ! grep -qs "^CONFIG_K[AC]SAN=y" "$O/.config" || { M=2G; X=8; }	# a debug kernel needs more of both
@@ -13,4 +13,4 @@ timeout -k 2 $(((N * 2 + 60) * X)) qemu-system-aarch64 -M virt,gic-version=3 -cp
   -initrd "$W/rd" -append "console=ttyAMA0 rdinit=/init loglevel=8 printk.devkmsg=on panic=-1 kasan_multi_shot" > "$W/log" 2>&1
 grep -aoE "FT .*" "$W/log" | tr -d '\r'
 E1=$(grep -aE "BUG:|BUG at|Oops|WARNING:|Unable to handle|Bad page|blocked for|detected stall|self-detected|Kernel panic" "$W/log"); [ -z "$E1" ] || { echo "$E1" | head; exit 1; }
-grep -qaE "FT END bad=0 died=0 fixes=4/4" "$W/log"
+grep -qaE "FT END bad=0 died=0 fixes=5/5" "$W/log"

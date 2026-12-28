@@ -74,10 +74,63 @@ static void ranges(void){ enum { N=1000 }; static c8 is[N]; u x=8817264546332525
 		for(int j=100;j<N;j++) if((syscall(__NR_fcntl,j,F_GETFD,0)>=0)!=is[j]) bad("close_range left the wrong one",j,is[j]); }
 	syscall(__NR_close_range,100,~0U,0); close(z); }
 
+/* Lists a folder of tmpfs one entry at a time while others are renamed, exchanged and deleted: a file nobody touches is there once. */
+static void listing(void)
+{
+	char f[32], g[32], d[24];
+	int wrong = 0, round, i, fd, n;
+	u x = 88172645463325252UL;
+
+	mkdir("/t/l", 0755);
+	for (round = 0; round < 400; round++) {
+		int seen[16] = { 0 };
+
+		/* k0 to k15 stay, m0 to m15 are changed, made in a random order */
+		for (i = 0; i < 64; i++) {
+			x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+			snprintf(f, sizeof(f), "/t/l/%c%d", x & 16 ? 'k' : 'm', (int)(x & 15));
+			close(open(f, O_CREAT | O_RDWR, 0600));
+		}
+		for (i = 0; i < 16; i++) {
+			snprintf(f, sizeof(f), "/t/l/k%d", i);
+			close(open(f, O_CREAT | O_RDWR, 0600));
+		}
+		fd = open("/t/l", O_RDONLY | O_DIRECTORY);
+		/* a buffer of 24 bytes has room for one short name */
+		for (n = 0; n < 500 && syscall(__NR_getdents64, fd, d, sizeof(d)) > 0; n++) {
+			if (d[19] == 'k')
+				seen[atoi(d + 20) & 15]++;
+			x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+			snprintf(f, sizeof(f), "/t/l/m%d", (int)(x & 15));
+			snprintf(g, sizeof(g), "/t/l/m%d", (int)(x >> 4 & 15));
+			if (d[19] == 'm' && x & 256)
+				snprintf(f, sizeof(f), "/t/l/%s", d + 19);
+			if (x >> 9 & 1)
+				unlink(f);
+			else
+				syscall(__NR_renameat2, AT_FDCWD, f, AT_FDCWD, g, x >> 10 & 1 ? 2 : 0);
+		}
+		for (i = 0; i < 16; i++)
+			wrong += seen[i] != 1;
+		if (n >= 500)
+			bad("listing without an end", round, n);
+		lseek(fd, 0x80000000UL, SEEK_SET);
+		if (syscall(__NR_getdents64, fd, d, sizeof(d)) > 0)
+			bad("entry behind the end", round, 0);
+		close(fd);
+		for (i = 0; i < 32; i++) {
+			snprintf(f, sizeof(f), "/t/l/%c%d", i & 16 ? 'k' : 'm', i & 15);
+			unlink(f);
+		}
+	}
+	say("FT files missing or twice in a listing: %d of %d\n", wrong, 400 * 16);
+	fix("listing of tmpfs", !wrong);
+}
+
 int main(void){ mkdir("/proc",0755); mkdir("/dev",0755); mkdir("/t",0755); mount("proc","/proc","proc",0,0); mount("dev","/dev","devtmpfs",0,0); mknod("/dev/kmsg",S_IFCHR|0600,makedev(1,11)); mknod("/dev/zero",S_IFCHR|0600,makedev(1,5)); k=open("/dev/kmsg",O_WRONLY);
 	sh=mmap(0,PG,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0); if(mount("t","/t","tmpfs",0,"huge=always")) bad("tmpfs",errno,0);
-	pins(); loop_short(); inot(); guard_test(); ranges(); long th=vmstat("thp_file_alloc ");
+	pins(); loop_short(); inot(); guard_test(); ranges(); listing(); long th=vmstat("thp_file_alloc ");
 	int n=0,pid[9]; for(u i=0;i<3;i++) if(!(pid[n++]=fork())) punch(i); for(u i=0;i<2;i++) if(!(pid[n++]=fork())) noise(i); if(!(pid[n++]=fork())) compact(0); if(!(pid[n++]=fork())) reopen();
 	for(int i=0;i<SECS;i++) sleep(1); sh[1]=1; int died=0; for(int i=0;i<n;i++){ int st=1,t=0; while(waitpid(pid[i],&st,WNOHANG)<=0&&t++<150) msleep(100); if(t>=150){ say("FT stuck %d\n",i); died++; } else if(st){ say("FT died %d status %x\n",i,st); died++; } }
 	th=vmstat("thp_file_alloc ")-th; say("FT holes checked %lu, huge pages %ld, noise rounds %lu, racing reads %lu\n",sh[2],th,sh[3],sh[4]); if(!sh[2]||!th||!sh[3]||!sh[4]) bad("no work",th,0);
-	say("FT END bad=%lu died=%d fixes=%d/4\n",sh[0],died,fixes); msleep(300); reboot(LINUX_REBOOT_CMD_POWER_OFF); return 0; }
+	say("FT END bad=%lu died=%d fixes=%d/5\n",sh[0],died,fixes); msleep(300); reboot(LINUX_REBOOT_CMD_POWER_OFF); return 0; }
