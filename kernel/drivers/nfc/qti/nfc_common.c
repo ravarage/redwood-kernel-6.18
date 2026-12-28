@@ -241,11 +241,11 @@ void nfc_misc_remove(struct nfc_dev *nfc_dev, int count)
 {
 	pr_debug("%s: entry\n", __func__);
 
-	kfree(nfc_dev->kbuf);
 	device_destroy(nfc_dev->nfc_class, nfc_dev->devno);
 	cdev_del(&nfc_dev->c_dev);
 	class_destroy(nfc_dev->nfc_class);
 	unregister_chrdev_region(nfc_dev->devno, count);
+	kfree(nfc_dev->kbuf);
 }
 
 int nfc_misc_probe(struct nfc_dev *nfc_dev,
