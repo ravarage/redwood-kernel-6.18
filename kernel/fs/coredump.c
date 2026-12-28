@@ -880,6 +880,7 @@ static bool coredump_file(struct core_name *cn, struct coredump_params *cprm,
 	struct inode *inode;
 	struct file *file __free(fput) = NULL;
 	int open_flags = O_CREAT | O_WRONLY | O_NOFOLLOW | O_LARGEFILE | O_EXCL;
+	int err;
 
 	if (cprm->limit < binfmt->min_coredump)
 		return false;
@@ -961,7 +962,10 @@ static bool coredump_file(struct core_name *cn, struct coredump_params *cprm,
 	}
 	if (!(file->f_mode & FMODE_CAN_WRITE))
 		return false;
-	if (do_truncate(idmap, file->f_path.dentry, 0, 0, file))
+	sb_start_write(inode->i_sb);
+	err = do_truncate(idmap, file->f_path.dentry, 0, 0, file);
+	sb_end_write(inode->i_sb);
+	if (err)
 		return false;
 
 	cprm->file = no_free_ptr(file);
