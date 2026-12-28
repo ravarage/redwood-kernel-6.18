@@ -159,6 +159,14 @@ int ext4_sync_file(struct file *file, loff_t start, loff_t end, int datasync)
 	if (ext4_has_inline_data(inode))
 		start = 0;
 
+	/*
+	 * Behind the size on disk nobody finds the range. Writeback of the end of
+	 * the file, which is still to come then, updates that size.
+	 */
+	if (end >= READ_ONCE(EXT4_I(inode)->i_disksize) &&
+	    i_size_read(inode) > READ_ONCE(EXT4_I(inode)->i_disksize))
+		end = LLONG_MAX;
+
 	if (!EXT4_SB(inode->i_sb)->s_journal) {
 		ret = ext4_fsync_nojournal(file, start, end, datasync,
 					   &needs_barrier);
