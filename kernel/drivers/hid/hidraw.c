@@ -40,7 +40,7 @@ static DECLARE_RWSEM(minors_rwsem);
 
 static inline bool hidraw_is_revoked(struct hidraw_list *list)
 {
-	return list->revoked;
+	return READ_ONCE(list->revoked);
 }
 
 static ssize_t hidraw_read(struct file *file, char __user *buffer, size_t count, loff_t *ppos)
@@ -66,6 +66,10 @@ static ssize_t hidraw_read(struct file *file, char __user *buffer, size_t count,
 					ret = -ERESTARTSYS;
 					break;
 				}
+				if (hidraw_is_revoked(list)) {
+					ret = -ENODEV;
+					break;
+				}
 				if (!list->hidraw->exist) {
 					ret = -EIO;
 					break;
@@ -88,6 +92,12 @@ static ssize_t hidraw_read(struct file *file, char __user *buffer, size_t count,
 
 		if (ret)
 			goto out;
+
+		/* May have been revoked while sleeping, with a report queued. */
+		if (hidraw_is_revoked(list)) {
+			ret = -ENODEV;
+			goto out;
+		}
 
 		len = list->buffer[list->tail].len > count ?
 			count : list->buffer[list->tail].len;
@@ -395,7 +405,16 @@ static int hidraw_release(struct inode * inode, struct file * file)
 
 static int hidraw_revoke(struct hidraw_list *list)
 {
-	list->revoked = true;
+	/*
+	 * Don't take read_mutex here: a reader holds it across copy_to_user(),
+	 * which userspace can stall indefinitely, and we run under minors_rwsem.
+	 * Readers check the flag under read_mutex before dequeuing each report,
+	 * so only a report already being copied out can still be returned.
+	 */
+	WRITE_ONCE(list->revoked, true);
+
+	/* kick readers and pollers sleeping on this device */
+	wake_up_interruptible_all(&list->hidraw->wait);
 
 	return 0;
 }
