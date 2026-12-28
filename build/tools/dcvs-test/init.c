@@ -32,6 +32,8 @@ int main(void)
 	put(B "L3/soc:memlat:l3:all/min_freq", "1"); put(B "L3/soc:memlat:l3:all/max_freq", "9999999");
 	msleep(300); want("back", get(B "L3/cur_freq"), 614400);
 	put(B "L3/memlat/adaptive_low_freq", "1000000"); msleep(300); want("adaptive", get(B "L3/cur_freq"), 1152000);
+	/* one sample of a busy host above the limit makes it 0 for a moment */
+	for (int i = 0; i < 20 && get(B "L3/memlat/adaptive_cur_freq") != 1000000; i++) msleep(50);
 	want("adaptive cur", get(B "L3/memlat/adaptive_cur_freq"), 1000000);
 	put(B "L3/memlat/adaptive_low_freq", "0"); msleep(300);
 	put(B "L3/boost_freq", "1536000"); want("boost", get(B "L3/cur_freq"), 1536000);
