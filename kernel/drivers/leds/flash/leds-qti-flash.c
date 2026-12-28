@@ -551,17 +551,12 @@ static int __qti_flash_led_brightness_set(struct led_classdev *led_cdev,
 	if (current_ma < min_current_ma)
 		current_ma = min_current_ma;
 
-	fnode->updated_ires_idx = fnode->ires_idx;
-	fnode->ires_ua = fnode->default_ires_ua;
-
+	/* The register and the current code must use the same resolution */
 	current_ma = min(current_ma, fnode->max_current);
-	if (current_ma > flash_led_max_ires_values[fnode->ires_idx]) {
-		if (current_ma > IRES_5P0_MAX_CURR_MA)
-			fnode->ires_ua = IRES_12P5_UA;
-		else
-			fnode->ires_ua = IRES_5P0_UA;
-		fnode->ires_idx = get_ires_idx(fnode->ires_ua);
-	}
+	fnode->ires_ua = fnode->default_ires_ua;
+	if (current_ma > flash_led_max_ires_values[fnode->ires_idx])
+		fnode->ires_ua = IRES_12P5_UA;
+	fnode->updated_ires_idx = get_ires_idx(fnode->ires_ua);
 
 	fnode->current_ma = current_ma;
 	led_cdev->brightness = current_ma;
@@ -866,7 +861,8 @@ static struct led_classdev *trigger_to_lcdev(struct led_trigger *trig)
 
 	rcu_read_lock();
 	list_for_each_entry_rcu(led_cdev, &trig->led_cdevs, trig_list) {
-		if (!strcmp(led_cdev->default_trigger, trig->name)) {
+		if (led_cdev->default_trigger &&
+		    !strcmp(led_cdev->default_trigger, trig->name)) {
 			rcu_read_unlock();
 			return led_cdev;
 		}
@@ -1574,9 +1570,9 @@ static int register_switch_device(struct qti_flash_led *led,
 	return 0;
 
 sysfs_fail:
-	while (i >= 0)
+	while (--i >= 0)
 		sysfs_remove_file(&snode->cdev.dev->kobj,
-			&qti_flash_led_attrs[i--].attr);
+			&qti_flash_led_attrs[i].attr);
 	return rc;
 }
 
