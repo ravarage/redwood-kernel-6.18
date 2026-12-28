@@ -814,12 +814,16 @@ static int input_playback(struct input_dev *dev, int effect_id, int val)
 		aw_err("ram init failed, not allow to play!");
 		return -ERANGE;
 	}
-	if (val > 0) {
-		aw_haptic->state = 1;
-	} else {
+	if (val <= 0) {
 		queue_work(aw_haptic->work_queue, &aw_haptic->stop_work);
 		return 0;
 	}
+
+	/* The end of the previous effect must not stop the new one */
+	hrtimer_try_to_cancel(&aw_haptic->timer);
+	cancel_work(&aw_haptic->vibrator_work);
+	cancel_work(&aw_haptic->stop_work);
+	aw_haptic->state = 1;
 	switch (aw_haptic->activate_mode) {
 	case AW_RAM_MODE:
 		queue_work(aw_haptic->work_queue, &aw_haptic->input_vib_work);
@@ -832,6 +836,7 @@ static int input_playback(struct input_dev *dev, int effect_id, int val)
 		break;
 	default:
 		aw_err("Unsupported mode: %d", aw_haptic->activate_mode);
+		queue_work(aw_haptic->work_queue, &aw_haptic->stop_work);
 		break;
 	}
 
