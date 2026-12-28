@@ -88,7 +88,7 @@ static void daemon(int id, int max)
 		if ((r = whole(f, b[have], sizeof(*m), 0))) break;
 		__sync_fetch_and_add(&n[REQS], 1);
 		if (m->len > 2 * MAXIO || m->sector * 512 + m->len > SIZE) { FAIL("ST BAD request %llu+%llu\n", m->sector, m->len); break; }
-		if (m->type == DM_USER_REQ_MAP_WRITE) { if ((r = whole(f, disk + m->sector * 512, m->len, 0))) break; }
+		if (m->type == DM_USER_REQ_MAP_WRITE) { if (!m->len && m->flags & DM_USER_REQ_MAP_FLAG_PREFLUSH) __sync_fetch_and_add(&n[FLUSHES], 1); if ((r = whole(f, disk + m->sector * 512, m->len, 0))) break; }
 		else if (m->type == DM_USER_REQ_MAP_FLUSH) __sync_fetch_and_add(&n[FLUSHES], 1);
 		else if (m->type != DM_USER_REQ_MAP_READ) FAIL("ST BAD type %llu\n", m->type);
 		for (int j = have; j >= 0; j--) {	/* the later one first */

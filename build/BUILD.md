@@ -52,6 +52,9 @@ may refuse the image but must not crash or hang; `seed` and `rounds` repeat a ro
 `tools/fs-data-test/` changes files at random (writes, truncates, holes, mappings, direct I/O, copies, mounts) and compares them
 with a copy in memory: `FS=ext4`, `f2fs`, `exfat` or `vfat`, `OPTS=` mount options, `MKFS=` format options, `ENC=1` encrypted files.
 
+`tools/fs-power-test/` cuts the power of a disk while files are written and synced, a few times a second, and checks that every
+synced file is still there and right after the next mount. Same `FS=`, `OPTS=` and `MKFS=`.
+
 `tools/fuzz-test/` fuzzes the system calls with syzkaller: `build.sh <work dir>` fetches and builds it (needs Go and an
 arm64 gcc), `run.sh` boots the debug kernel with KCOV added (`CONFIG_KCOV`, `KCOV_INSTRUMENT_ALL`,
 `KCOV_ENABLE_COMPARISONS`) and keeps the programs that reached new code.
