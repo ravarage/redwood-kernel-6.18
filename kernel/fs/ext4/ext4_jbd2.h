@@ -391,9 +391,19 @@ static inline int ext4_should_writeback_data(struct inode *inode)
 	return ext4_inode_journal_mode(inode) & EXT4_INODE_WRITEBACK_DATA_MODE;
 }
 
+/*
+ * With data=journal a freed block needs no revoke record: whatever comes to
+ * that place next goes through the journal as well. Encrypted files do not.
+ */
+static inline bool ext4_no_revoke(struct super_block *sb)
+{
+	return test_opt(sb, DATA_FLAGS) == EXT4_MOUNT_JOURNAL_DATA &&
+	       !ext4_has_feature_encrypt(sb);
+}
+
 static inline int ext4_free_data_revoke_credits(struct inode *inode, int blocks)
 {
-	if (test_opt(inode->i_sb, DATA_FLAGS) == EXT4_MOUNT_JOURNAL_DATA)
+	if (ext4_no_revoke(inode->i_sb))
 		return 0;
 	if (!ext4_should_journal_data(inode))
 		return 0;
