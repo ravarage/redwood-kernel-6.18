@@ -3854,6 +3854,7 @@ static inline bool __is_valid_data_blkaddr(block_t blkaddr)
 /*
  * file.c
  */
+bool f2fs_need_node_sync(struct inode *inode);
 int f2fs_sync_file(struct file *file, loff_t start, loff_t end, int datasync);
 int f2fs_do_truncate_blocks(struct inode *inode, u64 from, bool lock);
 int f2fs_truncate_blocks(struct inode *inode, u64 from, bool lock);

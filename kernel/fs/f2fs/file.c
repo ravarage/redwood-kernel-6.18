@@ -350,6 +350,17 @@ static void try_to_fix_pino(struct inode *inode)
 	f2fs_up_write(&fi->i_sem);
 }
 
+/* Does fdatasync() have to write more than the data? */
+bool f2fs_need_node_sync(struct inode *inode)
+{
+	struct f2fs_sb_info *sbi = F2FS_I_SB(inode);
+
+	return is_inode_flag_set(inode, FI_APPEND_WRITE) ||
+		!f2fs_skip_inode_update(inode, true) ||
+		f2fs_exist_written_data(sbi, inode->i_ino, APPEND_INO) ||
+		need_inode_page_update(sbi, inode->i_ino);
+}
+
 static int f2fs_do_sync_file(struct file *file, loff_t start, loff_t end,
 						int datasync, bool atomic)
 {
@@ -5897,11 +5908,19 @@ out:
 static int f2fs_dio_write_end_io(struct kiocb *iocb, ssize_t size, int error,
 				 unsigned int flags)
 {
-	struct f2fs_sb_info *sbi = F2FS_I_SB(file_inode(iocb->ki_filp));
+	struct inode *inode = file_inode(iocb->ki_filp);
+	struct f2fs_sb_info *sbi = F2FS_I_SB(inode);
 
 	dec_page_count(sbi, F2FS_DIO_WRITE);
 	if (error)
 		return error;
+
+	/* iomap_dio_complete() syncs the file next if it is O_DSYNC */
+	if (size && iocb->ki_pos + size > i_size_read(inode))
+		f2fs_i_size_write(inode, iocb->ki_pos + size);
+	if (!f2fs_lfs_mode(sbi))
+		set_inode_flag(inode, FI_UPDATE_WRITE);
+
 	f2fs_update_time(sbi, REQ_TIME);
 	f2fs_update_iostat(sbi, NULL, APP_DIRECT_IO, size);
 	return 0;
@@ -6032,10 +6051,6 @@ static ssize_t f2fs_dio_write_iter(struct kiocb *iocb, struct iov_iter *from,
 
 	if (ret < 0)
 		goto out;
-	if (pos + ret > inode->i_size)
-		f2fs_i_size_write(inode, pos + ret);
-	if (!do_opu)
-		set_inode_flag(inode, FI_UPDATE_WRITE);
 
 	if (iov_iter_count(from)) {
 		ssize_t ret2;

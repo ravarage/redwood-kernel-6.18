@@ -4734,9 +4734,16 @@ static int f2fs_iomap_begin(struct inode *inode, loff_t offset, loff_t length,
 
 	if (map.m_flags & F2FS_MAP_NEW)
 		iomap->flags |= IOMAP_F_NEW;
-	if ((inode->i_state & I_DIRTY_DATASYNC) ||
-	    offset + length > i_size_read(inode))
-		iomap->flags |= IOMAP_F_DIRTY;
+	if (flags & IOMAP_WRITE) {
+		struct iomap_iter *iter =
+			container_of(iomap, struct iomap_iter, iomap);
+		struct kiocb *iocb = iter->private;
+
+		/* May iomap leave out the fsync() of an O_DSYNC write? */
+		if (offset + length > i_size_read(inode) ||
+		    (iocb_is_dsync(iocb) && f2fs_need_node_sync(inode)))
+			iomap->flags |= IOMAP_F_DIRTY;
+	}
 
 	return 0;
 }
