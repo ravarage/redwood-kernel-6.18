@@ -134,7 +134,7 @@ static void user(int me)
 	static uint8_t b[CAP]; char p[32], q[32]; int fd;
 
 	while (!sh->stop) {
-		static int renamed[FILES]; int i = 6 * me + rnd(6), k = rnd(12), r = 0; struct file *f = &sh->f[i]; uint32_t cap = (uint32_t[]){ 100, 3000, 20000, 60000, CAP, CAP }[KIND(i)], size = f->v[f->n - 1].size, o, n;
+		static int renamed[FILES]; int i = 6 * me + rnd(6), k = rnd(16), r = 0; struct file *f = &sh->f[i]; uint32_t cap = (uint32_t[]){ 100, 3000, 20000, 60000, CAP, CAP }[KIND(i)], size = f->v[f->n - 1].size, o, n;
 		struct ver *v;
 
 		if (undo && undo_step()) return;
@@ -207,6 +207,21 @@ static void user(int me)
 		}
 		case 9: sync_file_range(fd, 0, 0, SYNC_FILE_RANGE_WRITE); break;	/* writes without a flush */
 		case 10: if (rnd(4)) break; sync(); for (int j = 6 * me; j < 6 * me + 6; j++) is_safe(&sh->f[j]); break;
+		case 12 ... 15: {	/* past the page cache, and writes that are safe when they return: those only if nothing else is left to sync */
+			static uint8_t big[CAP + 4096]; uint8_t *a = (void *)(((uintptr_t)big + 4095) & ~4095ul); int dio = k < 14, safe = k > 12 && f->n == 1 && !renamed[i], g;
+			struct iovec io = { b, n };
+
+			if (dio) { o &= ~4095u; n = (n + 4095) & ~4095u; if (o + n > cap) n = (cap - o) & ~4095u; io = (struct iovec){ a, n }; }
+			if (!n) break;
+			if (dio) for (uint32_t j = 0; j < n; j++) a[j] = 1 + rnd(255);
+			g = open(p, O_RDWR | (dio ? O_DIRECT : 0)); if (g < 0) { if (errno == EINVAL) break; BAD("open %s: %d\n", p, errno); return; }
+			v = next_version(f, "%s%swrite %u+%u (size %u)", dio ? "direct " : "", safe ? "synced " : "", o, n, size);
+			memcpy(v->d + o, io.iov_base, n); if (o + n > v->size) v->size = o + n; ready(f);
+			r = pwritev2(g, &io, 1, o, safe ? RWF_DSYNC : 0) != n;
+			if (safe && !r) is_safe(f);
+			close(g);
+			break;
+		}
 		case 11:
 			r = rnd(2) || renamed[i] ? fsync(fd) : fdatasync(fd);	/* fdatasync() promises nothing for a new name */
 			renamed[i] = 0;
