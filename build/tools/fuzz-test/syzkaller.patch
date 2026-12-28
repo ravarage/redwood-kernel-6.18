@@ -1,4 +1,3 @@
-diff -ruN a/sys/linux/dev_redwood_ion.txt b/sys/linux/dev_redwood_ion.txt
 --- a/sys/linux/dev_redwood_ion.txt
 +++ b/sys/linux/dev_redwood_ion.txt
 @@ -0,0 +1,29 @@
@@ -31,7 +30,6 @@ diff -ruN a/sys/linux/dev_redwood_ion.txt b/sys/linux/dev_redwood_ion.txt
 +	r1	const[0, int32]
 +	r2	const[0, int32]
 +}
-diff -ruN a/sys/linux/dev_redwood_ion.txt.const b/sys/linux/dev_redwood_ion.txt.const
 --- a/sys/linux/dev_redwood_ion.txt.const
 +++ b/sys/linux/dev_redwood_ion.txt.const
 @@ -0,0 +1,5 @@
@@ -40,7 +38,6 @@ diff -ruN a/sys/linux/dev_redwood_ion.txt.const b/sys/linux/dev_redwood_ion.txt.
 +AT_FDCWD = 18446744073709551516
 +__NR_ioctl = 29
 +__NR_openat = 56
-diff -ruN a/tools/syz-execprog/execprog.go b/tools/syz-execprog/execprog.go
 --- a/tools/syz-execprog/execprog.go
 +++ b/tools/syz-execprog/execprog.go
 @@ -20,9 +20,11 @@
@@ -55,7 +52,22 @@ diff -ruN a/tools/syz-execprog/execprog.go b/tools/syz-execprog/execprog.go
  	"github.com/google/syzkaller/pkg/fuzzer/queue"
  	"github.com/google/syzkaller/pkg/log"
  	"github.com/google/syzkaller/pkg/mgrconfig"
-@@ -226,9 +228,56 @@
+@@ -222,13 +224,71 @@
+ }
+ 
+ func (ctx *Context) machineChecked(features flatrpc.Feature, syscalls map[*prog.Syscall]bool) queue.Source {
++	if ctx.stress && ctx.signal {
++		// the seeds may hold calls that are not enabled in this run
++		var progs []*prog.Prog
++		for _, p := range ctx.progs {
++			p.FilterInplace(syscalls)
++			if len(p.Calls) != 0 {
++				progs = append(progs, p)
++			}
++		}
++		ctx.progs = progs
++	}
+ 	if ctx.stress {
  		ctx.choiceTable = ctx.target.BuildChoiceTable(ctx.progs, syscalls)
  	}
  	ctx.defaultOpts.EnvFlags |= pkgfeatures.FeaturesToFlags(features, nil)
