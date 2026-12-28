@@ -2637,6 +2637,40 @@ static unsigned long pagemap_page_category(struct pagemap_scan_private *p,
 	return categories;
 }
 
+/*
+ * An entry with the uffd-wp bit must not come back writable, so downgrade a
+ * writable migration or device-private entry, as change_pte_range() does.
+ */
+static swp_entry_t uffd_wp_mkreadable(swp_entry_t entry)
+{
+	if (is_writable_device_private_entry(entry))
+		return make_readable_device_private_entry(swp_offset(entry));
+
+	if (!is_writable_migration_entry(entry))
+		return entry;
+
+	/* A writable anon migration entry implies AnonExclusive. */
+	if (folio_test_anon(pfn_swap_entry_folio(entry)))
+		return make_readable_exclusive_migration_entry(swp_offset(entry));
+
+	return make_readable_migration_entry(swp_offset(entry));
+}
+
+static pte_t swp_pte_mkuffd_wp_readonly(pte_t pte)
+{
+	swp_entry_t old = pte_to_swp_entry(pte);
+	swp_entry_t entry = uffd_wp_mkreadable(old);
+	pte_t newpte;
+
+	if (entry.val == old.val)
+		return pte_swp_mkuffd_wp(pte);
+
+	newpte = swp_entry_to_pte(entry);
+	if (pte_swp_soft_dirty(pte))
+		newpte = pte_swp_mksoft_dirty(newpte);
+	return pte_swp_mkuffd_wp(newpte);
+}
+
 static void make_uffd_wp_pte(struct vm_area_struct *vma,
 			     unsigned long addr, pte_t *pte, pte_t ptent)
 {
@@ -2647,7 +2681,7 @@ static void make_uffd_wp_pte(struct vm_area_struct *vma,
 		ptent = pte_mkuffd_wp(old_pte);
 		ptep_modify_prot_commit(vma, addr, pte, old_pte, ptent);
 	} else if (is_swap_pte(ptent)) {
-		ptent = pte_swp_mkuffd_wp(ptent);
+		ptent = swp_pte_mkuffd_wp_readonly(ptent);
 		set_pte_at(vma->vm_mm, addr, pte, ptent);
 	} else {
 		set_pte_at(vma->vm_mm, addr, pte,
@@ -2702,6 +2736,21 @@ static unsigned long pagemap_thp_category(struct pagemap_scan_private *p,
 	return categories;
 }
 
+static pmd_t swp_pmd_mkuffd_wp_readonly(pmd_t pmd)
+{
+	swp_entry_t old = pmd_to_swp_entry(pmd);
+	swp_entry_t entry = uffd_wp_mkreadable(old);
+	pmd_t newpmd;
+
+	if (entry.val == old.val)
+		return pmd_swp_mkuffd_wp(pmd);
+
+	newpmd = swp_entry_to_pmd(entry);
+	if (pmd_swp_soft_dirty(pmd))
+		newpmd = pmd_swp_mksoft_dirty(newpmd);
+	return pmd_swp_mkuffd_wp(newpmd);
+}
+
 static void make_uffd_wp_pmd(struct vm_area_struct *vma,
 			     unsigned long addr, pmd_t *pmdp)
 {
@@ -2712,7 +2761,7 @@ static void make_uffd_wp_pmd(struct vm_area_struct *vma,
 		pmd = pmd_mkuffd_wp(old);
 		set_pmd_at(vma->vm_mm, addr, pmdp, pmd);
 	} else if (is_migration_entry(pmd_to_swp_entry(pmd))) {
-		pmd = pmd_swp_mkuffd_wp(pmd);
+		pmd = swp_pmd_mkuffd_wp_readonly(pmd);
 		set_pmd_at(vma->vm_mm, addr, pmdp, pmd);
 	}
 }
@@ -2762,7 +2811,7 @@ static void make_uffd_wp_huge_pte(struct vm_area_struct *vma,
 
 	if (is_hugetlb_entry_migration(ptent)) {
 		set_huge_pte_at(vma->vm_mm, addr, ptep,
-				pte_swp_mkuffd_wp(ptent), psize);
+				swp_pte_mkuffd_wp_readonly(ptent), psize);
 	} else if (!huge_pte_none(ptent)) {
 		pte_t old_pte, new_pte;
 
