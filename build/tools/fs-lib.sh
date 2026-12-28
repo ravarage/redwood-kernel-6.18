@@ -1,15 +1,16 @@
 # Used by fs-data-test, fs-power-test and fs-tree-test/run.sh, which set H (their folder), TAG (of the lines of the test) and ARGS (for the test):
 # run.sh <kernel source> <out dir of the build> <work dir> [seconds] [seed] [other Image]
-# FS=ext4, f2fs, exfat or vfat. OPTS= gives mount options, MKFS= replaces the options of mkfs.
+# FS=ext4, f2fs, exfat, vfat or (fs-data-test) tmpfs. OPTS= gives mount options, MKFS= replaces the options of mkfs.
 # Good: "bad=0" and no kernel report.
 O=$(realpath "$2"); mkdir -p "$3"; W=$(realpath "$3"); N=${4:-60}; IMG=${6:-$O/arch/arm64/boot/Image}
 X=1; ! grep -qs "^CONFIG_K[AC]SAN=y" "$O/.config" || X=5
 aarch64-linux-gnu-gcc -O2 -static -mno-outline-atomics -Wall -Wno-unused-function -Wno-unused-variable -o "$W/init" "$H/init.c" || exit 1
 rm -f "$W/disk"; truncate -s 64M "$W/disk"
 case $FS in
-ext4) mkfs.ext4 -F ${MKFS:--b 4096 -O encrypt,casefold,inline_data} "$W/disk" ;;
+ext4) mkfs.ext4 -F ${MKFS:--b 4096 -O encrypt,casefold,inline_data,verity} "$W/disk" ;;
 f2fs) mkfs.f2fs -f ${MKFS:--g android -O extra_attr,project_quota,quota,verity,encrypt,casefold -C utf8} "$W/disk" ;;
 exfat) mkfs.exfat ${MKFS:--c 4K} "$W/disk" ;;
+tmpfs) truncate -s 4K "$W/disk"; ARGS+=" mthp=${MTHP:-0}" ;;
 vfat) mkfs.vfat ${MKFS:--F 32 -s 1} "$W/disk" ;;
 esac > "$W/mkfs.log" 2>&1 || { tail -3 "$W/mkfs.log"; exit 1; }
 printf '%s\n' "dir /dev 0755 0 0" "nod /dev/console 0600 0 0 c 5 1" "nod /dev/kmsg 0600 0 0 c 1 11" "file /init $W/init 0755 0 0" "file /disk $W/disk 0644 0 0" > "$W/list"

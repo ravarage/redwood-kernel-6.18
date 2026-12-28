@@ -5,10 +5,11 @@
  * kernel command line. Prints "FX END bad=0 ops=N" at the end.
  */
 #include "../fs-lib.h"
+#include <sys/swap.h>
 #include <sys/uio.h>
 
 #define FILES	6
-#define MAX	(512 * 1024)
+#define MAX	(5 << 20)
 #define HIST	24
 
 struct model {
@@ -22,7 +23,7 @@ struct model {
 
 static struct model m[FILES];
 static uint8_t *buf;
-static int enc;
+static int enc, memory;
 static int bad, nbad_ops;
 
 static void note(struct model *f, const char *fmt, ...)
@@ -70,14 +71,32 @@ static void openall(void)
 /* enc=1: the files are in a folder with a key, like everything in /data of the phone. The key goes away with the mount. */
 static int domount(void)
 {
+	if (memory) return mount("t", "/mnt", fs, 0, opts);
 	if (mount("/dev/loop0", "/mnt", fs, 0, opts)) return -1;
 	if (!enc) return 0;
 	mkdir("/mnt/e", 0755);
 	return give_key("/mnt/e");
 }
 
+/* tmpfs has no disk, but swap, and folios of several sizes */
+static int swap_start(void)
+{
+	static uint32_t h[1024]; int fd; char p[90]; static const int kb[] = { 16, 64, 256 };
+
+	put("/sys/block/zram0/disksize", "512M"); mknod("/dev/zram0", S_IFBLK | 0600, number("/sys/block/zram0/dev"));
+	h[256] = 1; h[257] = (512 << 20) / 4096 - 1; memcpy((char *)h + 4086, "SWAPSPACE2", 10);
+	fd = open("/dev/zram0", O_RDWR); (void)!write(fd, h, 4096); close(fd);
+	for (int i = 0; i < 3; i++) { snprintf(p, 90, "/sys/kernel/mm/transparent_hugepage/hugepages-%dkB/shmem_enabled", kb[i]); put(p, arg("mthp", 0) ? "inherit" : "never"); }
+	return swapon("/dev/zram0", 0);
+}
+
 static void remount(void)
 {
+	if (memory) {
+		if (swapoff("/dev/zram0") || swapon("/dev/zram0", 0)) { bad++; say("FX BAD swap off and on: %d\n", errno); }
+		for (int i = 0; i < FILES; i++) { note(&m[i], "swap off and on"); check(&m[i], "after that"); }
+		return;
+	}
 	for (int i = 0; i < FILES; i++) close(m[i].fd);
 	if (umount("/mnt")) { bad++; say("FX BAD umount %d\n", errno); }
 	if (domount()) { say("FX BAD mount %d\n", errno); bad++; }
@@ -92,10 +111,12 @@ static void grow(struct model *f, uint32_t to)
 
 static uint32_t rounded(uint32_t v) { return rnd(3) ? v : v & ~4095u; }
 
+static int did[2];
+
 static void op(struct model *f)
 {
 	uint32_t o = rounded(rnd(rnd(3) ? f->size + 1 : f->cap)), n = rounded(1 + rnd(rnd(4) ? f->cap / 16 + 1 : f->cap / 2)), old = f->size;
-	int k = rnd(24), r;
+	int k = rnd(26), r;
 
 	if (!n) n = 1;
 	if (o + n > f->cap) n = f->cap - o;
@@ -193,6 +214,19 @@ static void op(struct model *f)
 	}
 	case 21: fsync(f->fd); note(f, "fsync"); break;
 	case 22: put("/proc/sys/vm/drop_caches", "3"); note(f, "drop caches"); check(f, "after dropping the cache"); break;
+	case 24: case 25: {	/* page it out, or make large pages of it */
+		static const int adv[] = { MADV_PAGEOUT, MADV_PAGEOUT, MADV_COLD, 25 /* MADV_COLLAPSE */ }; int a = adv[rnd(4)]; uint8_t *p;
+
+		if (!f->size) return;
+		p = mmap(0, f->size, PROT_READ | PROT_WRITE, MAP_SHARED, f->fd, 0);
+		if (p == MAP_FAILED) return;
+		if (rnd(2)) madvise(p, f->size, MADV_POPULATE_READ);
+		r = madvise(p, f->size, a);
+		note(f, "madvise %d = %d", a, r ? -errno : 0); did[a == MADV_PAGEOUT ? 0 : a == 25] += !r;
+		if (rnd(2)) compare(f, "on mmap read", p, 0, f->size);
+		munmap(p, f->size); errno = 0;
+		break;
+	}
 	case 23:	/* a new file under the old name */
 		if (rnd(4)) { check(f, "at once"); break; }
 		close(f->fd); unlink(f->name); f->size = 0; f->fd = open(f->name, O_RDWR | O_CREAT, 0644); note(f, "new file");
@@ -205,15 +239,15 @@ int main(void)
 {
 	unsigned long ops = 0; int l, fd; ssize_t n; time_t end;
 
-	start(); enc = arg("enc", 0);
+	start(); enc = arg("enc", 0); memory = !strcmp(fs, "tmpfs");
 	buf = mmap(0, MAX + 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	fd = open("/disk", O_RDONLY); l = open("/tmp/i", O_RDWR | O_CREAT, 0600);
 	while ((n = read(fd, buf, MAX)) > 0) (void)!write(l, buf, n);
 	close(fd); unlink("/disk");
-	if (loop(l) || domount()) { say("FX BAD no mount: %d\n", errno); bad++; goto out; }
+	if ((memory ? swap_start() : loop(l)) || domount()) { say("FX BAD no mount: %d\n", errno); bad++; goto out; }
 	for (int i = 0; i < FILES; i++) {
 		snprintf(m[i].name, sizeof(m[i].name), enc ? "/mnt/e/f%d" : "/mnt/f%d", i);
-		m[i].cap = (uint32_t[]){ 100, 3000, 20000, 70000, 300000, MAX }[i]; m[i].d = calloc(1, MAX + 8192);
+		m[i].cap = (uint32_t[]){ 100, 3000, 20000, 70000, 300000, memory ? MAX : 512 * 1024 }[i]; m[i].d = calloc(1, MAX + 8192);
 	}
 	openall();
 	for (end = time(0) + arg("secs", 60); time(0) < end && bad < 5; ops++) {
@@ -223,7 +257,7 @@ int main(void)
 	if (bad < 5) remount();
 	umount("/mnt");
 out:
-	say("FX END bad=%d ops=%lu\n", bad, ops);
+	say("FX END bad=%d ops=%lu paged-out=%d collapsed=%d\n", bad, ops, did[0], did[1]);
 	stop();
 	return 0;
 }

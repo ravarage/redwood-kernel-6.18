@@ -2,5 +2,6 @@
 # run.sh <kernel source> <out dir of the build> <work dir> [seconds] [seed] [other Image], and FS=, OPTS=, MKFS= as in fs-lib.sh
 # Do files survive a power cut? Files are written and synced on a disk that can be cut off at any time (see init.c) in QEMU.
 # ENC=1 encrypts the files, FULL=1 keeps the disk nearly full, UNDO=1 turns the checkpoints of F2FS off and on (not both: F2FS refuses that without space).
-set -u; FS=${FS:-f2fs}; TAG=PC; ARGS="enc=${ENC:-0} full=${FULL:-0} undo=${UNDO:-0}"
+# USERS=1 to 4 processes write at the same time. CHURN=1 frees and reuses metadata blocks all the time.
+set -u; FS=${FS:-f2fs}; TAG=PC; ARGS="enc=${ENC:-0} full=${FULL:-0} undo=${UNDO:-0} churn=${CHURN:-0} users=${USERS:-1}"
 H=$(cd "$(dirname "$0")" && pwd); . "$H/../fs-lib.sh"

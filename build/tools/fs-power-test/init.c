@@ -7,17 +7,22 @@
  */
 #include "../fs-lib.h"
 #include <sys/statfs.h>
+#include <linux/fs.h>
+#include <linux/fsverity.h>
 
-#define FILES	6
+#define FILES	24	/* users=N processes change them, each its own; every sixth is of the same kind */
+#define KIND(i)	((i) % 6)
 #define VERS	10
 #define CAP	(100 * 1024)
 
 /* the file that is only changed with F2FS atomic writes, as SQLite does: all of a change or nothing */
 #define ATOMIC 3
+/* the file that is only replaced, by one with fs-verity, as an app that is installed */
+#define VERITY 4
 #define F2FS_IOC(n) _IO(0xf5, n)
 
 struct ver { uint32_t size; uint8_t d[CAP]; };
-struct file { int n, synced; struct ver v[VERS]; char what[VERS][60]; };
+struct file { int n, synced, verity; struct ver v[VERS]; char what[VERS][60]; };
 
 struct shared {
 	volatile int exp_lock, stop;
@@ -28,7 +33,7 @@ struct shared {
 };
 
 static struct shared *sh, *snap;
-static int enc, full, undo;
+static int enc, full, undo, users;
 
 #define BAD(...) do { __sync_fetch_and_add(&sh->bad, 1); say("PC BAD " __VA_ARGS__); } while (0)
 
@@ -84,6 +89,28 @@ static void is_safe(struct file *f)	/* only the last version may be found from n
 	unlock(&sh->exp_lock);
 }
 
+/* churn=1: folders and files in many pieces come and go, so that a block holds metadata now and the data of a file soon after */
+static void churn(void)
+{
+	static uint8_t b[4096]; char p[60]; int fd;
+
+	memset(b, 0x44, sizeof(b));
+	while (!sh->stop) {
+		int n = 20 + rnd(100);
+
+		fd = open("/mnt/e/pieces", O_RDWR | O_CREAT, 0644);
+		for (int i = 0; i < n; i++) (void)!pwrite(fd, b, 4096, i * 8192);
+		if (rnd(2)) fsync(fd);
+		close(fd);
+		mkdir("/mnt/e/many", 0755);
+		for (int i = 0; i < n; i++) { snprintf(p, 60, "/mnt/e/many/a_long_name_so_that_it_takes_space_%d", i); close(open(p, O_CREAT | O_WRONLY, 0600)); }
+		if (rnd(2)) usleep(rnd(20000)); else sync();
+		unlink("/mnt/e/pieces");
+		for (int i = 0; i < n; i++) { snprintf(p, 60, "/mnt/e/many/a_long_name_so_that_it_takes_space_%d", i); unlink(p); }
+		rmdir("/mnt/e/many");
+	}
+}
+
 /*
  * undo=1: now and then F2FS is told to make no checkpoint for a while, as Android does at the first start after an update.
  * A power cut then has to bring back everything as it was, synced or not, until checkpoints are on again.
@@ -94,20 +121,20 @@ static int undo_step(void)
 
 	if (on ? rnd(150) : ops++ < 100) return 0;
 	ops = 0;
-	if (on) { sync(); for (int i = 0; i < FILES; i++) { is_safe(&sh->f[i]); sh->before[i] = sh->f[i].v[0]; } }
+	if (on) { sync(); for (int i = 0; i < 6 * users; i++) { is_safe(&sh->f[i]); sh->before[i] = sh->f[i].v[0]; } }
 	lock(&sh->exp_lock); sh->undo = 2; unlock(&sh->exp_lock);
 	if (mount(0, "/mnt", 0, MS_REMOUNT, on ? "checkpoint=disable" : "checkpoint=enable")) { BAD("remount %d, errno %d\n", on, errno); return -1; }
-	if (!on) for (int i = 0; i < FILES; i++) is_safe(&sh->f[i]);
+	if (!on) for (int i = 0; i < 6 * users; i++) is_safe(&sh->f[i]);
 	lock(&sh->exp_lock); sh->undo = on; sh->undos += on; unlock(&sh->exp_lock);
 	return 0;
 }
 
-static void user(void)
+static void user(int me)
 {
 	static uint8_t b[CAP]; char p[32], q[32]; int fd;
 
 	while (!sh->stop) {
-		static int renamed[FILES]; int i = rnd(FILES), k = rnd(12), r = 0; struct file *f = &sh->f[i]; uint32_t cap = (uint32_t[]){ 100, 3000, 20000, 60000, CAP, CAP }[i], size = f->v[f->n - 1].size, o, n;
+		static int renamed[FILES]; int i = 6 * me + rnd(6), k = rnd(12), r = 0; struct file *f = &sh->f[i]; uint32_t cap = (uint32_t[]){ 100, 3000, 20000, 60000, CAP, CAP }[KIND(i)], size = f->v[f->n - 1].size, o, n;
 		struct ver *v;
 
 		if (undo && undo_step()) return;
@@ -115,9 +142,25 @@ static void user(void)
 		o = rnd(rnd(3) ? size + 1 : cap); n = 1 + rnd(rnd(3) ? cap / 8 + 1 : cap); if (o + n > cap) n = cap - o; if (!n) continue;
 		for (uint32_t j = 0; j < n; j++) b[j] = 1 + rnd(255);
 		if (f->n == VERS) k = 11;
+		if (KIND(i) == VERITY && !strstr(fs, "fat")) {
+			struct fsverity_enable_arg a = { .version = 1, .hash_algorithm = FS_VERITY_HASH_ALG_SHA256, .block_size = 4096 }; int has; struct statfs st;
+
+			if (!rnd(4)) { n = CAP - rnd(5000); for (uint32_t j = 0; j < n; j++) b[j] = 1 + rnd(255); }
+			unlink(q); fd = open(q, O_WRONLY | O_CREAT, 0644); r = write(fd, b, n) != n; if (rnd(2)) r |= fsync(fd);
+			close(fd); fd = open(q, O_RDONLY);
+			fstatfs(fd, &st); if (st.f_bsize < 4096) a.block_size = st.f_bsize;
+			has = !ioctl(fd, FS_IOC_ENABLE_VERITY, &a);
+			if (r || fsync(fd) || (!has && errno != EOPNOTSUPP)) { BAD("%s: verity, errno %d\n", q, errno); return; }
+			v = next_version(f, "verity file of %u", n); memset(v->d, 0, CAP); memcpy(v->d, b, n); v->size = n; ready(f);
+			r = rename(q, p);
+			if (!r && (rnd(2) || f->n >= VERS - 1)) { r = fsync(fd); is_safe(f); f->verity = has; }
+			if (r) { BAD("%s: rename or fsync, errno %d\n", p, errno); return; }
+			close(fd);
+			continue;
+		}
 		fd = open(p, O_RDWR);
 		if (fd < 0) { BAD("open %s: %d\n", p, errno); return; }
-		if (i == ATOMIC && !strcmp(fs, "f2fs")) {
+		if (KIND(i) == ATOMIC && !strcmp(fs, "f2fs")) {
 			if (ioctl(fd, F2FS_IOC(1))) { BAD("atomic start %d\n", errno); return; }
 			k = 1 + rnd(6);
 			v = next_version(f, "atomic, %d writes (size %u)", k, size);
@@ -163,7 +206,7 @@ static void user(void)
 			break;
 		}
 		case 9: sync_file_range(fd, 0, 0, SYNC_FILE_RANGE_WRITE); break;	/* writes without a flush */
-		case 10: if (rnd(4)) break; sync(); lock(&sh->exp_lock); unlock(&sh->exp_lock); for (int j = 0; j < FILES; j++) is_safe(&sh->f[j]); break;
+		case 10: if (rnd(4)) break; sync(); for (int j = 6 * me; j < 6 * me + 6; j++) is_safe(&sh->f[j]); break;
 		case 11:
 			r = rnd(2) || renamed[i] ? fsync(fd) : fdatasync(fd);	/* fdatasync() promises nothing for a new name */
 			renamed[i] = 0;
@@ -187,13 +230,19 @@ static void power_cut(int nr)
 
 	mkdir("/cut", 0755);
 	if (domount("/dev/loop0", "/cut")) { BAD("cut %d (%s): no mount, errno %d\n", nr, what, errno); return; }
-	for (int i = 0; i < FILES; i++) {
+	for (int i = 0; i < 6 * users; i++) {
 		struct file *f = &snap->f[i]; struct stat st; int fd, n = f->n, ok = 0; uint32_t at = 0; ssize_t l;
 
 		if (!f->synced || (strstr(fs, "fat") && n > 1)) continue;	/* without a journal nothing is promised for a file that changes */
 		snprintf(p, 32, "/cut/e/f%d", i); fd = open(p, O_RDONLY);
 		if (fd < 0) { BAD("cut %d: %s is gone, errno %d\n", nr, p, errno); goto tell; }
-		fstat(fd, &st); l = pread(fd, got, CAP, 0); close(fd);
+		fstat(fd, &st); l = pread(fd, got, CAP, 0);
+		if (f->verity) {	/* they all have it since the first one */
+			struct { struct fsverity_digest d; uint8_t raw[64]; } d = { .d.digest_size = 64 };
+
+			if (ioctl(fd, FS_IOC_MEASURE_VERITY, &d)) { BAD("cut %d: %s: no verity, errno %d\n", nr, p, errno); close(fd); goto tell; }
+		}
+		close(fd);
 		if (l != st.st_size) { BAD("cut %d: %s: read %zd of %ld, errno %d\n", nr, p, l, (long)st.st_size, errno); goto tell; }
 		if (!snap->undo && n == 1 && st.st_size != f->v[0].size) { BAD("cut %d: %s: size %ld, not %u\n", nr, p, (long)st.st_size, f->v[0].size); goto tell; }
 		if (snap->undo) {
@@ -202,7 +251,7 @@ static void power_cut(int nr)
 			for (at = 0; at < l && got[at] == snap->before[i].d[at]; at++) ;
 			BAD("cut %d without checkpoints: %s: size %ld, not %u; byte %u differs\n", nr, p, (long)st.st_size, snap->before[i].size, at); goto tell;
 		}
-		if (i == ATOMIC && !strcmp(fs, "f2fs")) {
+		if (KIND(i) == ATOMIC && !strcmp(fs, "f2fs")) {
 			for (ok = 0; ok < n && (st.st_size != f->v[ok].size || memcmp(got, f->v[ok].d, l)); ok++) ;
 			if (ok < n) continue;
 			BAD("cut %d: %s is neither the old nor the new state, size %ld\n", nr, p, (long)st.st_size);
@@ -216,6 +265,7 @@ static void power_cut(int nr)
 		}
 		/* its index can reach the disk before its data while fsync runs, except in strict mode */
 		if (n > 1 && how > 2 && !strcmp(fs, "f2fs") && !strstr(opts, "strict")) continue;
+		if (n > 1 && strstr(opts, "data=writeback")) continue;	/* that is what this mode gives up */
 		/* a mixture of the versions since the last fsync is fine, so look at each byte */
 		for (at = 0; at < l; at++) {
 			for (ok = 0; ok < n && (at < f->v[ok].size ? f->v[ok].d[at] : 0) != got[at]; ok++) ;
@@ -237,17 +287,17 @@ out:
 
 int main(void)
 {
-	int fd, cuts = 0, pu, pf = 0, st; unsigned long sd; time_t end;
+	int fd, cuts = 0, pu[FILES / 6], pf = 0, pc = 0, st; unsigned long sd; time_t end;
 
-	start(); enc = arg("enc", 0); full = arg("full", 0); undo = arg("undo", 0); sd = arg("seed", 1);
+	start(); enc = arg("enc", 0); full = arg("full", 0); undo = arg("undo", 0); users = undo ? 1 : arg("users", 1); sd = arg("seed", 1);
 	sh = mem(sizeof(*sh)); snap = mem(sizeof(*sh));
 	if (disk_start()) BAD("no disk, errno %d\n", errno);
 	if (domount("/dev/x", "/mnt")) { BAD("no mount: %d\n", errno); goto out; }
-	for (int i = 0; i < FILES; i++) {
+	for (int i = 0; i < 6 * users; i++) {
 		char n[32]; snprintf(n, 32, "/mnt/e/f%d", i); fd = open(n, O_RDWR | O_CREAT, 0644); (void)!write(fd, "start", 5); fsync(fd); close(fd);
 		sh->f[i].n = 1; sh->f[i].v[0].size = 5; memcpy(sh->f[i].v[0].d, "start", 5); strcpy(sh->f[i].what[0], "start");
 	}
-	sync(); for (int i = 0; i < FILES; i++) sh->f[i].synced = 1;
+	sync(); for (int i = 0; i < 6 * users; i++) sh->f[i].synced = 1;
 	if (!strstr(fs, "fat")) {	/* a hole that goes past the end must not make the file longer */
 		struct ver *v = &sh->f[2].v[0];
 
@@ -257,10 +307,11 @@ int main(void)
 		close(fd); power_cut(cuts++);
 	}
 	if (full && !(pf = fork())) { seed(sd + 77); filler(); exit(0); }
-	if (!(pu = fork())) { seed(sd); user(); exit(0); }
+	if (arg("churn", 0) && !(pc = fork())) { seed(sd + 99); churn(); exit(0); }
+	for (int i = 0; i < users; i++) if (!(pu[i] = fork())) { seed(sd + 1000 * i); user(i); exit(0); }
 	seed(sd + 1000003);
 	for (end = time(0) + arg("secs", 60); time(0) < end && sh->bad < 5; cuts++) { usleep(rnd(rnd(2) ? 30000 : 600000)); power_cut(cuts); }
-	sh->stop = 1; waitpid(pu, &st, 0); if (pf) waitpid(pf, &st, 0);
+	sh->stop = 1; for (int i = 0; i < users; i++) waitpid(pu[i], &st, 0); if (pf) waitpid(pf, &st, 0); if (pc) waitpid(pc, &st, 0);
 	if (umount("/mnt")) BAD("last umount %d\n", errno);
 	if (dk->bad) BAD("the disk got a request it does not know\n");
 out:
