@@ -15,7 +15,7 @@ vfat) mkfs.vfat -F 32 -s 1 "$W/disk" ;;
 ext4) mkfs.ext4 -F -b 4096 -O ^metadata_csum,^64bit,inline_data,casefold "$W/disk" ;;	# without checksums the damage gets further
 erofs) rm -rf "$W/tree"; mkdir -p "$W/tree/d/many"
   for i in $(seq 300); do echo "$i" > "$W/tree/d/many/a_name_of_some_length_$i"; done
-  for i in 1 2 3 4 5 6; do head -c $((i * 90000)) /dev/urandom | base64 > "$W/tree/d/text$i"; head -c $((i * 9000)) /dev/urandom > "$W/tree/noise$i"; yes "$i" | head -c $((i * 700000)) > "$W/tree/same$i"; ln -s "d/text$i" "$W/tree/link$i"; done
+  for i in 1 2 3 4 5 6; do head -c $((i * 90000)) /dev/urandom | base64 > "$W/tree/d/text$i"; head -c $((i * 9000)) /dev/urandom > "$W/tree/noise$i"; yes "$i" | head -c $((i * 70000)) > "$W/tree/same$i"; ln -s "d/text$i" "$W/tree/link$i"; done
   mkfs.erofs -zlz4hc -C65536 -Enosbcrc,fragments,dedupe,ztailpacking "$W/disk" "$W/tree" && truncate -s %1M "$W/disk" ;;
 esac > "$W/mkfs.log" 2>&1 || { tail -3 "$W/mkfs.log"; exit 1; }
 printf '%s\n' "dir /dev 0755 0 0" "nod /dev/console 0600 0 0 c 5 1" "nod /dev/kmsg 0600 0 0 c 1 11" "file /init $W/init 0755 0 0" "file /disk $W/disk 0644 0 0" > "$W/list"
