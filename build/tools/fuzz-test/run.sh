@@ -2,11 +2,11 @@
 # run.sh <out dir of a debug build> <dir with syz-execprog and syz-executor, see build.sh> <work dir> [seconds] [corpus file]
 # Coverage-guided fuzzing of the system calls in QEMU (see init.c). The kernel needs KCOV, KCOV_INSTRUMENT_ALL and
 # KCOV_ENABLE_COMPARISONS next to KASAN and lockdep. Programs that reached new code are collected in <work dir>/corpus.
-# Good: no kernel report. The program before a report is in the log.
+# CALLS="openat$binder*,ioctl$BINDER*" limits it to these calls. Good: no kernel report. The program before a report is in the log.
 set -u
 H=$(cd "$(dirname "$0")" && pwd); O=$(realpath "$1"); B=$(realpath "$2"); mkdir -p "$3"; W=$(realpath "$3"); N=${4:-1800}; C=${5:-}
 aarch64-linux-gnu-gcc -O2 -static -o "$W/init" "$H/init.c" || exit 1
-printf '%s\n' /syz-execprog -executor=/syz-executor -stress -cover -repeat=0 -procs=2 -slowdown=3 -sandbox=none -output ${C:+/corpus} > "$W/args"
+printf '%s\n' /syz-execprog -executor=/syz-executor -stress -cover -repeat=0 -procs=2 -slowdown=3 -sandbox=none -output ${CALLS:+"-syscalls=$CALLS"} ${C:+/corpus} > "$W/args"
 { printf '%s\n' "dir /dev 0755 0 0" "nod /dev/console 0600 0 0 c 5 1" "file /init $W/init 0755 0 0" "file /args $W/args 0644 0 0" \
   "file /syz-execprog $B/syz-execprog 0755 0 0" "file /syz-executor $B/syz-executor 0755 0 0"
   [ -z "$C" ] || echo "file /corpus $(realpath "$C") 0644 0 0"; } > "$W/list"
