@@ -1089,6 +1089,15 @@ static int ext4_fc_perform_commit(journal_t *journal)
 	 * freed until the data flush is over.
 	 */
 	alloc_ctx = ext4_fc_lock(sb);
+	/*
+	 * ext4_fc_cleanup() runs before the journal is marked as not committing.
+	 * Changes that came in between, such as those of the tasks it has woken
+	 * up, went to STAGING and belong to this commit.
+	 */
+	list_splice_tail_init(&sbi->s_fc_dentry_q[FC_Q_STAGING],
+			      &sbi->s_fc_dentry_q[FC_Q_MAIN]);
+	list_splice_tail_init(&sbi->s_fc_q[FC_Q_STAGING],
+			      &sbi->s_fc_q[FC_Q_MAIN]);
 	list_for_each_entry(iter, &sbi->s_fc_q[FC_Q_MAIN], i_fc_list) {
 		ext4_set_inode_state(&iter->vfs_inode,
 				     EXT4_STATE_FC_FLUSHING_DATA);
