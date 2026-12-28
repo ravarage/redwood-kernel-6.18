@@ -1943,6 +1943,7 @@ static int inet_dump_addr(struct sk_buff *skb, struct netlink_callback *cb,
 		int ip_idx;
 	} *ctx = (void *)cb->ctx;
 	struct in_device *in_dev;
+	unsigned long s_ifindex;
 	struct net_device *dev;
 	int err = 0;
 
@@ -1970,7 +1971,13 @@ static int inet_dump_addr(struct sk_buff *skb, struct netlink_callback *cb,
 
 	cb->seq = inet_base_seq(tgt_net);
 
+	s_ifindex = ctx->ifindex;
 	for_each_netdev_dump(tgt_net, dev, ctx->ifindex) {
+		/* The device the dump stopped at is gone, do not
+		 * skip entries of the next one.
+		 */
+		if (dev->ifindex != s_ifindex)
+			ctx->ip_idx = 0;
 		in_dev = __in_dev_get_rcu(dev);
 		if (!in_dev)
 			continue;

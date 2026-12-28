@@ -1268,6 +1268,10 @@ check_cleanup_prefix_route(struct inet6_ifaddr *ifp, unsigned long *expires)
 		action = CLEANUP_PREFIX_RT_EXPIRE;
 
 		spin_lock(&ifa->lock);
+		if (ifa->valid_lft == INFINITY_LIFE_TIME) {
+			spin_unlock(&ifa->lock);
+			return CLEANUP_PREFIX_RT_NOP;
+		}
 
 		lifetime = addrconf_timeout_fixup(ifa->valid_lft, HZ);
 		/*
@@ -5477,6 +5481,7 @@ static int inet6_dump_addr(struct sk_buff *skb, struct netlink_callback *cb,
 		unsigned long ifindex;
 		int ip_idx;
 	} *ctx = (void *)cb->ctx;
+	unsigned long s_ifindex;
 	struct net_device *dev;
 	struct inet6_dev *idev;
 	int err = 0;
@@ -5505,7 +5510,13 @@ static int inet6_dump_addr(struct sk_buff *skb, struct netlink_callback *cb,
 	}
 
 	cb->seq = inet6_base_seq(tgt_net);
+	s_ifindex = ctx->ifindex;
 	for_each_netdev_dump(tgt_net, dev, ctx->ifindex) {
+		/* The device the dump stopped at is gone, do not
+		 * skip entries of the next one.
+		 */
+		if (dev->ifindex != s_ifindex)
+			ctx->ip_idx = 0;
 		idev = __in6_dev_get(dev);
 		if (!idev)
 			continue;
