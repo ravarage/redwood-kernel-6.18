@@ -43,8 +43,12 @@ enum { REQ_READ, REQ_WRITE, REQ_FLUSH, REQ_DISCARD, REQ_ZERO = 6 };
 #define F_FUA 0x200
 #define F_PREFLUSH 0x400
 
+/* the file that is only changed with F2FS atomic writes, as SQLite does: all of a change or nothing */
+#define ATOMIC 3
+#define F2FS_IOC(n) _IO(0xf5, n)
+
 struct ver { uint32_t size; uint8_t d[CAP]; };
-struct file { int first, n, synced; struct ver v[VERS]; char what[VERS][60]; };
+struct file { int n, synced; struct ver v[VERS]; char what[VERS][60]; };
 
 struct shared {
 	volatile int disk_lock, exp_lock, stop;
@@ -174,6 +178,24 @@ static void user(void)
 		if (f->n == VERS) k = 11;
 		fd = open(p, O_RDWR);
 		if (fd < 0) { BAD("open %s: %d\n", p, errno); return; }
+		if (i == ATOMIC && !strcmp(fs, "f2fs")) {
+			if (ioctl(fd, F2FS_IOC(1))) { BAD("atomic start %d\n", errno); return; }
+			k = 1 + rnd(6);
+			v = next_version(f, "atomic, %d writes (size %u)", k, size);
+			for (int j = 0; j < k; j++) {
+				o = rnd(cap - 100); n = 1 + rnd(rnd(2) ? 100 : cap - o);
+				for (uint32_t x = 0; x < n; x++) b[x] = 1 + rnd(255);
+				memcpy(v->d + o, b, n); if (o + n > v->size) v->size = o + n;
+				r |= pwrite(fd, b, n, o) != n;
+			}
+			ready(f);
+			if (!rnd(6)) {	/* given up: as if it had never been */
+				r |= ioctl(fd, F2FS_IOC(5)); lock(&sh->exp_lock); f->n--; unlock(&sh->exp_lock);
+			} else r |= ioctl(fd, F2FS_IOC(2));
+			if (!r) { fsync(fd); is_safe(f); }
+			{ static uint8_t c[CAP]; ssize_t l = pread(fd, c, CAP, 0); v = &f->v[0]; if (l != v->size || memcmp(c, v->d, l)) BAD("%s is wrong without a cut: %zd of %u\n", p, l, v->size); }
+			k = -1;
+		}
 		switch (k) {
 		case 0 ... 4:
 			v = next_version(f, "write %u+%u (size %u)", o, n, size);
@@ -242,6 +264,20 @@ static void power_cut(int nr)
 		fstat(fd, &st); l = pread(fd, got, CAP, 0); close(fd);
 		if (l != st.st_size) { BAD("cut %d: %s: read %zd of %ld, errno %d\n", nr, p, l, (long)st.st_size, errno); goto tell; }
 		if (n == 1 && st.st_size != f->v[0].size) { BAD("cut %d: %s: size %ld, not %u\n", nr, p, (long)st.st_size, f->v[0].size); goto tell; }
+		if (i == ATOMIC && !strcmp(fs, "f2fs")) {
+			for (ok = 0; ok < n && (st.st_size != f->v[ok].size || memcmp(got, f->v[ok].d, l)); ok++) ;
+			if (ok < n) continue;
+			BAD("cut %d: %s is neither the old nor the new state, size %ld\n", nr, p, (long)st.st_size);
+			for (int j = 0; j < n; j++) for (uint32_t x = 0, y; x < l; x = y) {
+				for (y = x; y < l && got[y] == f->v[j].d[y]; y++) ;
+				if ((x = y) == l) break;
+				for (; y < l && got[y] != f->v[j].d[y]; y++) ;
+				if (y - x > 20) say("PC   against state %d: %u to %u differ, %02x %02x not %02x %02x\n", j, x, y, got[x], got[x + 1], f->v[j].d[x], f->v[j].d[x + 1]);
+			}
+			goto tell;
+		}
+		/* its index can reach the disk before its data while fsync runs, except in strict mode */
+		if (n > 1 && how > 2 && !strcmp(fs, "f2fs") && !strstr(opts, "strict")) continue;
 		/* a mixture of the versions since the last fsync is fine, so look at each byte */
 		for (at = 0; at < l; at++) {
 			for (ok = 0; ok < n && (at < f->v[ok].size ? f->v[ok].d[at] : 0) != got[at]; ok++) ;
@@ -298,6 +334,14 @@ int main(void)
 		sh->f[i].n = 1; sh->f[i].v[0].size = 5; memcpy(sh->f[i].v[0].d, "start", 5); strcpy(sh->f[i].what[0], "start");
 	}
 	sync(); for (int i = 0; i < FILES; i++) sh->f[i].synced = 1;
+	if (!strstr(fs, "fat")) {	/* a hole that goes past the end must not make the file longer */
+		struct ver *v = &sh->f[2].v[0];
+
+		memset(v->d, 'h', 9080); memset(v->d + 9080, 0, CAP - 9080); v->size = 12358; strcpy(sh->f[2].what[0], "hole past the end");
+		fd = open("/mnt/f2", O_RDWR); (void)!pwrite(fd, v->d, v->size, 0);
+		if (fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, 9080, 8207) || fsync(fd)) BAD("hole %d\n", errno);
+		close(fd); power_cut(cuts++);
+	}
 	if (!(pu = fork())) { seed(sd); user(); exit(0); }
 	seed(sd + 1000003);
 	for (end = time(0) + secs; time(0) < end && sh->bad < 5; cuts++) { usleep(rnd(rnd(2) ? 30000 : 600000)); power_cut(cuts); }
