@@ -335,6 +335,31 @@ void ext4_fc_mark_ineligible(struct super_block *sb, int reason, handle_t *handl
 }
 
 /*
+ * May a change of @handle go to the fast commit log? Not while a transaction
+ * that is ineligible is being committed. The transaction of @handle can be the
+ * next one: it must do without a fast commit then as well, because the change
+ * is not in the log.
+ */
+static bool ext4_fc_can_track(struct super_block *sb, handle_t *handle)
+{
+	struct ext4_sb_info *sbi = EXT4_SB(sb);
+	tid_t tid = handle->h_transaction->t_tid;
+	int alloc_ctx;
+
+	if (!ext4_test_mount_flag(sb, EXT4_MF_FC_INELIGIBLE))
+		return true;
+
+	alloc_ctx = ext4_fc_lock(sb);
+	if (!ext4_test_mount_flag(sb, EXT4_MF_FC_INELIGIBLE) ||
+	    tid_gt(tid, sbi->s_fc_ineligible_tid)) {
+		sbi->s_fc_ineligible_tid = tid;
+		ext4_set_mount_flag(sb, EXT4_MF_FC_INELIGIBLE);
+	}
+	ext4_fc_unlock(sb, alloc_ctx);
+	return false;
+}
+
+/*
  * Generic fast commit tracking function. If this is the first time this we are
  * called after a full commit, we initialize fast commit fields and then call
  * __fc_track_fn() with update = 0. If we have already been called after a full
@@ -470,7 +495,7 @@ void ext4_fc_track_unlink(handle_t *handle, struct dentry *dentry)
 	if (ext4_fc_disabled(inode->i_sb))
 		return;
 
-	if (ext4_test_mount_flag(inode->i_sb, EXT4_MF_FC_INELIGIBLE))
+	if (!ext4_fc_can_track(inode->i_sb, handle))
 		return;
 
 	__ext4_fc_track_unlink(handle, inode, dentry);
@@ -497,7 +522,7 @@ void ext4_fc_track_link(handle_t *handle, struct dentry *dentry)
 	if (ext4_fc_disabled(inode->i_sb))
 		return;
 
-	if (ext4_test_mount_flag(inode->i_sb, EXT4_MF_FC_INELIGIBLE))
+	if (!ext4_fc_can_track(inode->i_sb, handle))
 		return;
 
 	__ext4_fc_track_link(handle, inode, dentry);
@@ -524,7 +549,7 @@ void ext4_fc_track_create(handle_t *handle, struct dentry *dentry)
 	if (ext4_fc_disabled(inode->i_sb))
 		return;
 
-	if (ext4_test_mount_flag(inode->i_sb, EXT4_MF_FC_INELIGIBLE))
+	if (!ext4_fc_can_track(inode->i_sb, handle))
 		return;
 
 	__ext4_fc_track_create(handle, inode, dentry);
@@ -562,7 +587,7 @@ void ext4_fc_track_inode(handle_t *handle, struct inode *inode)
 		return;
 	}
 
-	if (ext4_test_mount_flag(inode->i_sb, EXT4_MF_FC_INELIGIBLE))
+	if (!ext4_fc_can_track(inode->i_sb, handle))
 		return;
 
 	/*
@@ -635,7 +660,7 @@ void ext4_fc_track_range(handle_t *handle, struct inode *inode, ext4_lblk_t star
 	if (ext4_fc_disabled(inode->i_sb))
 		return;
 
-	if (ext4_test_mount_flag(inode->i_sb, EXT4_MF_FC_INELIGIBLE))
+	if (!ext4_fc_can_track(inode->i_sb, handle))
 		return;
 
 	if (ext4_has_inline_data(inode)) {
