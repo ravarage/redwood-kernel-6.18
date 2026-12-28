@@ -20,6 +20,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <linux/aio_abi.h>
 #include <linux/dm-ioctl.h>
 #include <linux/falloc.h>
 #include <linux/fs.h>
@@ -63,6 +64,18 @@ static void start(void)
 	seed(arg("seed", 1));
 }
 static void stop(void) { sync(); sleep(1); reboot(RB_POWER_OFF); }
+
+/* One write with io_submit() */
+static ssize_t aio_write(int fd, void *b, size_t n, off_t o, int flags)
+{
+	static aio_context_t ctx; struct iocb cb = { .aio_fildes = fd, .aio_lio_opcode = IOCB_CMD_PWRITE, .aio_buf = (uintptr_t)b, .aio_nbytes = n, .aio_offset = o, .aio_rw_flags = flags }, *p = &cb;
+	struct io_event e;
+
+	if (!ctx && syscall(__NR_io_setup, 1, &ctx)) return -1;
+	if (syscall(__NR_io_submit, ctx, 1, &p) != 1 || syscall(__NR_io_getevents, ctx, 1, 1, &e, 0) != 1) return -1;
+	if (e.res < 0) errno = -e.res;
+	return e.res;
+}
 
 /* /dev/loop0 on the file @f. Nobody keeps the device open: it would keep its cache from one mount to the next. */
 static int loop(int f)
