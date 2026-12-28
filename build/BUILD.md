@@ -51,10 +51,14 @@ may refuse the image but must not crash or hang; `seed` and `rounds` repeat a ro
 
 `tools/fs-data-test/` changes files at random (writes, truncates, holes, mappings, direct I/O, copies, mounts) and compares them
 with a copy in memory: `FS=ext4`, `f2fs`, `exfat` or `vfat`, `OPTS=` mount options, `MKFS=` format options, `ENC=1` encrypted files.
+`FS=tmpfs` tests memory files that are swapped out to zram. `CLEAN=1` trims, cleans and defragments meanwhile, and with
+`OPTS=discard` blocks that were given back turn to zeros.
 
 `tools/fs-power-test/` cuts the power of a disk while files are written and synced, a few times a second, and checks that every
 synced file is still there and right after the next mount. Same `FS=`, `OPTS=` and `MKFS=`; `ENC=1` encrypts the files, `FULL=1`
 keeps the disk nearly full, `UNDO=1` turns the checkpoints of F2FS off and on, as Android does at the first start after an update.
+`USERS=4` lets four processes write at once, `CHURN=1` reuses metadata blocks all the time, `CLEAN=1` is as above. `SLOW=1`
+answers some writes late and out of order, as a real disk does: a missing wait for a write shows only with it.
 
 `tools/fs-tree-test/` makes, links, renames, swaps and deletes files and folders, also in folders that ignore case and are
 encrypted, and compares the names, link counts and attributes with a list; `CUT=1` looks at them after power cuts. What

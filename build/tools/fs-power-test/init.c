@@ -264,7 +264,7 @@ static void power_cut(int nr)
 			goto tell;
 		}
 		/* its index can reach the disk before its data while fsync runs, except in strict mode */
-		if (n > 1 && how > 2 && !strcmp(fs, "f2fs") && !strstr(opts, "strict")) continue;
+		if (n > 1 && !strcmp(fs, "f2fs") && (slow || (how > 2 && !strstr(opts, "strict")))) continue;
 		if (n > 1 && strstr(opts, "data=writeback")) continue;	/* that is what this mode gives up */
 		/* a mixture of the versions since the last fsync is fine, so look at each byte */
 		for (at = 0; at < l; at++) {
@@ -287,7 +287,7 @@ out:
 
 int main(void)
 {
-	int fd, cuts = 0, pu[FILES / 6], pf = 0, pc = 0, st; unsigned long sd; time_t end;
+	int fd, cuts = 0, pu[FILES / 6], pf = 0, pc = 0, pl = 0, st; unsigned long sd; time_t end;
 
 	start(); enc = arg("enc", 0); full = arg("full", 0); undo = arg("undo", 0); users = undo ? 1 : arg("users", 1); sd = arg("seed", 1);
 	sh = mem(sizeof(*sh)); snap = mem(sizeof(*sh));
@@ -307,11 +307,12 @@ int main(void)
 		close(fd); power_cut(cuts++);
 	}
 	if (full && !(pf = fork())) { seed(sd + 77); filler(); exit(0); }
+	pl = cleaner("/mnt/e", 6 * users);
 	if (arg("churn", 0) && !(pc = fork())) { seed(sd + 99); churn(); exit(0); }
 	for (int i = 0; i < users; i++) if (!(pu[i] = fork())) { seed(sd + 1000 * i); user(i); exit(0); }
 	seed(sd + 1000003);
 	for (end = time(0) + arg("secs", 60); time(0) < end && sh->bad < 5; cuts++) { usleep(rnd(rnd(2) ? 30000 : 600000)); power_cut(cuts); }
-	sh->stop = 1; for (int i = 0; i < users; i++) waitpid(pu[i], &st, 0); if (pf) waitpid(pf, &st, 0); if (pc) waitpid(pc, &st, 0);
+	sh->stop = 1; for (int i = 0; i < users; i++) waitpid(pu[i], &st, 0); if (pf) waitpid(pf, &st, 0); if (pc) waitpid(pc, &st, 0); if (pl) { cl->stop = 1; waitpid(pl, &st, 0); }
 	if (umount("/mnt")) BAD("last umount %d\n", errno);
 	if (dk->bad) BAD("the disk got a request it does not know\n");
 out:

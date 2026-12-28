@@ -20,6 +20,7 @@
 #include <unistd.h>
 #include <linux/dm-ioctl.h>
 #include <linux/falloc.h>
+#include <linux/fs.h>
 #include <linux/fscrypt.h>
 #include <linux/loop.h>
 
@@ -84,6 +85,38 @@ static int give_key(const char *dir)
 	return r;
 }
 
+static void lock(volatile int *l) { while (__sync_lock_test_and_set(l, 1)) sched_yield(); }
+static void unlock(volatile int *l) { __sync_lock_release(l); }
+static void *mem(size_t n) { void *p = mmap(0, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0); if (p == MAP_FAILED) { say("BUG: no memory for the test\n"); stop(); } return p; }
+static struct { volatile int lock, stop; } *cl;
+
+/* clean=1: a process trims, cleans and defragments the files f0 to f<@nr - 1> of @dir while they are in use, as Android does at night. It opens files only with cl->lock. */
+static int cleaner(const char *dir, int nr)
+{
+	int pid;
+
+	if (!arg("clean", 0)) return 0;
+	cl = mem(sizeof(*cl));
+	if ((pid = fork())) return pid;
+	seed(arg("seed", 1) + 55);
+	while (!cl->stop) {
+		struct fstrim_range t = { .len = ~0ull }; struct { uint64_t start, len; } g = { 0, 1 << 20 }; uint32_t now = rnd(2); int d, f; char p[60];
+
+		usleep(rnd(100000));
+		lock(&cl->lock);
+		d = open(dir, O_RDONLY);
+		if (!rnd(3)) ioctl(d, FITRIM, &t);
+		if (!strcmp(fs, "f2fs")) {
+			for (int i = rnd(6); i; i--) ioctl(d, _IOW(0xf5, 6, uint32_t), &now);	/* F2FS_IOC_GARBAGE_COLLECT */
+			snprintf(p, 60, "%s/f%d", dir, rnd(nr)); f = open(p, O_RDWR);
+			if (f >= 0 && !rnd(3)) ioctl(f, _IOWR(0xf5, 8, g), &g);				/* F2FS_IOC_DEFRAGMENT */
+			if (f >= 0) close(f);
+		}
+		close(d); unlock(&cl->lock);
+	}
+	exit(0);
+}
+
 /*
  * ---- a disk that can lose its power ----
  * A process answers for it through dm-user and knows which writes are safe: those before the last flush, and those with FUA.
@@ -102,10 +135,8 @@ static struct disk {
 	struct { uint32_t sector, n, at; } w[WRITES];
 } *dk;
 static uint8_t *live, *safe, *wlog, *cut;
+static int slow;		/* slow=1: some writes take long, and others and flushes overtake them */
 
-static void lock(volatile int *l) { while (__sync_lock_test_and_set(l, 1)) sched_yield(); }
-static void unlock(volatile int *l) { __sync_lock_release(l); }
-static void *mem(size_t n) { void *p = mmap(0, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0); if (p == MAP_FAILED) { say("BUG: no memory for the test\n"); stop(); } return p; }
 
 static dev_t number(const char *path)
 {
@@ -154,6 +185,7 @@ static void disk(void)
 		if (type == REQ_WRITE && !l && r.m.flags & F_PREFLUSH) type = REQ_FLUSH;	/* how device mapper sends it */
 		if (type < REQ_FLUSH && (l > sizeof(r.d) || o + l > SIZE)) { dk->bad++; break; }
 		if (type == REQ_WRITE && whole(f, r.d, l, 0)) break;
+		if (slow && type == REQ_WRITE && !rnd(8)) usleep(1000 + rnd(30000));
 		lock(&dk->lock);
 		if (type == REQ_READ) memcpy(r.d, live + o, back = l);
 		else if (type == REQ_FLUSH) { make_safe(); dk->flushes++; }
@@ -185,6 +217,7 @@ static int disk_start(void)
 {
 	char table[40]; int fd; ssize_t r;
 
+	slow = arg("slow", 0);
 	put("/proc/sys/vm/dirty_writeback_centisecs", "50"); put("/proc/sys/vm/dirty_expire_centisecs", "100");
 	dk = mem(sizeof(*dk)); live = mem(SIZE); safe = mem(SIZE); wlog = mem(LOGSZ);
 	fd = open("/disk", O_RDONLY); for (size_t o = 0; o < SIZE && (r = read(fd, live + o, SIZE - o)) > 0; o += r) ;
@@ -194,7 +227,7 @@ static int disk_start(void)
 	sprintf(table, "0 %u disk", SIZE / 512);
 	if (dm("x", "/dev/x", 0, SIZE / 512, "user", table)) return -1;
 	mknod("/dev/udisk", S_IFCHR | 0600, number("/sys/class/misc/dm-user!disk/dev"));
-	if (!fork()) disk();
+	for (int i = 0; i < (slow ? 8 : 1); i++) if (!fork()) { seed(arg("seed", 1) + 777 * i); disk(); }
 	usleep(300000);
 	return 0;
 }

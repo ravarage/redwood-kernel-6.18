@@ -191,6 +191,8 @@ static void power_cut(void)
 		for (int d = 0; d < DIRS; d++) for (int i = 0; i < NAMES; i++) if (e[d][i].ino == n) nm = e[d][i].name, at = d;
 		/* F2FS promises this only with fsync_mode=strict (xfstests generic/342) */
 		if (in[n].reused && !strcmp(fs, "f2fs") && !strstr(opts, "strict")) { given_up++; continue; }
+		/* without the key, the recovery of F2FS cannot tell that a deleted name differs only in case: then there are both, and the old one is found */
+		{ int o = find_in(old_e[at], nm, 1); if (o >= 0 && !strcmp(fs, "f2fs") && !strcmp(top[at].name, "foldenc") && strcmp(old_e[at][o].name, nm)) { given_up++; continue; } }
 		say("TR   it was at %s, name reused %d\n", in[n].at, in[n].reused);
 		for (unsigned int h = nh > HIST ? nh - HIST : 0; h < nh; h++) if (strcasestr(hist[h % HIST], nm) || strcasestr(hist[h % HIST], strchr(in[n].at, '/') + 1)) say("TR   %u %s\n", nh - h, hist[h % HIST]);
 		BAD("cut %d (%s): file %s/%s with %08x is lost%s\n", cuts, what, top[at].name, nm, in[n].data, in[n].kept ? " after fsync" : "");

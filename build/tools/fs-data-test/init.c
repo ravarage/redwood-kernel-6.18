@@ -98,8 +98,10 @@ static void remount(void)
 		return;
 	}
 	for (int i = 0; i < FILES; i++) close(m[i].fd);
+	if (cl) lock(&cl->lock);
 	if (umount("/mnt")) { bad++; say("FX BAD umount %d\n", errno); }
 	if (domount()) { say("FX BAD mount %d\n", errno); bad++; }
+	if (cl) unlock(&cl->lock);
 	openall();
 	for (int i = 0; i < FILES; i++) { note(&m[i], "mount"); check(&m[i], "after a mount"); }
 }
@@ -237,7 +239,7 @@ static void op(struct model *f)
 
 int main(void)
 {
-	unsigned long ops = 0; int l, fd; ssize_t n; time_t end;
+	unsigned long ops = 0, trims = 0; int l, fd; ssize_t n; time_t end;
 
 	start(); enc = arg("enc", 0); memory = !strcmp(fs, "tmpfs");
 	buf = mmap(0, MAX + 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -249,15 +251,19 @@ int main(void)
 		snprintf(m[i].name, sizeof(m[i].name), enc ? "/mnt/e/f%d" : "/mnt/f%d", i);
 		m[i].cap = (uint32_t[]){ 100, 3000, 20000, 70000, 300000, memory ? MAX : 512 * 1024 }[i]; m[i].d = calloc(1, MAX + 8192);
 	}
+	cleaner(enc ? "/mnt/e" : "/mnt", FILES);	/* before the files are open: it would hold them too */
 	openall();
 	for (end = time(0) + arg("secs", 60); time(0) < end && bad < 5; ops++) {
 		op(&m[rnd(FILES)]);
 		if (!rnd(400)) remount();
 	}
+	if (cl) { cl->stop = 1; wait(0); }
 	if (bad < 5) remount();
+	for (int i = 0; i < FILES; i++) close(m[i].fd);
 	umount("/mnt");
+	if (!memory) { char b[300] = ""; fd = open("/sys/block/loop0/stat", O_RDONLY); (void)!read(fd, b, 299); close(fd); sscanf(b, "%*u %*u %*u %*u %*u %*u %*u %*u %*u %*u %*u %lu", &trims); }
 out:
-	say("FX END bad=%d ops=%lu paged-out=%d collapsed=%d\n", bad, ops, did[0], did[1]);
+	say("FX END bad=%d ops=%lu paged-out=%d collapsed=%d discards=%lu\n", bad, ops, did[0], did[1], trims);
 	stop();
 	return 0;
 }
