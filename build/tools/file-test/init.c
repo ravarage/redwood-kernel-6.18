@@ -1,6 +1,6 @@
 /* Checks for QEMU: holes punched in huge tmpfs files, direct I/O page pins, short writes of a loop device, inotify, guard pages with userfaultfd,
  * open/close races on one file descriptor, close_range(). "FT FIX <name> 1" is a fix that shows from user space, 0 is the old behaviour.
- * Prints "FT END bad=<n> died=<n> fixes=<n>/11". */
+ * Prints "FT END bad=<n> died=<n> fixes=<n>/12". */
 #include "nolibc.h"
 #include <linux/userfaultfd.h>
 #include <linux/loop.h>
@@ -230,6 +230,24 @@ static void pipe_size(void)
 	fix("pipe_size_limit", r < 0 && !strcmp(old, new));
 }
 
+/* No file reaches a size limit above 2^63, so it must not stop a write. */
+static void size_limit(void)
+{
+	struct { u soft, hard; } old, new;
+	int fd = open("/t/limit", O_CREAT | O_RDWR, 0600);
+	long r;
+
+	syscall(__NR_prlimit64, 0, RLIMIT_FSIZE, 0, &old);
+	new = old;
+	new.soft = 1UL << 63;
+	if (syscall(__NR_prlimit64, 0, RLIMIT_FSIZE, &new, 0))
+		bad("prlimit", errno, 0);
+	r = pw(fd, "x", 1, 0);
+	syscall(__NR_prlimit64, 0, RLIMIT_FSIZE, &old, 0);
+	close(fd);
+	fix("huge_size_limit", r == 1);
+}
+
 /* bind() to any port gives a port of its own, also to sockets that may share one. */
 static void any_port(void)
 {
@@ -304,8 +322,8 @@ static void pty(void)
 
 int main(void){ mkdir("/proc",0755); mkdir("/dev",0755); mkdir("/t",0755); mount("proc","/proc","proc",0,0); mount("dev","/dev","devtmpfs",0,0); mknod("/dev/kmsg",S_IFCHR|0600,makedev(1,11)); mknod("/dev/zero",S_IFCHR|0600,makedev(1,5)); k=open("/dev/kmsg",O_WRONLY);
 	sh=mmap(0,PG,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0); if(mount("t","/t","tmpfs",0,"huge=always")) bad("tmpfs",errno,0);
-	pins(); loop_short(); inot(); guard_test(); ranges(); listing(); proc_listing("/proc/net/dev_snmp6"); proc_listing("/proc/sys/net/ipv4/conf"); small_hole(); pipe_size(); any_port(); pty(); long th=vmstat("thp_file_alloc ");
+	pins(); loop_short(); inot(); guard_test(); ranges(); listing(); proc_listing("/proc/net/dev_snmp6"); proc_listing("/proc/sys/net/ipv4/conf"); small_hole(); pipe_size(); size_limit(); any_port(); pty(); long th=vmstat("thp_file_alloc ");
 	int n=0,pid[9]; for(u i=0;i<3;i++) if(!(pid[n++]=fork())) punch(i); for(u i=0;i<2;i++) if(!(pid[n++]=fork())) noise(i); if(!(pid[n++]=fork())) compact(0); if(!(pid[n++]=fork())) reopen();
 	for(int i=0;i<SECS;i++) sleep(1); sh[1]=1; int died=0; for(int i=0;i<n;i++){ int st=1,t=0; while(waitpid(pid[i],&st,WNOHANG)<=0&&t++<150) msleep(100); if(t>=150){ say("FT stuck %d\n",i); died++; } else if(st){ say("FT died %d status %x\n",i,st); died++; } }
 	th=vmstat("thp_file_alloc ")-th; say("FT holes checked %lu, huge pages %ld, noise rounds %lu, racing reads %lu\n",sh[2],th,sh[3],sh[4]); if(!sh[2]||!th||!sh[3]||!sh[4]) bad("no work",th,0);
-	say("FT END bad=%lu died=%d fixes=%d/11\n",sh[0],died,fixes); msleep(300); reboot(LINUX_REBOOT_CMD_POWER_OFF); return 0; }
+	say("FT END bad=%lu died=%d fixes=%d/12\n",sh[0],died,fixes); msleep(300); reboot(LINUX_REBOOT_CMD_POWER_OFF); return 0; }
