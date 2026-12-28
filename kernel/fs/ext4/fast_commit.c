@@ -762,6 +762,19 @@ static u8 *ext4_fc_reserve_space(struct super_block *sb, int len, u32 *crc)
 	return sbi->s_fc_bh->b_data;
 }
 
+/* Wait for the blocks of this fast commit that are before the current one */
+static int ext4_fc_wait_blocks(journal_t *journal)
+{
+	int i;
+
+	for (i = journal->j_fc_off - 2; i >= 0 && journal->j_fc_wbuf[i]; i--) {
+		wait_on_buffer(journal->j_fc_wbuf[i]);
+		if (!buffer_uptodate(journal->j_fc_wbuf[i]))
+			return -EIO;
+	}
+	return 0;
+}
+
 /*
  * Complete a fast commit by writing tail tag.
  *
@@ -775,7 +788,7 @@ static int ext4_fc_write_tail(struct super_block *sb, u32 crc)
 	struct ext4_sb_info *sbi = EXT4_SB(sb);
 	struct ext4_fc_tl tl;
 	struct ext4_fc_tail tail;
-	int off, bsize = sbi->s_journal->j_blocksize;
+	int ret, off, bsize = sbi->s_journal->j_blocksize;
 	u8 *dst;
 
 	/*
@@ -804,6 +817,10 @@ static int ext4_fc_write_tail(struct super_block *sb, u32 crc)
 	dst += sizeof(tail.fc_crc);
 	memset(dst, 0, bsize - off); /* Don't leak uninitialized memory. */
 
+	/* the flush that comes with the tail covers only what has arrived */
+	ret = ext4_fc_wait_blocks(sbi->s_journal);
+	if (ret)
+		return ret;
 	ext4_fc_submit_bh(sb, true);
 
 	return 0;
