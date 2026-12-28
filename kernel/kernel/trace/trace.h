@@ -221,6 +221,12 @@ struct array_buffer {
 
 #define TRACE_FLAGS_MAX_SIZE		32
 
+/*
+ * In trace_iterator::iter_flags, next to enum trace_iter_flags: opening the file
+ * paused the trace. Not in the enum, which prebuilt modules see.
+ */
+#define TRACE_FILE_PAUSE	0x80
+
 struct trace_options {
 	struct tracer			*tracer;
 	struct trace_option_dentry	*topts;

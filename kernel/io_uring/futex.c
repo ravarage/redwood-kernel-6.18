@@ -187,8 +187,10 @@ static void io_futex_wakev_fn(struct wake_q_head *wake_q, struct futex_q *q)
 	struct io_kiocb *req = q->wake_data;
 	struct io_futex *iof = io_kiocb_to_cmd(req, struct io_futex);
 
-	if (!io_futexv_claim(iof))
+	if (!io_futexv_claim(iof)) {
+		__futex_wake_mark(q);
 		return;
+	}
 	if (unlikely(!__futex_wake_mark(q)))
 		return;
 
