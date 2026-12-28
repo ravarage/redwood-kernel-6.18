@@ -127,10 +127,64 @@ static void listing(void)
 	fix("listing of tmpfs", !wrong);
 }
 
+static int tun(const char *name)
+{
+	struct { char name[16]; short flags; char pad[22]; } r = { .flags = 0x1001 };	/* IFF_TUN | IFF_NO_PI */
+	int fd = open("/dev/tun", O_RDWR);
+
+	memcpy(r.name, name, strlen(name) + 1);
+	if (fd < 0 || ioctl(fd, 0x400454ca, &r))	/* TUNSETIFF */
+		bad("tun", errno, fd);
+	return fd;
+}
+
+/* The same for /proc, where network devices come and go. */
+static void proc_listing(void)
+{
+	int keep[8], other[4] = { 0 }, wrong = 0, round, i, n, fd;
+	char d[32], name[8];
+	u x = 88172645463325252UL;
+
+	mknod("/dev/tun", S_IFCHR | 0600, makedev(10, 200));
+	for (i = 0; i < 8; i++) {
+		snprintf(name, sizeof(name), "m%d", i);
+		keep[i] = tun(name);
+	}
+	for (round = 0; round < 40; round++) {
+		int seen[8] = { 0 };
+
+		fd = open("/proc/net/dev_snmp6", O_RDONLY | O_DIRECTORY);
+		for (n = 0; n < 100 && syscall(__NR_getdents64, fd, d, 24) > 0; n++) {
+			if (d[19] == 'm')
+				seen[(d[20] - '0') & 7]++;
+			x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+			i = x & 3;
+			if (x & 4)
+				continue;
+			snprintf(name, sizeof(name), "%c%d", i & 1 ? 'a' : 'z', i);
+			if (other[i])
+				close(other[i]);
+			other[i] = other[i] ? 0 : tun(name);
+		}
+		close(fd);
+		if (n >= 100)
+			bad("proc listing without an end", round, n);
+		for (i = 0; i < 8; i++)
+			wrong += seen[i] != 1;
+	}
+	for (i = 0; i < 8; i++)
+		close(keep[i]);
+	for (i = 0; i < 4; i++)
+		if (other[i])
+			close(other[i]);
+	say("FT devices missing or twice in a listing: %d of %d\n", wrong, 40 * 8);
+	fix("listing of /proc", !wrong);
+}
+
 int main(void){ mkdir("/proc",0755); mkdir("/dev",0755); mkdir("/t",0755); mount("proc","/proc","proc",0,0); mount("dev","/dev","devtmpfs",0,0); mknod("/dev/kmsg",S_IFCHR|0600,makedev(1,11)); mknod("/dev/zero",S_IFCHR|0600,makedev(1,5)); k=open("/dev/kmsg",O_WRONLY);
 	sh=mmap(0,PG,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0); if(mount("t","/t","tmpfs",0,"huge=always")) bad("tmpfs",errno,0);
-	pins(); loop_short(); inot(); guard_test(); ranges(); listing(); long th=vmstat("thp_file_alloc ");
+	pins(); loop_short(); inot(); guard_test(); ranges(); listing(); proc_listing(); long th=vmstat("thp_file_alloc ");
 	int n=0,pid[9]; for(u i=0;i<3;i++) if(!(pid[n++]=fork())) punch(i); for(u i=0;i<2;i++) if(!(pid[n++]=fork())) noise(i); if(!(pid[n++]=fork())) compact(0); if(!(pid[n++]=fork())) reopen();
 	for(int i=0;i<SECS;i++) sleep(1); sh[1]=1; int died=0; for(int i=0;i<n;i++){ int st=1,t=0; while(waitpid(pid[i],&st,WNOHANG)<=0&&t++<150) msleep(100); if(t>=150){ say("FT stuck %d\n",i); died++; } else if(st){ say("FT died %d status %x\n",i,st); died++; } }
 	th=vmstat("thp_file_alloc ")-th; say("FT holes checked %lu, huge pages %ld, noise rounds %lu, racing reads %lu\n",sh[2],th,sh[3],sh[4]); if(!sh[2]||!th||!sh[3]||!sh[4]) bad("no work",th,0);
-	say("FT END bad=%lu died=%d fixes=%d/5\n",sh[0],died,fixes); msleep(300); reboot(LINUX_REBOOT_CMD_POWER_OFF); return 0; }
+	say("FT END bad=%lu died=%d fixes=%d/6\n",sh[0],died,fixes); msleep(300); reboot(LINUX_REBOOT_CMD_POWER_OFF); return 0; }
