@@ -1985,8 +1985,15 @@ int f2fs_write_checkpoint(struct f2fs_sb_info *sbi, struct cp_control *cpc)
 
 	if (!is_sbi_flag_set(sbi, SBI_IS_DIRTY) &&
 		((cpc->reason & CP_FASTBOOT) || (cpc->reason & CP_SYNC) ||
-		((cpc->reason & CP_DISCARD) && !sbi->discard_blks)))
+		((cpc->reason & CP_DISCARD) && !sbi->discard_blks))) {
+		/* sync(): data may have been written in place since */
+		if ((cpc->reason & CP_SYNC) && !test_opt(sbi, NOBARRIER)) {
+			err = f2fs_flush_device_cache(sbi);
+			if (!err)
+				err = blkdev_issue_flush(sbi->sb->s_bdev);
+		}
 		goto out;
+	}
 	if (unlikely(f2fs_cp_error(sbi))) {
 		err = -EIO;
 		goto out;
