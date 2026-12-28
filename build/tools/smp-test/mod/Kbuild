@@ -1,0 +1,1 @@
+obj-m := smp_fake.o
