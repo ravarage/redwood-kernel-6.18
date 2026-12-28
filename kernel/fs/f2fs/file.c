@@ -361,6 +361,22 @@ bool f2fs_need_node_sync(struct inode *inode)
 		need_inode_page_update(sbi, inode->i_ino);
 }
 
+/*
+ * What was written before f2fs_do_sync_file() read @seq is safe now. Others may
+ * have written since, and still need the flag for their own fsync().
+ */
+static void f2fs_clear_unsynced(struct inode *inode, int flag, int seq)
+{
+	atomic_t *now = &F2FS_I(inode)->unsynced_seq;
+
+	if (atomic_read(now) != seq)
+		return;
+	clear_inode_flag(inode, flag);
+	smp_mb__after_atomic();
+	if (atomic_read(now) != seq)
+		set_inode_flag(inode, flag);
+}
+
 static int f2fs_do_sync_file(struct file *file, loff_t start, loff_t end,
 						int datasync, bool atomic)
 {
@@ -374,6 +390,7 @@ static int f2fs_do_sync_file(struct file *file, loff_t start, loff_t end,
 		.nr_to_write = LONG_MAX,
 	};
 	unsigned int seq_id = 0;
+	int seq = atomic_read(&F2FS_I(inode)->unsynced_seq);
 	const bool commit = atomic;
 
 	if (unlikely(f2fs_readonly(inode->i_sb)))
@@ -389,6 +406,11 @@ static int f2fs_do_sync_file(struct file *file, loff_t start, loff_t end,
 		set_inode_flag(inode, FI_NEED_IPU);
 	ret = file_write_and_wait_range(file, start, end);
 	clear_inode_flag(inode, FI_NEED_IPU);
+
+	/* a write of somebody else that goes on may miss the flush below */
+	seq = atomic_read_acquire(&F2FS_I(inode)->unsynced_seq);
+	if (mapping_tagged(inode->i_mapping, PAGECACHE_TAG_WRITEBACK))
+		seq--;
 
 	if (ret || is_sbi_flag_set(sbi, SBI_CP_DISABLED)) {
 		trace_f2fs_sync_file_exit(inode, cp_reason, datasync, ret);
@@ -454,8 +476,8 @@ go_write:
 		 * will be used only for fsynced inodes after checkpoint.
 		 */
 		try_to_fix_pino(inode);
-		clear_inode_flag(inode, FI_APPEND_WRITE);
-		clear_inode_flag(inode, FI_UPDATE_WRITE);
+		f2fs_clear_unsynced(inode, FI_APPEND_WRITE, seq);
+		f2fs_clear_unsynced(inode, FI_UPDATE_WRITE, seq);
 		goto out;
 	}
 sync_nodes:
@@ -496,13 +518,13 @@ sync_nodes:
 
 	/* once recovery info is written, don't need to tack this */
 	f2fs_remove_ino_entry(sbi, ino, APPEND_INO);
-	clear_inode_flag(inode, FI_APPEND_WRITE);
+	f2fs_clear_unsynced(inode, FI_APPEND_WRITE, seq);
 flush_out:
 	if (!commit && F2FS_OPTION(sbi).fsync_mode != FSYNC_MODE_NOBARRIER)
 		ret = f2fs_issue_flush(sbi, inode->i_ino);
 	if (!ret) {
 		f2fs_remove_ino_entry(sbi, ino, UPDATE_INO);
-		clear_inode_flag(inode, FI_UPDATE_WRITE);
+		f2fs_clear_unsynced(inode, FI_UPDATE_WRITE, seq);
 		f2fs_remove_ino_entry(sbi, ino, FLUSH_INO);
 	}
 	f2fs_update_time(sbi, REQ_TIME);
@@ -5919,7 +5941,7 @@ static int f2fs_dio_write_end_io(struct kiocb *iocb, ssize_t size, int error,
 	if (size && iocb->ki_pos + size > i_size_read(inode))
 		f2fs_i_size_write(inode, iocb->ki_pos + size);
 	if (!f2fs_lfs_mode(sbi))
-		set_inode_flag(inode, FI_UPDATE_WRITE);
+		f2fs_set_unsynced(inode, FI_UPDATE_WRITE);
 
 	f2fs_update_time(sbi, REQ_TIME);
 	f2fs_update_iostat(sbi, NULL, APP_DIRECT_IO, size);

@@ -1431,7 +1431,7 @@ unlock_continue:
 	f2fs_i_compr_blocks_update(inode, cc->valid_nr_cpages, true);
 	add_compr_block_stat(inode, cc->valid_nr_cpages);
 
-	set_inode_flag(cc->inode, FI_APPEND_WRITE);
+	f2fs_set_unsynced(cc->inode, FI_APPEND_WRITE);
 
 	f2fs_put_dnode(&dn);
 	if (quota_inode)

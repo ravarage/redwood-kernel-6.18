@@ -1823,7 +1823,7 @@ next_block:
 				goto sync_out;
 			if (flag == F2FS_GET_BLOCK_PRE_DIO)
 				file_need_truncate(inode);
-			set_inode_flag(inode, FI_APPEND_WRITE);
+			f2fs_set_unsynced(inode, FI_APPEND_WRITE);
 			break;
 		default:
 			WARN_ON_ONCE(1);
@@ -3127,13 +3127,13 @@ got_it:
 		f2fs_put_dnode(&dn);
 		if (fio->need_lock == LOCK_REQ)
 			f2fs_unlock_op(fio->sbi, &lc);
+		/* before it can be complete: others may wait for it in fsync() */
+		f2fs_set_unsynced(inode, FI_UPDATE_WRITE);
 		err = f2fs_inplace_write_data(fio);
 		if (err) {
 			if (fscrypt_inode_uses_fs_layer_crypto(inode))
 				fscrypt_finalize_bounce_page(&fio->encrypted_page);
 			folio_end_writeback(folio);
-		} else {
-			set_inode_flag(inode, FI_UPDATE_WRITE);
 		}
 		trace_f2fs_do_write_data_page(folio, IPU);
 		return err;
@@ -3165,7 +3165,7 @@ got_it:
 	/* LFS mode write path */
 	f2fs_outplace_write_data(&dn, fio);
 	trace_f2fs_do_write_data_page(folio, OPU);
-	set_inode_flag(inode, FI_APPEND_WRITE);
+	f2fs_set_unsynced(inode, FI_APPEND_WRITE);
 	if (atomic_commit)
 		folio_clear_f2fs_atomic(folio);
 out_writepage:

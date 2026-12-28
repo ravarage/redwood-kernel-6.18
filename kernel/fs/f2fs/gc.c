@@ -1492,7 +1492,7 @@ static int move_data_block(struct inode *inode, block_t bidx,
 	f2fs_update_iostat(fio.sbi, NULL, FS_GC_DATA_IO, F2FS_BLKSIZE);
 
 	f2fs_update_data_blkaddr(&dn, newaddr);
-	set_inode_flag(inode, FI_APPEND_WRITE);
+	f2fs_set_unsynced(inode, FI_APPEND_WRITE);
 
 	f2fs_put_page(fio.encrypted_page, true);
 recover_block:

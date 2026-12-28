@@ -202,7 +202,7 @@ int f2fs_convert_inline_folio(struct dnode_of_data *dn, struct folio *folio)
 	}
 
 	/* this converted inline_data should be recovered. */
-	set_inode_flag(dn->inode, FI_APPEND_WRITE);
+	f2fs_set_unsynced(dn->inode, FI_APPEND_WRITE);
 
 	/* clear inline data and flag after data writeback */
 	f2fs_truncate_inline_inode(dn->inode, dn->inode_folio, 0);
@@ -284,7 +284,7 @@ int f2fs_write_inline_data(struct inode *inode, struct folio *folio)
 
 	f2fs_clear_page_cache_dirty_tag(folio);
 
-	set_inode_flag(inode, FI_APPEND_WRITE);
+	f2fs_set_unsynced(inode, FI_APPEND_WRITE);
 	set_inode_flag(inode, FI_DATA_EXIST);
 
 	folio_clear_f2fs_inline(ifolio);

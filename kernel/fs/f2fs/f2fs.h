@@ -967,6 +967,7 @@ struct f2fs_inode_info {
 	unsigned int ioprio_hint;	/* hint for IO priority */
 	struct f2fs_rwsem i_sem;	/* protect fi info */
 	atomic_t dirty_pages;		/* # of dirty pages */
+	atomic_t unsynced_seq;		/* # of f2fs_set_unsynced() */
 	f2fs_hash_t chash;		/* hash value of given file name */
 	unsigned int clevel;		/* maximum level of given file name */
 	struct task_struct *task;	/* lookup and create consistency */
@@ -3444,6 +3445,17 @@ static inline void clear_inode_flag(struct inode *inode, int flag)
 {
 	clear_bit(flag, F2FS_I(inode)->flags);
 	__mark_inode_dirty_flag(inode, flag, false);
+}
+
+/*
+ * Leave FI_APPEND_WRITE or FI_UPDATE_WRITE for the next fsync(). The number goes
+ * up before the flag is set, see f2fs_clear_unsynced().
+ */
+static inline void f2fs_set_unsynced(struct inode *inode, int flag)
+{
+	atomic_inc(&F2FS_I(inode)->unsynced_seq);
+	smp_mb__after_atomic();
+	set_inode_flag(inode, flag);
 }
 
 static inline bool f2fs_verity_in_progress(struct inode *inode)
