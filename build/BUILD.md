@@ -46,6 +46,9 @@ The same tests on a kernel that checks every memory access and every lock (KASAN
 `make Image modules_prepare` in a second output directory, copy `vmlinux.symvers` there to `Module.symvers`, and give that
 directory to the tests. `f2fs-test` also needs its `virtio_pci` and `virtio_blk` modules.
 
+`tools/f2fs-damage-test/` changes random bytes of a small F2FS image, mounts and uses it, about once a second. The kernel
+may refuse the image but must not crash or hang; `seed` and `rounds` repeat a round.
+
 `tools/fuzz-test/` fuzzes the system calls with syzkaller: `build.sh <work dir>` fetches and builds it (needs Go and an
 arm64 gcc), `run.sh` boots the debug kernel with KCOV added (`CONFIG_KCOV`, `KCOV_INSTRUMENT_ALL`,
 `KCOV_ENABLE_COMPARISONS`) and keeps the programs that reached new code.
