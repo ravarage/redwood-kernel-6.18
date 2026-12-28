@@ -662,7 +662,7 @@ static int throtl_trim_iops(struct throtl_grp *tg, bool rw,
 /* Trim the used slices and adjust slice start accordingly */
 static inline void throtl_trim_slice(struct throtl_grp *tg, bool rw)
 {
-	unsigned long time_elapsed;
+	unsigned long time_elapsed, now;
 	long long bytes_trim;
 	int io_trim;
 
@@ -683,9 +683,10 @@ static inline void throtl_trim_slice(struct throtl_grp *tg, bool rw)
 	 * sooner, then we need to reduce slice_end. A high bogus slice_end
 	 * is bad because it does not allow new slice to start.
 	 */
-	throtl_set_slice_end(tg, rw, jiffies + tg->td->throtl_slice);
+	now = jiffies;
+	throtl_set_slice_end(tg, rw, now + tg->td->throtl_slice);
 
-	time_elapsed = rounddown(jiffies - tg->slice_start[rw],
+	time_elapsed = rounddown(now - tg->slice_start[rw],
 				 tg->td->throtl_slice);
 	/* Don't trim slice until at least 2 slices are used */
 	if (time_elapsed < tg->td->throtl_slice * 2)

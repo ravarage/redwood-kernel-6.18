@@ -828,7 +828,7 @@ int userfaultfd_unmap_prep(struct vm_area_struct *vma, unsigned long start,
 	    has_unmap_ctx(ctx, unmaps, start, end))
 		return 0;
 
-	unmap_ctx = kzalloc(sizeof(*unmap_ctx), GFP_KERNEL);
+	unmap_ctx = kzalloc(sizeof(*unmap_ctx), GFP_KERNEL_ACCOUNT);
 	if (!unmap_ctx)
 		return -ENOMEM;
 
