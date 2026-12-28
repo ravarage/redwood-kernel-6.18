@@ -535,9 +535,21 @@ out:
 
 int f2fs_sync_file(struct file *file, loff_t start, loff_t end, int datasync)
 {
-	if (unlikely(f2fs_cp_error(F2FS_I_SB(file_inode(file)))))
+	struct inode *inode = file_inode(file);
+	bool atomic;
+	int ret;
+
+	if (unlikely(f2fs_cp_error(F2FS_I_SB(inode))))
 		return -EIO;
-	return f2fs_do_sync_file(file, start, end, datasync, false);
+
+	/* An atomic commit in progress must not be saved half done */
+	atomic = f2fs_is_atomic_file(inode);
+	if (atomic)
+		inode_lock(inode);
+	ret = f2fs_do_sync_file(file, start, end, datasync, false);
+	if (atomic)
+		inode_unlock(inode);
+	return ret;
 }
 
 static bool __found_offset(struct address_space *mapping,
