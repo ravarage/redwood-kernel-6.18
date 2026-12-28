@@ -375,6 +375,20 @@ static const struct usbmix_name_map dell_alc4020_map[] = {
 };
 
 /*
+ * Weltrend XiiSound chips (040b:0897, e.g. Redragon H878):
+ * the playback feature unit is broken; its volume controls act like
+ * mute switches below the maximum value and the channel mapping is
+ * unreliable, so any hardware volume change mutes one or both
+ * channels.  Skip the unit entirely and let userspace fall back to
+ * software volume; the unit is pinned to maximum/unmuted by the
+ * mixer quirk in mixer_quirks.c.
+ */
+static const struct usbmix_name_map xiisound_map[] = {
+	{ 5, NULL },	/* playback feature unit */
+	{ 0 }
+};
+
+/*
  * Corsair Virtuoso calls everything "Headset" without this, leading to
  * applications moving the sidetone control instead of the main one.
  */
@@ -519,6 +533,26 @@ static const struct usbmix_name_map audient_id14_map[] = {
 };
 
 /*
+ * The GC553Pro returns no data for GET_CUR on its advertised mute control.
+ * SET_CUR succeeds but does not mute capture, so skip the control entirely.
+ */
+static const struct usbmix_name_map avermedia_gc553pro_map[] = {
+	{ 3, NULL, UAC_FU_MUTE },
+	{}
+};
+
+/*
+ * Sony PlayStation Eye: FU 3 advertises per-channel volume for the four
+ * microphones, but the device answers GET_MIN, GET_MAX and GET_CUR with a
+ * single zero byte, and SET_CUR is accepted without changing the capture
+ * level.  Skip the control.
+ */
+static const struct usbmix_name_map sony_ps_eye_map[] = {
+	{ 3, NULL, UAC_FU_VOLUME },
+	{}
+};
+
+/*
  * Control map entries
  */
 
@@ -565,6 +599,10 @@ static const struct usbmix_ctl_map usbmix_ctl_maps[] = {
 		.selector_map = c400_selectors,
 	},
 	{
+		.id = USB_ID(0x07ca, 0x1553),
+		.map = avermedia_gc553pro_map,
+	},
+	{
 		.id = USB_ID(0x08bb, 0x2702),
 		.map = linex_map,
 	},
@@ -591,6 +629,11 @@ static const struct usbmix_ctl_map usbmix_ctl_maps[] = {
 	{
 		.id = USB_ID(0x13e5, 0x0001),
 		.map = scratch_live_map,
+	},
+	{
+		/* Sony PlayStation Eye */
+		.id = USB_ID(0x1415, 0x2000),
+		.map = sony_ps_eye_map,
 	},
 	{
 		.id = USB_ID(0x200c, 0x1018),
@@ -745,6 +788,11 @@ static const struct usbmix_ctl_map usbmix_ctl_maps[] = {
 		/* Sennheiser Communications Headset [PC 8] */
 		.id = USB_ID(0x1395, 0x0025),
 		.map = sennheiser_pc8_map,
+	},
+	{
+		/* Weltrend XiiSound (Redragon H878) */
+		.id = USB_ID(0x040b, 0x0897),
+		.map = xiisound_map,
 	},
 	{
 		/* Microsoft USB Link headset */
