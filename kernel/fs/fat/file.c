@@ -186,13 +186,21 @@ static int fat_file_release(struct inode *inode, struct file *filp)
 int fat_file_fsync(struct file *filp, loff_t start, loff_t end, int datasync)
 {
 	struct inode *inode = filp->f_mapping->host;
+	struct inode *fat_inode = MSDOS_SB(inode->i_sb)->fat_inode;
 	int err;
 
 	err = __generic_file_fsync(filp, start, end, datasync);
 	if (err)
 		return err;
 
-	err = sync_mapping_buffers(MSDOS_SB(inode->i_sb)->fat_inode->i_mapping);
+	err = fat_sync_inode_entry(inode);
+	if (err)
+		return err;
+
+	/* a second caller does not see the buffers the first one waits for */
+	inode_lock(fat_inode);
+	err = sync_mapping_buffers(fat_inode->i_mapping);
+	inode_unlock(fat_inode);
 	if (err)
 		return err;
 

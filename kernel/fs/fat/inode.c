@@ -933,6 +933,31 @@ int fat_sync_inode(struct inode *inode)
 	return __fat_write_inode(inode, 1);
 }
 
+/*
+ * Background writeback may have put the inode into its directory entry and
+ * marked it clean, while the block of the entry has not been written yet.
+ */
+int fat_sync_inode_entry(struct inode *inode)
+{
+	struct super_block *sb = inode->i_sb;
+	struct buffer_head *bh;
+	sector_t blocknr;
+	loff_t i_pos;
+	int err, offset;
+
+	i_pos = fat_i_pos_read(MSDOS_SB(sb), inode);
+	if (inode->i_ino == MSDOS_ROOT_INO || !i_pos)
+		return 0;
+
+	fat_get_blknr_offset(MSDOS_SB(sb), i_pos, &blocknr, &offset);
+	bh = sb_find_get_block(sb, blocknr);
+	if (!bh)
+		return 0;
+	err = sync_dirty_buffer(bh);
+	brelse(bh);
+	return err;
+}
+
 EXPORT_SYMBOL_GPL(fat_sync_inode);
 
 static int fat_show_options(struct seq_file *m, struct dentry *root);
