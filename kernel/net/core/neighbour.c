@@ -1482,9 +1482,12 @@ static int __neigh_update(struct neighbour *neigh, const u8 *lladdr,
 			 * the packet in the output path.  So what we need to do
 			 * here is re-lookup the top-level neigh in the path so
 			 * we can reinject the packet there.
+			 * When skb->dev is neigh->dev 'neigh' is the top-level
+			 * one: dst can be a route via another device after a
+			 * redirect.
 			 */
 			n2 = NULL;
-			if (dst &&
+			if (dst && skb->dev != neigh->dev &&
 			    READ_ONCE(dst->obsolete) != DST_OBSOLETE_DEAD) {
 				n2 = dst_neigh_lookup_skb(dst, skb);
 				if (n2)
