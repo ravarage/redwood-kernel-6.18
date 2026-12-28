@@ -9,8 +9,10 @@
 #define WORKERS 5
 #define DISK (512UL << 20)
 #define BACK (28UL << 20)	/* smaller than what the workers use, so that it gets full at times */
+#define MADV_REMOVE_ 9
 #define MADV_PAGEOUT_ 21
 #define Z "/sys/block/zram0/"
+#define HUGE64 "/sys/kernel/mm/transparent_hugepage/hugepages-64kB/"
 typedef unsigned long u;
 
 enum { BAD, STOP, PAGES, WB, WBYTES, PF, PBYTES, RECOMP, SYSWB, AGAIN, FULL, WORDS };
@@ -46,7 +48,12 @@ static void check(char *p, u id, u i, u g, const char *who)
 
 static void worker(u id)
 {
-	static unsigned gen[N]; char *p = mmap(0, N * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	/* the last two use shared memory in 64K folios, which is mapped a second time */
+	static unsigned gen[N]; int shared = id > WORKERS - 2, c;
+	char *p = mmap(0, N * PG, PROT_READ | PROT_WRITE, (shared ? MAP_SHARED : MAP_PRIVATE) | MAP_ANONYMOUS, -1, 0);
+	char *p2 = shared ? (char *)syscall(__NR_mremap, p, 0, N * PG, 1) : p;	/* MREMAP_MAYMOVE */
+
+	if ((u)p2 > -4096UL) { FAIL("mremap: %ld\n", (long)p2); p2 = p; }
 
 	for (u i = 0; i < N; i++) make((u *)(p + i * PG), id, i, 0);
 	while (!n[STOP]) {
@@ -56,16 +63,16 @@ static void worker(u id)
 		case 0: case 1: for (u i = s; i < s + l; i++) make((u *)(p + i * PG), id, i, ++gen[i]); break;
 		case 2: case 3: case 4: syscall(__NR_madvise, p + s * PG, l * PG, MADV_PAGEOUT_); break;
 		case 5: { /* a slot that two processes share */
-			int c = fork();
+			c = fork();
 			if (!c) { for (u i = s; i < s + l; i++) check(p, id, i, gen[i], "child"); _exit(0); }
 			syscall(__NR_madvise, p + s * PG, l * PG, MADV_PAGEOUT_);
-			for (u i = s; i < s + l; i += 3) make((u *)(p + i * PG), id, i, ++gen[i]);
+			if (!shared) for (u i = s; i < s + l; i += 3) make((u *)(p + i * PG), id, i, ++gen[i]);
 			if (c > 0) waitpid(c, 0, 0); break; }
 		case 6: /* frees the slots, maybe while they are being fetched, and new data goes into them */
-			syscall(__NR_madvise, p + s * PG, l * PG, MADV_DONTNEED);
+			syscall(__NR_madvise, p + s * PG, l * PG, shared ? MADV_REMOVE_ : MADV_DONTNEED);
 			for (u i = s; i < s + l; i++) make((u *)(p + i * PG), id, i, ++gen[i]);
 			syscall(__NR_madvise, p + s * PG, l * PG, MADV_PAGEOUT_); break;
-		default: for (u i = s; i < s + l; i++) check(p, id, i, gen[i], "parent"); add(PAGES, l); }
+		default: for (u i = s; i < s + l; i++) check(i & 16 ? p2 : p, id, i, gen[i], "parent"); add(PAGES, l); }
 	}
 	for (u i = 0; i < N; i++) check(p, id, i, gen[i], "end");
 	_exit(0);
@@ -131,9 +138,13 @@ static void run(int compressed)
 
 int main(void)
 {
-	int l, f; mkdir("/proc", 0755); mkdir("/sys", 0755); mkdir("/r", 0755); mount("proc", "/proc", "proc", 0, 0); mount("sysfs", "/sys", "sysfs", 0, 0); mount("r", "/r", "ramfs", 0, 0);
+	int l, f; u v[2] = { 0 }; mkdir("/proc", 0755); mkdir("/sys", 0755); mkdir("/r", 0755); mount("proc", "/proc", "proc", 0, 0); mount("sysfs", "/sys", "sysfs", 0, 0); mount("r", "/r", "ramfs", 0, 0);
 	mknod("/dev/kmsg", S_IFCHR | 0600, makedev(1, 11)); k = open("/dev/kmsg", O_WRONLY); n = mmap(0, PG, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 	node("/sys/block/zram0/dev", "/zram0"); node("/sys/block/loop0/dev", "/loop0"); f = open("/r/back", O_RDWR | O_CREAT, 0600); syscall(__NR_ftruncate, f, BACK);
 	l = open("/loop0", O_RDWR); if (l < 0 || ioctl(l, LOOP_SET_FD, f)) FAIL("loop: %d\n", errno);
-	run(0); run(1); say("ZT END bad=%lu\n", n[BAD]); sleep(1); reboot(LINUX_REBOOT_CMD_POWER_OFF); return 0;
+	must(HUGE64 "shmem_enabled", "always");
+	run(0); run(1);
+	numbers(HUGE64 "stats/shmem_alloc", v, 1); numbers(HUGE64 "stats/swpout", v + 1, 1);
+	say("ZT shared 64K folios: %lu, swapped out as one: %lu\n", v[0], v[1]); if (!v[0]) FAIL("no shared 64K folios\n");
+	say("ZT END bad=%lu\n", n[BAD]); sleep(1); reboot(LINUX_REBOOT_CMD_POWER_OFF); return 0;
 }
