@@ -227,6 +227,18 @@ Test: screen off without a charger, 50 suspends and resumes with `/sys/power/wak
 Bluetooth, a USB stick plugged in while the screen is off, then one night. `dmesg` must show no `PM: failed`, no
 warning from `runtime.c`, and the deep-sleep share must not be lower than before.
 
+### 2.10 Fewer broadcasts after a write fault: `79301c7d605a` and `cb1fa2e99955`
+
+When an app writes to a page it still shares with the process it was forked from, the kernel makes the page writable
+and tells all CPUs to forget the old entry. With these two only the CPU that wrote forgets it; another CPU takes one more
+fault if it still has the old entry. The gain was measured on servers with many cores. The eight cores of this phone
+share one cluster, where the broadcast is cheap, so it may gain nothing here. A mistake would show as a thread that
+faults for ever. Mainline needed one correction so far, `3c47ec82540c`, for hugetlb, which this kernel does not have.
+Do not take `752a0d1d483e` (level hint) without `b7d9d2e3a8ab`.
+
+Test: `simpleperf stat -e page-faults,cpu-cycles` for 20 cold starts of the same 5 apps on both kernels, 5 rounds each.
+Keep it only if the difference is larger than the spread between the rounds, then use the phone for a day.
+
 ## Reporting back
 
 For each task write into `docs/PHONE-RESULTS.md`: date, image sha256, the commit, the test with its numbers, kept or
