@@ -1923,6 +1923,12 @@ int ext4_inline_data_truncate(struct inode *inode, int *has_inline)
 	if ((err = ext4_get_inode_loc(inode, &is.iloc)) != 0)
 		goto out;
 
+	/* the block may be on its way to the journal for the last transaction */
+	err = ext4_journal_get_write_access(handle, inode->i_sb, is.iloc.bh,
+					    EXT4_JTR_NONE);
+	if (err)
+		goto out;
+
 	down_write(&EXT4_I(inode)->i_data_sem);
 	i_size = inode->i_size;
 	inline_size = ext4_get_inline_size(inode);
