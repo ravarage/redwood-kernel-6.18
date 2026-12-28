@@ -79,7 +79,8 @@ int main(void)
 	ioctl(fd, SIOCSIFFLAGS, &ifr);
 	close(fd);
 	setenv("PATH", "/", 1); setenv("HOME", "/tmp", 1); setenv("TMPDIR", "/tmp", 1); setenv("GOGC", "50", 1);
-	chdir("/tmp");
+	if (chdir("/tmp"))
+		perror("/tmp");
 	/* One argument per line */
 	fd = open("/args", O_RDONLY);
 	n = read(fd, line, sizeof(line) - 1);
