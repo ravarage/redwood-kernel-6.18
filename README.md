@@ -3,12 +3,15 @@
 A Linux **6.18.71** kernel (Android Common Kernel `android17-6.18`) for the Snapdragon 778G (SM7325, "yupik")
 redwood, running the DerpFest 17 (Android 17) ROM in place of the stock 5.4 kernel.
 
-Kernel **#162** (2026-12-28) is the source in `kernel/`: Linux 6.18.71 with our port, the touch fixes of #128, the
-audio fixes of #119 (WMA included), 6.18.71's F2FS fixes and 404 more fixes taken from mainline Linux (listed in the
-commit messages). It passes the tests in QEMU and has **not run on a phone**; see "Testing #162" below. It still calls
+Kernel **#163** (2026-12-28) is the source in `kernel/`: Linux 6.18.71 with our port, the touch fixes of #128, the
+audio fixes of #119 (WMA included), 6.18.71's F2FS fixes and 412 more fixes taken from mainline Linux (listed in the
+commit messages). It passes the tests in QEMU and has **not run on a phone**; see "Testing #163" below. It still calls
 itself `6.18.39-4k-g0ad52ee4b5df`, because the ROM only loads its modules for that name.
 
 New in the last builds:
+- **#163:** 8 small speed-ups from mainline. The compressed memory of a closed app is given back in one batch
+  instead of page by page, and its counters are kept per CPU. Closing many files at once, waiting on locks and the
+  SELinux lookup do less work. What this gains on the phone has not been measured.
 - **#162:** 10 changes that Google has in its Android 16 kernel. While one task waits for a function on another
   CPU, the other tasks of its own CPU run (an urgent task had to wait as long, 200 times of 200 in the new `smp-test`).
   Memory cleaning no longer holds up a suspend, and a false suspend report of the USB controller is ignored.
@@ -133,7 +136,7 @@ Status of kernel **#118** (2026-12-16), the last one in the Releases: boots with
 - 67 W fast charge, fingerprint, IR blaster, haptics, sensors, suspend/resume.
 
 Kernel **#119** (2026-12-26) is #118 with a new audio module. It boots in QEMU and the module loads there; it has
-**not run on a phone**. Changes, all in `modules/audio-6.18` (also part of #162):
+**not run on a phone**. Changes, all in `modules/audio-6.18` (also part of #163):
 - compressed offload playback reports its real position and sample rate (it always reported 0) and can no longer
   hang at the end of a track or after pause/resume near the end;
 - `/dev/msm_wma` and `/dev/msm_wmapro`, which Qualcomm's WMA decoders open, exist again; WMA Pro offload sends its bitrate;
@@ -151,11 +154,11 @@ late; 5.4 shows the same. The filters are a mitigation for such panels, not a ke
 
 | Path | What |
 |---|---|
-| `kernel/` | Full kernel source of #162 (6.18.71). The embedded modules are in `kernel/kernel/module/redwood/` |
+| `kernel/` | Full kernel source of #163 (6.18.71). The embedded modules are in `kernel/kernel/module/redwood/` |
 | `patches/6.18.71/` | Everything we have on top of Google's `android17-6.18-lts` commit in `BASE`, as one patch. `BASE` + patch + the embedded modules = `kernel/` |
 | `patches/` | History up to #118: our 186 commits on top of ACK `android17-6.18` @ `0aa604df2bd0` (`patches/BASE`, 6.18.39), as `git format-patch` files |
 | `modules/` | Out-of-tree vendor module sources as built (camera, audio, video, display, GPU, data/IPA, FastRPC, secure, thermal, touch FTS, fingerprint, ...). CPU/DDR scaling, haptics and battery limits are built into the kernel and live only in `kernel/`. `modules/SOURCES.txt` = tree, commit, branch, upstream |
-| `build/` | Build scripts (`build-image.sh` builds #162 in one step, `build-platform-dlkm.sh` the audio module inside it, `build-119.sh` swaps the audio module in the released #118 image, `build-old.sh <no>` shows how #110 to #118 were built), kernel config, the embedded-module patch, boot image packer, install-zip maker, flashing helpers, the battery/fast-charge module source, ROM-side patches |
+| `build/` | Build scripts (`build-image.sh` builds #163 in one step, `build-platform-dlkm.sh` the audio module inside it, `build-119.sh` swaps the audio module in the released #118 image, `build-old.sh <no>` shows how #110 to #118 were built), kernel config, the embedded-module patch, boot image packer, install-zip maker, flashing helpers, the battery/fast-charge module source, ROM-side patches |
 | `build/embedded-ko/` | The exact module binaries inside #119 (SHA256SUMS inside; #118 differs only in `redwood_platform_dlkm.ko`, #110-#117 also in `redwood_goodix_berlin_core.ko`) |
 | `test-kit/` | Tester guide (`README-TEST.md`: switching between 6.18 and 5.4 without touching data, emergency steps, checklist) and log collectors. The full kit (ROM, kernels, logs tools) is shared as a folder outside GitHub; its layout is in the guide |
 | branch `rom-6.18` | ROM side of the port (vendor module sets, loader scripts, init, SELinux, device-tree patches), only the 6.18 parts |
@@ -176,18 +179,18 @@ from the booted device tree and a read-only dump of a running phone:
 
 ## Building
 
-`build/build-image.sh <KernelSU-Next v3.4.2 checkout> <out dir> 162` builds the Image with clang/LLD 23.1.5 and checks
+`build/build-image.sh <KernelSU-Next v3.4.2 checkout> <out dir> 163` builds the Image with clang/LLD 23.1.5 and checks
 that the embedded modules match it. `build/tools/pack-boot.py` puts it into an existing boot image. Details, and how the
 older builds were made: `build/BUILD.md`.
 
-## Testing #162
+## Testing #163
 
 Needs a PC with fastboot, and KernelSU's #128 module disabled first (it would replace the touch driver with an older
-build; #162 has the same fixes built in). Start it from RAM; nothing on the phone is written:
+build; #163 has the same fixes built in). Start it from RAM; nothing on the phone is written:
 
-`fastboot boot boot-6.18.71-162-TEST.img`
+`fastboot boot boot-6.18.71-163-TEST.img`
 
-(sha256 `158d6326bf4f44cef979a69bf5ab80c90ede3c3c6cf61f278e1a14f8b542e543`; the #118 boot image with only the kernel replaced)
+(sha256 `a8600644f5f538f0ce599e2a146471ecf3861fb6afafe0cd7e456f654c0ca7fa`; the #118 boot image with only the kernel replaced)
 
 If it does not start, hold the power button: the phone comes back with the installed kernel. Flash it only after a few
 days of normal use from RAM boots. `docs/PHONE-TASKS.md` has the full list of checks for the phone.
