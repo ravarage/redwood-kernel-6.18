@@ -71,7 +71,7 @@ and compares every byte. `MKFS=` gives the options of mkfs.erofs; with `DAMAGE=1
 arm64 gcc), `run.sh` boots the debug kernel with KCOV added (`CONFIG_KCOV`, `KCOV_INSTRUMENT_ALL`,
 `KCOV_ENABLE_COMPARISONS`) and keeps the programs that reached new code.
 
-Mainline fixes: #169 has 787, each listed with its mainline hash in the commit that adds it. Take a fix only if the
+Mainline fixes: #170 has 790, each listed with its mainline hash in the commit that adds it. Take a fix only if the
 commit in its `Fixes:` line is in this tree, look for later fixes or a revert of it in mainline, and run
 `check-modules.py` afterwards. Drivers that the phone loads as modules (display, GPU, sound, i2c/spi, touch, Bluetooth) do
 not change with the Image.
