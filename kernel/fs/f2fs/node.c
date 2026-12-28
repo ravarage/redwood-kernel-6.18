@@ -1919,6 +1919,36 @@ int f2fs_move_node_folio(struct folio *node_folio, int gc_type)
 			true, FS_GC_NODE_IO);
 }
 
+/*
+ * Blocks that GC has moved by way of the meta inode are not among the pages of
+ * the file, so nobody who syncs the file has waited for them. Do it before the
+ * node block that points to them is written.
+ */
+static void f2fs_wait_on_gc_blocks(struct f2fs_sb_info *sbi, struct folio *folio)
+{
+	struct f2fs_node *node = F2FS_NODE(folio);
+	__le32 *addr = blkaddr_in_node(node);
+	int i, nr = RAW_IS_INODE(node) ? DEF_ADDRS_PER_INODE :
+					 DEF_ADDRS_PER_BLOCK;
+
+	if (!get_pages(sbi, F2FS_WB_CP_DATA))
+		return;
+
+	for (i = 0; i < nr; i++) {
+		block_t blkaddr = le32_to_cpu(addr[i]);
+		struct folio *moved;
+
+		if (!__is_valid_data_blkaddr(blkaddr))
+			continue;
+
+		moved = filemap_get_folio(META_MAPPING(sbi), blkaddr);
+		if (IS_ERR(moved))
+			continue;
+		f2fs_folio_wait_writeback(moved, DATA, true, false);
+		f2fs_folio_put(moved, false);
+	}
+}
+
 int f2fs_fsync_node_pages(struct f2fs_sb_info *sbi, struct inode *inode,
 			struct writeback_control *wbc, bool atomic,
 			unsigned int *seq_id)
@@ -1979,6 +2009,7 @@ continue_unlock:
 			}
 
 			f2fs_folio_wait_writeback(folio, NODE, true, true);
+			f2fs_wait_on_gc_blocks(sbi, folio);
 
 			/* the flush before the last one has to cover the others */
 			if (atomic && folio == last_folio && nwritten) {
