@@ -1210,8 +1210,12 @@ int ext4_fc_commit(journal_t *journal, tid_t commit_tid)
 restart_fc:
 	ret = jbd2_fc_begin_commit(journal, commit_tid);
 	if (ret == -EALREADY) {
-		/* There was an ongoing commit, check if we need to restart */
-		if (atomic_read(&sbi->s_fc_subtid) <= subtid &&
+		/*
+		 * There was an ongoing commit, check if we need to restart.
+		 * The first one that ends may have begun before we were called
+		 * and not have what we want. The second one does.
+		 */
+		if (atomic_read(&sbi->s_fc_subtid) - subtid < 2 &&
 		    tid_gt(commit_tid, journal->j_commit_sequence))
 			goto restart_fc;
 		ext4_fc_update_stats(sb, EXT4_FC_STATUS_SKIPPED, 0, 0,
