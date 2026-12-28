@@ -9,7 +9,7 @@ H=$(cd "$(dirname "$0")" && pwd); K=$(realpath "$1"); O=$(realpath "$2"); mkdir 
 [ "$N" -gt 0 ] || exit 1
 X=1; ! grep -qs "^CONFIG_K[AC]SAN=y" "$O/.config" || X=8	# a debug kernel is slower
 OPT=${5:-background_gc=on,discard,inline_xattr,inline_data,extent_cache,atgc,gc_merge,checkpoint_merge,fsync_mode=posix}
-make -s -C "$K" O="$O" ARCH=arm64 LLVM=1 headers >/dev/null || exit 1
+flock "$O" make -s -C "$K" O="$O" ARCH=arm64 LLVM=1 headers >/dev/null || exit 1
 clang --target=aarch64-linux-gnu -mno-outline-atomics -static -nostdlib -ffreestanding -fuse-ld=lld -O2 -fno-stack-protector -fno-builtin \
   -fno-asynchronous-unwind-tables -I"$K/tools/include/nolibc" -I"$O/usr/include" -o "$W/init" "$H/init.c" || exit 1
 [ -f "$W/disk" ] || { truncate -s 1200M "$W/disk"; mkfs.f2fs -f -g android -O extra_attr,project_quota,quota,verity,encrypt,casefold -C utf8 "$W/disk" > "$W/mkfs.log" 2>&1 || exit 1; }

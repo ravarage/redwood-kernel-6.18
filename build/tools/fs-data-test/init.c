@@ -4,26 +4,8 @@
  * once, after dropping the page cache and after a mount. Runs as /init in QEMU, "fs=", "opts=", "seed=", "secs=" and "enc=1" on the
  * kernel command line. Prints "FX END bad=0 ops=N" at the end.
  */
-#define _GNU_SOURCE
-#include <errno.h>
-#include <fcntl.h>
-#include <stdarg.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/ioctl.h>
-#include <sys/mman.h>
-#include <sys/mount.h>
-#include <sys/reboot.h>
-#include <sys/stat.h>
-#include <sys/sysmacros.h>
+#include "../fs-lib.h"
 #include <sys/uio.h>
-#include <time.h>
-#include <unistd.h>
-#include <linux/falloc.h>
-#include <linux/fscrypt.h>
-#include <linux/loop.h>
 
 #define FILES	6
 #define MAX	(512 * 1024)
@@ -41,23 +23,7 @@ struct model {
 static struct model m[FILES];
 static uint8_t *buf;
 static int enc;
-static char fs[16] = "ext4", opts[256];
-static uint64_t rs;
 static int bad, nbad_ops;
-
-static void say(const char *fmt, ...)
-{
-	char b[400]; va_list a; int fd, n;
-
-	va_start(a, fmt); n = vsnprintf(b, sizeof(b), fmt, a); va_end(a);
-	fd = open("/dev/kmsg", O_WRONLY); (void)!write(fd, b, n); close(fd);
-}
-
-static uint32_t rnd(uint32_t n)
-{
-	rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17;
-	return n ? (uint32_t)(rs >> 11) % n : 0;
-}
 
 static void note(struct model *f, const char *fmt, ...)
 {
@@ -65,8 +31,6 @@ static void note(struct model *f, const char *fmt, ...)
 
 	va_start(a, fmt); vsnprintf(f->hist[f->nh++ % HIST], 72, fmt, a); va_end(a);
 }
-
-static void put(const char *p, const char *v) { int fd = open(p, O_WRONLY); (void)!write(fd, v, strlen(v)); close(fd); }
 
 static void wrong(struct model *f, const char *when, uint32_t at, int is, int want)
 {
@@ -106,18 +70,10 @@ static void openall(void)
 /* enc=1: the files are in a folder with a key, like everything in /data of the phone. The key goes away with the mount. */
 static int domount(void)
 {
-	struct { struct fscrypt_add_key_arg a; uint8_t raw[64]; } k = { .a.key_spec.type = FSCRYPT_KEY_SPEC_TYPE_IDENTIFIER, .a.raw_size = 64 };
-	struct fscrypt_policy_v2 p = { .version = 2, .contents_encryption_mode = FSCRYPT_MODE_AES_256_XTS, .filenames_encryption_mode = FSCRYPT_MODE_AES_256_CTS, .flags = FSCRYPT_POLICY_FLAGS_PAD_32 };
-	int fd, r;
-
 	if (mount("/dev/loop0", "/mnt", fs, 0, opts)) return -1;
 	if (!enc) return 0;
-	for (int i = 0; i < 64; i++) k.raw[i] = i * 7 + 1;
-	mkdir("/mnt/e", 0755); fd = open("/mnt/e", O_RDONLY);
-	r = ioctl(fd, FS_IOC_ADD_ENCRYPTION_KEY, &k);
-	if (!r) { memcpy(p.master_key_identifier, k.a.key_spec.u.identifier, 16); r = ioctl(fd, FS_IOC_SET_ENCRYPTION_POLICY, &p); }
-	close(fd);
-	return r;
+	mkdir("/mnt/e", 0755);
+	return give_key("/mnt/e");
 }
 
 static void remount(void)
@@ -247,31 +203,20 @@ static void op(struct model *f)
 
 int main(void)
 {
-	char b[2048] = "", *p; unsigned long secs = 60, seed = 1, ops = 0; int l, fd; time_t end;
+	unsigned long ops = 0; int l, fd; ssize_t n; time_t end;
 
-	mkdir("/proc", 0755); mkdir("/mnt", 0755); mkdir("/tmp", 0755);
-	mount("proc", "/proc", "proc", 0, 0); mount("t", "/tmp", "tmpfs", 0, 0);
-	put("/proc/sys/kernel/printk_devkmsg", "on");
-	fd = open("/proc/cmdline", O_RDONLY); (void)!read(fd, b, sizeof(b) - 1); close(fd);
-	if ((p = strstr(b, " fs="))) sscanf(p, " fs=%15s", fs);
-	if ((p = strstr(b, " opts="))) sscanf(p, " opts=%255[^ \n]", opts);
-	if ((p = strstr(b, " secs="))) secs = strtoul(p + 6, 0, 10);
-	if ((p = strstr(b, " seed="))) seed = strtoul(p + 6, 0, 10);
-	enc = !!strstr(b, " enc=1");
-	rs = seed * 0x9e3779b97f4a7c15ull | 1; for (int i = 0; i < 8; i++) rnd(1);
+	start(); enc = arg("enc", 0);
 	buf = mmap(0, MAX + 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-	mknod("/dev/loop0", S_IFBLK | 0600, makedev(7, 0));
 	fd = open("/disk", O_RDONLY); l = open("/tmp/i", O_RDWR | O_CREAT, 0600);
-	{ ssize_t n; while ((n = read(fd, buf, MAX)) > 0) (void)!write(l, buf, n); }
+	while ((n = read(fd, buf, MAX)) > 0) (void)!write(l, buf, n);
 	close(fd); unlink("/disk");
-	fd = open("/dev/loop0", O_RDWR);
-	if (ioctl(fd, LOOP_SET_FD, l) || domount()) { say("FX BAD no mount: %d\n", errno); bad++; goto out; }
+	if (loop(l) || domount()) { say("FX BAD no mount: %d\n", errno); bad++; goto out; }
 	for (int i = 0; i < FILES; i++) {
 		snprintf(m[i].name, sizeof(m[i].name), enc ? "/mnt/e/f%d" : "/mnt/f%d", i);
 		m[i].cap = (uint32_t[]){ 100, 3000, 20000, 70000, 300000, MAX }[i]; m[i].d = calloc(1, MAX + 8192);
 	}
 	openall();
-	for (end = time(0) + secs; time(0) < end && bad < 5; ops++) {
+	for (end = time(0) + arg("secs", 60); time(0) < end && bad < 5; ops++) {
 		op(&m[rnd(FILES)]);
 		if (!rnd(400)) remount();
 	}
@@ -279,6 +224,6 @@ int main(void)
 	umount("/mnt");
 out:
 	say("FX END bad=%d ops=%lu\n", bad, ops);
-	sync(); sleep(1); reboot(RB_POWER_OFF);
+	stop();
 	return 0;
 }

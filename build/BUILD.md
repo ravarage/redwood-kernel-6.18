@@ -53,13 +53,21 @@ may refuse the image but must not crash or hang; `seed` and `rounds` repeat a ro
 with a copy in memory: `FS=ext4`, `f2fs`, `exfat` or `vfat`, `OPTS=` mount options, `MKFS=` format options, `ENC=1` encrypted files.
 
 `tools/fs-power-test/` cuts the power of a disk while files are written and synced, a few times a second, and checks that every
-synced file is still there and right after the next mount. Same `FS=`, `OPTS=` and `MKFS=`.
+synced file is still there and right after the next mount. Same `FS=`, `OPTS=` and `MKFS=`; `ENC=1` encrypts the files, `FULL=1`
+keeps the disk nearly full, `UNDO=1` turns the checkpoints of F2FS off and on, as Android does at the first start after an update.
+
+`tools/fs-tree-test/` makes, links, renames, swaps and deletes files and folders, also in folders that ignore case and are
+encrypted, and compares the names, link counts and attributes with a list; `CUT=1` looks at them after power cuts. What
+the last three share is in `tools/fs-lib.h` and `tools/fs-lib.sh`.
+
+`tools/erofs-test/` reads compressed EROFS images behind dm-verity, as `/system` is, from several processes with little memory
+and compares every byte. `MKFS=` gives the options of mkfs.erofs; with `DAMAGE=1` a read of a damaged block must fail.
 
 `tools/fuzz-test/` fuzzes the system calls with syzkaller: `build.sh <work dir>` fetches and builds it (needs Go and an
 arm64 gcc), `run.sh` boots the debug kernel with KCOV added (`CONFIG_KCOV`, `KCOV_INSTRUMENT_ALL`,
 `KCOV_ENABLE_COMPARISONS`) and keeps the programs that reached new code.
 
-Mainline fixes: #168 has 787, each listed with its mainline hash in the commit that adds it. Take a fix only if the
+Mainline fixes: #169 has 787, each listed with its mainline hash in the commit that adds it. Take a fix only if the
 commit in its `Fixes:` line is in this tree, look for later fixes or a revert of it in mainline, and run
 `check-modules.py` afterwards. Drivers that the phone loads as modules (display, GPU, sound, i2c/spi, touch, Bluetooth) do
 not change with the Image.
