@@ -1365,6 +1365,18 @@ int f2fs_truncate_hole(struct inode *inode, pgoff_t pg_start, pgoff_t pg_end)
 	return 0;
 }
 
+/*
+ * Past the end of the file there is nothing to zero. A block there would make
+ * the file longer when it is recovered after a power cut.
+ */
+static int punch_zero(struct inode *inode, pgoff_t index,
+					loff_t start, loff_t len)
+{
+	if (((loff_t)index << PAGE_SHIFT) >= i_size_read(inode))
+		return 0;
+	return fill_zero(inode, index, start, len);
+}
+
 static int f2fs_punch_hole(struct inode *inode, loff_t offset, loff_t len)
 {
 	pgoff_t pg_start, pg_end;
@@ -1386,19 +1398,19 @@ static int f2fs_punch_hole(struct inode *inode, loff_t offset, loff_t len)
 	off_end = (offset + len) & (PAGE_SIZE - 1);
 
 	if (pg_start == pg_end) {
-		ret = fill_zero(inode, pg_start, off_start,
+		ret = punch_zero(inode, pg_start, off_start,
 						off_end - off_start);
 		if (ret)
 			return ret;
 	} else {
 		if (off_start) {
-			ret = fill_zero(inode, pg_start++, off_start,
+			ret = punch_zero(inode, pg_start++, off_start,
 						PAGE_SIZE - off_start);
 			if (ret)
 				return ret;
 		}
 		if (off_end) {
-			ret = fill_zero(inode, pg_end, 0, off_end);
+			ret = punch_zero(inode, pg_end, 0, off_end);
 			if (ret)
 				return ret;
 		}
