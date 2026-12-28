@@ -1169,6 +1169,23 @@ static int ext4_convert_inline_data_nolock(handle_t *handle,
 		goto out_restore;
 	}
 
+	if (!S_ISDIR(inode->i_mode)) {
+		/*
+		 * This is file data, which the page cache reads from and
+		 * writes to the disk. A copy in the journal would be missed by
+		 * the first and could overwrite the second.
+		 */
+		lock_buffer(data_bh);
+		memcpy(data_bh->b_data, buf, inline_size);
+		memset(data_bh->b_data + inline_size, 0,
+		       inode->i_sb->s_blocksize - inline_size);
+		set_buffer_uptodate(data_bh);
+		unlock_buffer(data_bh);
+		mark_buffer_dirty(data_bh);
+		error = sync_dirty_buffer(data_bh);
+		goto out_restore;
+	}
+
 	lock_buffer(data_bh);
 	error = ext4_journal_get_create_access(handle, inode->i_sb, data_bh,
 					       EXT4_JTR_NONE);
@@ -1179,25 +1196,17 @@ static int ext4_convert_inline_data_nolock(handle_t *handle,
 	}
 	memset(data_bh->b_data, 0, inode->i_sb->s_blocksize);
 
-	if (!S_ISDIR(inode->i_mode)) {
-		memcpy(data_bh->b_data, buf, inline_size);
-		set_buffer_uptodate(data_bh);
-		unlock_buffer(data_bh);
-		error = ext4_handle_dirty_metadata(handle,
-						   inode, data_bh);
-	} else {
-		unlock_buffer(data_bh);
-		inode->i_size = inode->i_sb->s_blocksize;
-		i_size_write(inode, inode->i_sb->s_blocksize);
-		EXT4_I(inode)->i_disksize = inode->i_sb->s_blocksize;
+	unlock_buffer(data_bh);
+	inode->i_size = inode->i_sb->s_blocksize;
+	i_size_write(inode, inode->i_sb->s_blocksize);
+	EXT4_I(inode)->i_disksize = inode->i_sb->s_blocksize;
 
-		error = ext4_init_dirblock(handle, inode, data_bh,
+	error = ext4_init_dirblock(handle, inode, data_bh,
 			  le32_to_cpu(((struct ext4_dir_entry_2 *)buf)->inode),
 			  buf + EXT4_INLINE_DOTDOT_SIZE,
 			  inline_size - EXT4_INLINE_DOTDOT_SIZE);
-		if (!error)
-			error = ext4_mark_inode_dirty(handle, inode);
-	}
+	if (!error)
+		error = ext4_mark_inode_dirty(handle, inode);
 
 out_restore:
 	if (error)
