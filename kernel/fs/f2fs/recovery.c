@@ -156,9 +156,12 @@ static int init_recovered_filename(const struct inode *dir,
 		err = f2fs_init_casefolded_name(dir, fname);
 		if (err)
 			return err;
+		/*
+		 * The caller needs the casefolded name as well: the folder may
+		 * still have the name of a deleted file in another case, and it
+		 * must not get both.
+		 */
 		f2fs_hash_filename(dir, fname);
-		/* Case-sensitive match is fine for recovery */
-		f2fs_free_casefolded_name(fname);
 	} else {
 		f2fs_hash_filename(dir, fname);
 	}
@@ -187,7 +190,7 @@ static int recover_dentry(struct inode *inode, struct folio *ifolio,
 	struct f2fs_inode *raw_inode = F2FS_INODE(ifolio);
 	nid_t pino = le32_to_cpu(raw_inode->i_pino);
 	struct f2fs_dir_entry *de;
-	struct f2fs_filename fname;
+	struct f2fs_filename fname = {};
 	struct qstr usr_fname;
 	struct folio *folio;
 	struct inode *dir, *einode;
@@ -253,6 +256,7 @@ retry:
 out_put:
 	f2fs_folio_put(folio, false);
 out:
+	f2fs_free_casefolded_name(&fname);
 	name = recover_printable_name(inode, raw_inode, &name_len);
 	f2fs_notice(F2FS_I_SB(inode), "%s: ino = %x, name = %.*s, dir = %lu, err = %d",
 		    __func__, ino_of_node(ifolio), name_len, name,
