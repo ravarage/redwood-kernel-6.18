@@ -1,9 +1,10 @@
 /* Checks for QEMU: holes punched in huge tmpfs files, direct I/O page pins, short writes of a loop device, inotify, guard pages with userfaultfd,
  * open/close races on one file descriptor, close_range(). "FT FIX <name> 1" is a fix that shows from user space, 0 is the old behaviour.
- * Prints "FT END bad=<n> died=<n> fixes=<n>/4". */
+ * Prints "FT END bad=<n> died=<n> fixes=<n>/11". */
 #include "nolibc.h"
 #include <linux/userfaultfd.h>
 #include <linux/loop.h>
+#include <linux/resource.h>
 #define PG 4096UL
 #define HP (512*PG)
 #define ftruncate(f,n) syscall(__NR_ftruncate,f,n)
@@ -138,11 +139,11 @@ static int tun(const char *name)
 	return fd;
 }
 
-/* The same for /proc, where network devices come and go. */
-static void proc_listing(void)
+/* The same for a folder of /proc, where network devices come and go. */
+static void proc_listing(const char *path)
 {
 	int keep[8], other[4] = { 0 }, wrong = 0, round, i, n, fd;
-	char d[32], name[8];
+	char d[40], name[8];
 	u x = 88172645463325252UL;
 
 	mknod("/dev/tun", S_IFCHR | 0600, makedev(10, 200));
@@ -153,8 +154,8 @@ static void proc_listing(void)
 	for (round = 0; round < 40; round++) {
 		int seen[8] = { 0 };
 
-		fd = open("/proc/net/dev_snmp6", O_RDONLY | O_DIRECTORY);
-		for (n = 0; n < 100 && syscall(__NR_getdents64, fd, d, 24) > 0; n++) {
+		fd = open(path, O_RDONLY | O_DIRECTORY);
+		for (n = 0; n < 100 && syscall(__NR_getdents64, fd, d, 32) > 0; n++) {
 			if (d[19] == 'm')
 				seen[(d[20] - '0') & 7]++;
 			x ^= x << 13; x ^= x >> 7; x ^= x << 17;
@@ -177,14 +178,134 @@ static void proc_listing(void)
 	for (i = 0; i < 4; i++)
 		if (other[i])
 			close(other[i]);
-	say("FT devices missing or twice in a listing: %d of %d\n", wrong, 40 * 8);
-	fix("listing of /proc", !wrong);
+	say("FT devices missing or twice in %s: %d of %d\n", path, wrong, 40 * 8);
+	fix(path, !wrong);
+}
+
+static long faults(void)
+{
+	struct rusage r;
+
+	syscall(__NR_getrusage, 0, &r);
+	return r.ru_minflt;
+}
+
+/* A hole smaller than a page must not unmap the rest of the file. */
+static void small_hole(void)
+{
+	int fd = open("/t/small", O_CREAT | O_RDWR, 0600), i;
+	volatile c8 *p;
+	long n;
+
+	ftruncate(fd, 64 * PG);
+	p = mmap(0, 64 * PG, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	for (i = 0; i < 64; i++)
+		p[i * PG] = 1;
+	if (syscall(__NR_fallocate, fd, 3, 0UL, 1UL))
+		bad("small hole", errno, 0);
+	n = faults();
+	for (i = 1; i < 64; i++)
+		if (p[i * PG] != 1)
+			bad("page next to a small hole", i, p[i * PG]);
+	n = faults() - n;
+	if (p[0])
+		bad("small hole not empty", p[0], 0);
+	munmap((void *)p, 64 * PG);
+	close(fd);
+	say("FT faults after a hole of one byte: %ld\n", n);
+	fix("small_hole_keeps_mappings", !n);
+}
+
+/* 2^33 + 4096 must be refused, not cut to 4096. */
+static void pipe_size(void)
+{
+	char old[24] = { 0 }, new[24] = { 0 };
+	int fd = open("/proc/sys/fs/pipe-max-size", O_RDWR);
+	long r;
+
+	pr(fd, old, 23, 0);
+	r = pw(fd, "8589938688", 10, 0);
+	pr(fd, new, 23, 0);
+	close(fd);
+	fix("pipe_size_limit", r < 0 && !strcmp(old, new));
+}
+
+/* bind() to any port gives a port of its own, also to sockets that may share one. */
+static void any_port(void)
+{
+	struct { unsigned short family, port; unsigned int addr; char pad[8]; } a;
+	int fd[8], seen[8] = { 0 }, i, len, one = 1, twice = 0;
+
+	i = open("/proc/sys/net/ipv4/ip_local_port_range", O_WRONLY);
+	if (write(i, "40000 40007", 11) != 11)
+		bad("port range", errno, 0);
+	close(i);
+	for (i = 0; i < 8; i++) {
+		fd[i] = syscall(__NR_socket, 2, 2, 0);		/* AF_INET, SOCK_DGRAM */
+		syscall(__NR_setsockopt, fd[i], 1, 15, &one, 4);	/* SO_REUSEPORT */
+		memset(&a, 0, sizeof(a));
+		a.family = 2;
+		len = sizeof(a);
+		if (syscall(__NR_bind, fd[i], &a, len) || syscall(__NR_getsockname, fd[i], &a, &len)) {
+			bad("bind", errno, i);
+			continue;
+		}
+		twice += seen[(a.port >> 8) & 7]++ != 0;
+	}
+	for (i = 0; i < 8; i++)
+		close(fd[i]);
+	say("FT ports given out twice: %d of 8\n", twice);
+	fix("any_port_is_free", !twice);
+}
+
+static volatile int pty_stop;
+
+static void pty_lookup(u x)
+{
+	char b[8];
+
+	(void)x;
+	while (!pty_stop)
+		syscall(__NR_readlinkat, AT_FDCWD, "/dev/pts/0", b, 8);
+	pty_stop = 2;
+}
+
+/* A new terminal must be found, also when somebody looked for its name just before. */
+static void pty(void)
+{
+	int m, s, n, i, zero = 0, lost = 0;
+
+	mkdir("/dev/pts", 0755);
+	if (mount("p", "/dev/pts", "devpts", 0, "ptmxmode=0666")) {
+		bad("devpts", errno, 0);
+		return;
+	}
+	thread(pty_lookup, 0);
+	for (i = 0; i < 4000; i++) {
+		m = open("/dev/pts/ptmx", O_RDWR | O_NOCTTY);
+		if (m < 0 || ioctl(m, 0x80045430, &n) || n) {	/* TIOCGPTN */
+			bad("ptmx", errno, m);
+			break;
+		}
+		ioctl(m, 0x40045431, &zero);			/* TIOCSPTLCK */
+		s = open("/dev/pts/0", O_RDWR | O_NOCTTY);
+		if (s < 0)
+			lost++;
+		else
+			close(s);
+		close(m);
+	}
+	pty_stop = 1;
+	while (pty_stop != 2)
+		msleep(1);
+	say("FT new terminals not found: %d of %d\n", lost, i);
+	fix("terminal_found", !lost);
 }
 
 int main(void){ mkdir("/proc",0755); mkdir("/dev",0755); mkdir("/t",0755); mount("proc","/proc","proc",0,0); mount("dev","/dev","devtmpfs",0,0); mknod("/dev/kmsg",S_IFCHR|0600,makedev(1,11)); mknod("/dev/zero",S_IFCHR|0600,makedev(1,5)); k=open("/dev/kmsg",O_WRONLY);
 	sh=mmap(0,PG,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0); if(mount("t","/t","tmpfs",0,"huge=always")) bad("tmpfs",errno,0);
-	pins(); loop_short(); inot(); guard_test(); ranges(); listing(); proc_listing(); long th=vmstat("thp_file_alloc ");
+	pins(); loop_short(); inot(); guard_test(); ranges(); listing(); proc_listing("/proc/net/dev_snmp6"); proc_listing("/proc/sys/net/ipv4/conf"); small_hole(); pipe_size(); any_port(); pty(); long th=vmstat("thp_file_alloc ");
 	int n=0,pid[9]; for(u i=0;i<3;i++) if(!(pid[n++]=fork())) punch(i); for(u i=0;i<2;i++) if(!(pid[n++]=fork())) noise(i); if(!(pid[n++]=fork())) compact(0); if(!(pid[n++]=fork())) reopen();
 	for(int i=0;i<SECS;i++) sleep(1); sh[1]=1; int died=0; for(int i=0;i<n;i++){ int st=1,t=0; while(waitpid(pid[i],&st,WNOHANG)<=0&&t++<150) msleep(100); if(t>=150){ say("FT stuck %d\n",i); died++; } else if(st){ say("FT died %d status %x\n",i,st); died++; } }
 	th=vmstat("thp_file_alloc ")-th; say("FT holes checked %lu, huge pages %ld, noise rounds %lu, racing reads %lu\n",sh[2],th,sh[3],sh[4]); if(!sh[2]||!th||!sh[3]||!sh[4]) bad("no work",th,0);
-	say("FT END bad=%lu died=%d fixes=%d/6\n",sh[0],died,fixes); msleep(300); reboot(LINUX_REBOOT_CMD_POWER_OFF); return 0; }
+	say("FT END bad=%lu died=%d fixes=%d/11\n",sh[0],died,fixes); msleep(300); reboot(LINUX_REBOOT_CMD_POWER_OFF); return 0; }
