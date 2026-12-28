@@ -684,7 +684,6 @@ static ssize_t writeback_limit_show(struct device *dev,
 	guard(rwsem_read)(&zram->init_lock);
 	val = zram->bd_wb_limit;
 
-	zram->bitmap_cursor = 0;
 	return sysfs_emit(buf, "%llu\n", val);
 }
 
