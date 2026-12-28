@@ -2328,7 +2328,7 @@ static int __rb_allocate_pages(struct ring_buffer_per_cpu *cpu_buffer,
 	else
 		i = si_mem_available();
 
-	if (i < nr_pages)
+	if (i < (nr_pages << cpu_buffer->buffer->subbuf_order))
 		return -ENOMEM;
 
 	/*

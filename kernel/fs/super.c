@@ -1580,8 +1580,12 @@ static int fs_bdev_freeze(struct block_device *bdev)
 	else
 		error = freeze_super(sb,
 				FREEZE_MAY_NEST | FREEZE_HOLDER_USERSPACE, NULL);
+	/*
+	 * An error tells bdev_freeze() that nothing is frozen and nobody would
+	 * ever thaw the superblock frozen above, so a failed sync is not one.
+	 */
 	if (!error)
-		error = sync_blockdev(bdev);
+		sync_blockdev(bdev);
 	deactivate_super(sb);
 	return error;
 }
