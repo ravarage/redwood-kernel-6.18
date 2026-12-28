@@ -49,6 +49,9 @@ directory to the tests. `f2fs-test` also needs its `virtio_pci` and `virtio_blk`
 `tools/fs-damage-test/` changes random bytes of a small disk image (`FS=f2fs`, `exfat`, `vfat`, `ext4`, `erofs`), mounts and uses it, about once a second. The kernel
 may refuse the image but must not crash or hang; `seed` and `rounds` repeat a round.
 
+`tools/fs-data-test/` changes files at random (writes, truncates, holes, mappings, direct I/O, copies, mounts) and compares them
+with a copy in memory: `FS=ext4`, `f2fs`, `exfat` or `vfat`, `OPTS=` mount options, `MKFS=` format options, `ENC=1` encrypted files.
+
 `tools/fuzz-test/` fuzzes the system calls with syzkaller: `build.sh <work dir>` fetches and builds it (needs Go and an
 arm64 gcc), `run.sh` boots the debug kernel with KCOV added (`CONFIG_KCOV`, `KCOV_INSTRUMENT_ALL`,
 `KCOV_ENABLE_COMPARISONS`) and keeps the programs that reached new code.
