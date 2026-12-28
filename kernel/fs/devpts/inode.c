@@ -533,15 +533,15 @@ struct dentry *devpts_pty_new(struct pts_fs_info *fsi, int index, void *priv)
 
 	sprintf(s, "%d", index);
 
-	dentry = d_alloc_name(root, s);
-	if (dentry) {
-		dentry->d_fsdata = priv;
-		d_add(dentry, inode);
-		fsnotify_create(d_inode(root), dentry);
-	} else {
+	dentry = simple_start_creating(root, s);
+	if (IS_ERR(dentry)) {
 		iput(inode);
-		dentry = ERR_PTR(-ENOMEM);
+		return dentry;
 	}
+	dentry->d_fsdata = priv;
+	d_instantiate(dentry, inode);
+	fsnotify_create(d_inode(root), dentry);
+	inode_unlock(d_inode(root));
 
 	return dentry;
 }
@@ -573,7 +573,7 @@ void devpts_pty_kill(struct dentry *dentry)
 	drop_nlink(dentry->d_inode);
 	d_drop(dentry);
 	fsnotify_unlink(d_inode(dentry->d_parent), dentry);
-	dput(dentry);	/* d_alloc_name() in devpts_pty_new() */
+	dput(dentry);	/* simple_start_creating() in devpts_pty_new() */
 }
 
 static int __init init_devpts_fs(void)

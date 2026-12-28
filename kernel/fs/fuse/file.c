@@ -3247,7 +3247,7 @@ static ssize_t __fuse_copy_file_range(struct file *file_in, loff_t pos_in,
 	/* mark unstable when write-back is not used, and file_out gets
 	 * extended */
 	bool is_unstable = (!fc->writeback_cache) &&
-			   ((pos_out + len) > inode_out->i_size);
+			   ((pos_out + len) > i_size_read(inode_out));
 
 #ifdef CONFIG_FUSE_BPF
 	struct fuse_err_ret fer;
