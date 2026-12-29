@@ -1,0 +1,53 @@
+diff --git a/kernel/hook/tp_marker.c b/kernel/hook/tp_marker.c
+index 489a0d7b..0a0d38c0 100644
+--- a/kernel/hook/tp_marker.c
++++ b/kernel/hook/tp_marker.c
+@@ -90,10 +90,9 @@ void ksu_mark_running_process_locked(void)
+         const struct cred *cred = get_task_cred(t);
+         bool ksu_root_process = uid == 0 && is_task_ksu_domain(cred);
+         bool is_zygote_process = is_zygote(cred);
+-        bool is_shell = uid == 2000;
+         // before boot completed, we shall mark init for marking zygote
+         bool is_init = t->pid == 1;
+-        if (ksu_root_process || is_zygote_process || is_shell || is_init ||
++        if (ksu_root_process || is_zygote_process || is_init ||
+             ksu_is_allow_uid(uid)) {
+             ksu_set_task_tracepoint_flag(t);
+             pr_info("tp_marker: mark process: pid:%d, uid: %d, comm:%s\n",
+diff --git a/kernel/runtime/ksud_integration.c b/kernel/runtime/ksud_integration.c
+index e8c69947..bf400cba 100644
+--- a/kernel/runtime/ksud_integration.c
++++ b/kernel/runtime/ksud_integration.c
+@@ -47,6 +47,16 @@ static const char KERNEL_SU_RC[] =
+     "on property:sys.boot_completed=1\n"
+     "    exec u:r:" KERNEL_SU_DOMAIN ":s0 root -- " KSUD_PATH " boot-completed\n"
+     "\n"
++    // redwood: the ROM loads the 6.18 modules at post-fs, which charger mode never reaches. The charger then sees
++    // no supply, powers off after 10 s, and the cable starts it again.
++    "on charger && property:ro.boot.redwood_618=1\n"
++    "    stop vendor.charger\n"
++    "    exec u:r:vendor_modprobe:s0 -- /vendor/bin/redwood_618_load.sh\n"
++    // the modem crashes every 65 s without rmt_storage, and nothing needs it here
++    "    exec u:r:" KERNEL_SU_DOMAIN ":s0 root -- /system/bin/sh -c "
++    "\"echo stop > /sys/devices/platform/soc/4080000.remoteproc/remoteproc/remoteproc0/state\"\n"
++    "    start vendor.charger\n"
++    "\n"
+     "\n";
+ // clang-format on
+ 
+diff --git a/kernel/susfs/susfs_main.c b/kernel/susfs/susfs_main.c
+index d1ae29a3..3e28768f 100644
+--- a/kernel/susfs/susfs_main.c
++++ b/kernel/susfs/susfs_main.c
+@@ -260,7 +260,11 @@ MODULE_LICENSE("GPL");
+  * absolute addresses, exactly as KernelSU's ksud does - see README. */
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
+ MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
++/* redwood: the Xiaomi/vendor ACK tree namespaces the VFS GKI exports (ihold, kern_path, ...) with an
++ * ANDROID_GKI_ prefix instead of the plain name mainline GKI uses; import both so the same source loads. */
++MODULE_IMPORT_NS("ANDROID_GKI_VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
+ #else
+ MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
++MODULE_IMPORT_NS(ANDROID_GKI_VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
+ #endif
+ MODULE_DESCRIPTION("SUSFS guard LKM (susfs_guard_lkm) v2.3.0-gki");
