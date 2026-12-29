@@ -189,7 +189,11 @@ int fat_file_fsync(struct file *filp, loff_t start, loff_t end, int datasync)
 	struct inode *fat_inode = MSDOS_SB(inode->i_sb)->fat_inode;
 	int err;
 
-	err = __generic_file_fsync(filp, start, end, datasync);
+	/*
+	 * FAT has no holes: a write behind the end filled the gap before it with
+	 * zeros. Without them the file would show what the clusters held before.
+	 */
+	err = __generic_file_fsync(filp, 0, LLONG_MAX, datasync);
 	if (err)
 		return err;
 
