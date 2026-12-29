@@ -5,7 +5,7 @@ int main(void)
 {
 	static uint8_t b[4096] __attribute__((aligned(4096))); int fd, pid = 0, st; long n = 0, lost = 0; time_t end;
 
-	start(); if (disk_start() || mount("/dev/x", "/mnt", fs, 0, "")) { say("RC END bad=1 syncs=0 errno %d\n", errno); stop(); }
+	start(); if (disk_start() || mount("/dev/x", "/mnt", fs, 0, opts)) { say("RC END bad=1 syncs=0 errno %d\n", errno); stop(); }
 	mkdir("/mnt/e", 0755); fd = open("/mnt/e/f", O_RDWR | O_CREAT, 0644);
 	for (int i = 0; i < 64; i++) (void)!write(fd, b, 4096);
 	fsync(fd); sync();
@@ -23,6 +23,7 @@ int main(void)
 		if (bad) { say("RC BAD errno %d\n", errno); break; }
 		lock(&dk->lock);
 		for (uint32_t i = 0; i < dk->nw; i++) for (uint32_t o = 0; o + 4096 <= dk->w[i].n; o += 4096) hit |= !memcmp(wlog + dk->w[i].at + o, b, 4096);
+		for (uint32_t o = 0; hit && o < SIZE; o += 4096) hit = !!memcmp(safe + o, b, 4096);	/* what the cleaner copies is still at the old place */
 		unlock(&dk->lock);
 		lost += hit; if (rnd(2)) usleep(rnd(3000));
 	}
