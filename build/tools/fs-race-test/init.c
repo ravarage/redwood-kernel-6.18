@@ -17,9 +17,9 @@ int main(void)
 		for (int i = 0; i < 4096; i += 4) *(uint32_t *)(b + i) = rnd(~0u);
 		uint32_t pg = rnd(64), bad;
 		if (how == 3) { memcpy(map + pg * 4096, b, 4096); bad = msync(map + pg * 4096, 4096, MS_SYNC); }
-		else if (how >= 5) bad = (how == 5 ? pwrite(fa, b, 4096, pg * 4096ul) : aio_write(fa, b, 4096, pg * 4096ul, 0)) != 4096;
+		else if (how >= 5) { struct iovec v = { b, 4096 }; int fl = how > 6 ? RWF_DSYNC : 0; bad = (how % 2 ? pwritev2(fa, &v, 1, pg * 4096ul, fl) : aio_write(fa, b, 4096, pg * 4096ul, fl)) != 4096; }
 		else bad = pwrite(how == 4 ? fa : fd, b, 4096, pg * 4096ul) != 4096;
-		if (how < 3 || how > 4) bad |= how == 0 || how > 4 ? fdatasync(fd) : how == 1 ? fsync(fd) : syncfs(fd);
+		if (how < 3 || how == 5 || how == 6) bad |= how == 0 || how > 4 ? fdatasync(fd) : how == 1 ? fsync(fd) : syncfs(fd);
 		if (bad) { say("RC BAD errno %d\n", errno); break; }
 		lock(&dk->lock);
 		for (uint32_t i = 0; i < dk->nw; i++) for (uint32_t o = 0; o + 4096 <= dk->w[i].n; o += 4096) hit |= !memcmp(wlog + dk->w[i].at + o, b, 4096);
