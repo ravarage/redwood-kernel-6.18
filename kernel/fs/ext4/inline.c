@@ -949,9 +949,11 @@ static int ext4_da_convert_inline_data_to_extent(struct address_space *mapping,
 	}
 
 	clear_buffer_new(folio_buffers(folio));
+	/* ext4_do_writepages() can come as soon as the folio is dirty */
+	ext4_clear_inode_state(inode, EXT4_STATE_MAY_INLINE_DATA);
+	smp_mb__after_atomic();
 	folio_mark_dirty(folio);
 	folio_mark_uptodate(folio);
-	ext4_clear_inode_state(inode, EXT4_STATE_MAY_INLINE_DATA);
 	*fsdata = (void *)CONVERT_INLINE_DATA;
 
 out:
