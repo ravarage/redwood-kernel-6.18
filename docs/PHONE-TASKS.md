@@ -23,6 +23,9 @@ Start with part 1; do part 2 one task at a time.
 
 ## Part 0: the first start, step by step
 
+**Do not start #169 to #172, also not from RAM:** when `/data` is nearly full, an app that saves to a database can lock up
+all of the storage. Wait for #173.
+
 Image: `boot-6.18.71-172-TEST.img` (the owner has it from the Claude app). Its sha256 is in `README.md`, "Testing #172".
 Get this branch first: `git fetch origin claude/epic-curie-8x0gi6 && git checkout claude/epic-curie-8x0gi6`.
 

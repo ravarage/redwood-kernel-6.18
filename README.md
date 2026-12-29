@@ -233,6 +233,8 @@ older builds were made: `build/BUILD.md`.
 
 ## Testing #172
 
+**Do not start this one, also not from RAM:** #169 to #172 can lock up `/data` when it is nearly full. Fixed in #173.
+
 Needs a PC with fastboot, and KernelSU's #128 module disabled first (it would replace the touch driver with an older
 build; #172 has the same fixes built in). Start it from RAM; nothing on the phone is written:
 
