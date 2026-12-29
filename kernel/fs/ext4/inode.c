@@ -3545,8 +3545,10 @@ static void ext4_set_iomap(struct inode *inode, struct iomap *iomap,
 	 * there is no other metadata changes being made or are pending.
 	 */
 	iomap->flags = 0;
-	if (ext4_inode_datasync_dirty(inode) ||
-	    offset + length > i_size_read(inode))
+	/* i_disksize first, see mpage_map_and_submit_extent() */
+	if (offset + length > smp_load_acquire(&EXT4_I(inode)->i_disksize) ||
+	    offset + length > i_size_read(inode) ||
+	    ext4_inode_datasync_dirty(inode))
 		iomap->flags |= IOMAP_F_DIRTY;
 
 	if (map->m_flags & EXT4_MAP_NEW)
