@@ -2338,8 +2338,14 @@ static int ath11k_core_reconfigure_on_crash(struct ath11k_base *ab)
 	int ret;
 
 	mutex_lock(&ab->core_lock);
-	ath11k_hif_irq_disable(ab);
-	ath11k_hif_ce_irq_disable(ab);
+	/*
+	 * ath11k_ahb_quiesce() has them off already. The calls nest, a second
+	 * disable would leave the interrupts of the new firmware off.
+	 */
+	if (test_bit(ATH11K_FLAG_EXT_IRQ_ENABLED, &ab->dev_flags))
+		ath11k_hif_irq_disable(ab);
+	if (test_bit(ATH11K_FLAG_CE_IRQ_ENABLED, &ab->dev_flags))
+		ath11k_hif_ce_irq_disable(ab);
 	ath11k_thermal_unregister(ab);
 	ath11k_dp_pdev_free(ab);
 	ath11k_spectral_deinit(ab);
