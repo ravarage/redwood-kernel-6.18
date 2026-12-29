@@ -1520,6 +1520,15 @@ static bool __need_flush_quota(struct f2fs_sb_info *sbi)
 	return ret;
 }
 
+/* Has the quota changed since the last call of __need_flush_quota()? */
+static bool quota_changed(struct f2fs_sb_info *sbi)
+{
+	return is_journalled_quota(sbi) &&
+		is_sbi_flag_set(sbi, SBI_QUOTA_NEED_FLUSH) &&
+		!is_sbi_flag_set(sbi, SBI_QUOTA_SKIP_FLUSH) &&
+		!is_sbi_flag_set(sbi, SBI_QUOTA_NEED_REPAIR);
+}
+
 /*
  * Freeze all the FS-operations for checkpoint.
  */
@@ -1575,6 +1584,17 @@ retry_flush_dents:
 	 * until finishing nat/sit flush. inode->i_blocks can be updated.
 	 */
 	f2fs_down_write(&sbi->node_change);
+
+	/*
+	 * Blocks that are allocated ahead of a write need node_change only.
+	 * They can have changed the quota since it was looked at, with the
+	 * inode written in the meantime.
+	 */
+	if (quota_changed(sbi)) {
+		f2fs_up_write(&sbi->node_change);
+		f2fs_unlock_all(sbi);
+		goto retry_flush_quotas;
+	}
 
 	if (get_pages(sbi, F2FS_DIRTY_IMETA)) {
 		f2fs_up_write(&sbi->node_change);
