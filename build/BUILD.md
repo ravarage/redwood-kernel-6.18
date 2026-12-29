@@ -79,6 +79,8 @@ the last four share is in `tools/fs-lib.h` and `tools/fs-lib.sh`.
 
 `tools/erofs-test/` reads compressed EROFS images behind dm-verity, as `/system` is, from several processes with little memory
 and compares every byte. `MKFS=` gives the options of mkfs.erofs; with `DAMAGE=1` a read of a damaged block must fail.
+`FILE=1` mounts the image from its file, as Android does with an APEX, and loads a small SELinux policy: the readers are not allowed
+to use the files of the task that mounted it. #130 to #180 fail this and did not start Android. Needs `checkpolicy`.
 
 `tools/fuzz-test/` fuzzes the system calls with syzkaller: `build.sh <work dir>` fetches and builds it (needs Go and an
 arm64 gcc), `run.sh` boots the debug kernel with KCOV added (`CONFIG_KCOV`, `KCOV_INSTRUMENT_ALL`,

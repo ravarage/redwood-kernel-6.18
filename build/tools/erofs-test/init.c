@@ -3,7 +3,8 @@
  * Is what comes out of a compressed EROFS image behind dm-verity right? That is how /system and the other parts of the ROM
  * are read. What a file holds follows from its number, so every read can be compared: at random places, mapped, direct and
  * from start to end, by several processes, with little memory. verity-damage=1: some blocks of the disk are damaged, and a
- * read must then fail or be right. "init <folder>" on the host makes the files; as /init in QEMU it prints
+ * read must then fail or be right. file=1: the image is mounted from its file, as an APEX is, by a task whose files the
+ * readers may not use (policy.conf): SELinux must look at who mounted it, not at who reads. "init <folder>" on the host makes the files; as /init in QEMU it prints
  * "ER END bad=0 reads=N".
  */
 #include "../fs-lib.h"
@@ -113,10 +114,30 @@ static void reader(int damage)
 	exit(0);
 }
 
+/* Loads /policy: this task is opener_t from now on */
+static int load_policy(void)
+{
+	static char b[65536]; int f = open("/policy", O_RDONLY), n = read(f, b, sizeof(b)), l, r;
+
+	close(f); mkdir("/sys", 0755); mount("s", "/sys", "sysfs", 0, 0);
+	if (mount("s", "/sys/fs/selinux", "selinuxfs", 0, 0)) return -1;
+	l = open("/sys/fs/selinux/load", O_WRONLY); r = write(l, b, n); close(l);
+	return r != n;
+}
+
+/* This task is reader_t from now on. @image was opened by opener_t: using it must fail, or the policy does nothing. */
+static void other_domain(int image)
+{
+	char b; int f = open("/proc/self/attr/current", O_WRONLY), n = write(f, "u:r:reader_t", 12);
+
+	close(f);
+	if (n != 12 || pread(image, &b, 1, 0) != -1 || errno != EACCES) bad("policy", 0, n);
+}
+
 int main(int argc, char **argv)
 {
 	static uint8_t b[1 << 20];
-	char table[200], root[65] = "", *p; unsigned long blocks, secs, sd; int fd, l, st, damage, n = 0; ssize_t r; pid_t hog; struct dirent *de; DIR *h;
+	char table[200], root[65] = "", *p; unsigned long blocks, secs, sd; int fd, l, st, damage, n = 0, file; ssize_t r; pid_t hog; struct dirent *de; DIR *h;
 
 	if (getpid() != 1) return argc < 2 || host(argv[1]);
 	start(); blocks = arg("blocks", 0); secs = arg("secs", 40); sd = arg("seed", 1); damage = arg("verity-damage", 0);
@@ -127,14 +148,23 @@ int main(int argc, char **argv)
 	while ((r = read(fd, b, sizeof(b))) > 0) (void)!write(l, b, r);
 	close(fd); unlink("/disk");
 	if (damage) for (int i = 0; i < 40; i++) { off_t o = (off_t)(20 + rnd(blocks - 20)) * 4096 + rnd(4096); (void)!pread(l, b, 1, o); b[0] ^= 1 << rnd(8); (void)!pwrite(l, b, 1, o); }
+	if ((file = arg("file", 0))) {
+		close(l); l = open("/d/i", O_RDONLY);
+		if (load_policy()) bad("load policy", 0, 0);
+		if (mount("/d/i", "/mnt", "erofs", MS_RDONLY, opts)) { bad("mount", 0, 0); goto out; }
+		goto mounted;
+	}
 	if (loop(l)) bad("loop", 0, 0);
 	sprintf(table, "1 7:0 7:0 4096 4096 %lu %lu sha256 %s -%s", blocks, blocks, root, sd & 1 ? " 1 ignore_zero_blocks" : "");
 	if (dm("v", "/dev/v", DM_READONLY_FLAG, blocks * 8, "verity", table)) bad("dm", 0, 0);
 	if (mount("/dev/v", "/mnt", "erofs", MS_RDONLY, opts)) { if (!damage) bad("mount", 0, 0); goto out; }
+mounted:
+	if (file && !(fd = fork())) { other_domain(l); h = opendir("/mnt/many"); if (!h || !readdir(h)) bad("listing as another domain", 0, 0); exit(0); }
+	if (file) waitpid(fd, &st, 0);
 	h = opendir("/mnt/many"); while (h && (de = readdir(h))) n++;
 	if (h) closedir(h);
 	if (n != 2002 && !damage) bad("listing", 0, n);
-	for (int i = 0; i < 6; i++) if (!fork()) { seed(sd * 100 + i); reader(damage); }
+	for (int i = 0; i < 6; i++) if (!fork()) { seed(sd * 100 + i); if (file) other_domain(l); reader(damage); }
 	if (!(hog = fork())) {	/* takes and gives back memory, so that pages and compressed pages are reclaimed all the time */
 		for (;;) { size_t m = (size_t)(arg("hog", 200)) << 20; char *x = mmap(0, m, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); for (size_t o = 0; o < m; o += 4096) x[o] = 1; munmap(x, m); usleep(20000); }
 	}
