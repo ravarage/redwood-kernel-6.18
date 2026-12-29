@@ -819,6 +819,8 @@ int ath11k_wow_op_suspend(struct ieee80211_hw *hw,
 	goto exit;
 
 wakeup:
+	ath11k_hif_ce_irq_enable(ar->ab);
+	ath11k_hif_irq_enable(ar->ab);
 	ath11k_wow_wakeup(ar->ab);
 
 cleanup:
