@@ -32,9 +32,10 @@ preempt-flag-$(CONFIG_PREEMPT_RT)	:= PREEMPT_RT
 build-version = $(or $(KBUILD_BUILD_VERSION), $(build-version-auto))
 build-timestamp = $(or $(KBUILD_BUILD_TIMESTAMP), $(build-timestamp-auto))
 
-# Maximum length of UTS_VERSION is 64 chars
+# Maximum length of UTS_VERSION is 64 chars. It ends with the real version: the release text has to stay
+# 6.18.39 for the ROM's modules, and Settings shows this line as well.
 filechk_uts_version = \
-	utsver=$$(echo '$(pound)'"$(build-version)" $(smp-flag-y) $(preempt-flag-y) "$(build-timestamp)" | cut -b -64); \
+	utsver=$$(echo '$(pound)'"$(build-version)" $(smp-flag-y) $(preempt-flag-y) "$(build-timestamp)" Linux $(VERSION).$(PATCHLEVEL).$(SUBLEVEL) | cut -b -64); \
 	echo '$(pound)'define UTS_VERSION \""$${utsver}"\"
 
 #
