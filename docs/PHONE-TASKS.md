@@ -44,6 +44,10 @@ KernelSU app and restart once more, or the ghost touches are back. Switch it off
 Both kernels can use the same `/data`: in QEMU the real #118 image and #171 took turns on one F2FS disk, 12 starts, every
 second one ended by a crash: no wrong file, `fsck` clean. Saving a file takes as many writes and flushes in #171 as in #118.
 
+Compared with the released #118 boot image: ramdisk, device tree, command line and load addresses are the same bytes. The
+kernel settings differ in USB network drivers and RNDIS (built in now), new CPU errata that this chip does not have, and
+`ARM64_BTI_KERNEL`, which upstream switched off for this compiler and these cores do not support.
+
 The module also sets `audio.offload.disable=1`. Without it compressed playback in the sound processor is on again, so
 the sound tests check something new.
 
