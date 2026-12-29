@@ -193,6 +193,8 @@ struct goodix_berlin_core {
 	struct work_struct charger_work;
 	struct mutex charger_lock;
 	bool suspended;
+	bool panel_blank;
+	bool system_sleep;
 	int charger_sent;	/* -1 unknown, 0 off, 1 on */
 
 	const struct goodix_berlin_ic_data *ic_data;
@@ -1113,7 +1115,7 @@ static int goodix_berlin_wake_reset(struct goodix_berlin_core *cd)
 	return goodix_berlin_read_version(cd);
 }
 
-static int goodix_berlin_suspend(struct device *dev)
+static int goodix_berlin_sleep(struct device *dev)
 {
 	struct goodix_berlin_core *cd = dev_get_drvdata(dev);
 	int error;
@@ -1145,7 +1147,7 @@ out_unlock:
 	return 0;
 }
 
-static int goodix_berlin_resume(struct device *dev)
+static int goodix_berlin_wake(struct device *dev)
 {
 	struct goodix_berlin_core *cd = dev_get_drvdata(dev);
 	int error, tries;
@@ -1177,7 +1179,8 @@ static int goodix_berlin_resume(struct device *dev)
 
 ready:
 	cd->charger_sent = -1;
-	cd->cfg_needed = true;
+	/* Like Vajra, restore charger state without a config upload on wake. */
+	cd->cfg_needed = !cd->full_frame;
 	cd->suspended = false;
 	mutex_unlock(&cd->charger_lock);
 	enable_irq(cd->irq);
@@ -1185,6 +1188,51 @@ ready:
 
 	return 0;
 }
+
+/* Device PM and the panel worker both hold the SPI device lock. */
+static int goodix_berlin_sync_sleep(struct device *dev)
+{
+	struct goodix_berlin_core *cd = dev_get_drvdata(dev);
+	bool sleep = cd->panel_blank || cd->system_sleep;
+
+	if (sleep == cd->suspended)
+		return 0;
+	return sleep ? goodix_berlin_sleep(dev) : goodix_berlin_wake(dev);
+}
+
+static int goodix_berlin_suspend(struct device *dev)
+{
+	struct goodix_berlin_core *cd = dev_get_drvdata(dev);
+
+	cd->system_sleep = true;
+	return goodix_berlin_sync_sleep(dev);
+}
+
+static int goodix_berlin_resume(struct device *dev)
+{
+	struct goodix_berlin_core *cd = dev_get_drvdata(dev);
+
+	cd->system_sleep = false;
+	return goodix_berlin_sync_sleep(dev);
+}
+
+int goodix_berlin_panel_blank(struct device *dev, bool blank)
+{
+	struct goodix_berlin_core *cd;
+	int ret = -ENODEV;
+
+	device_lock(dev);
+	if (dev->driver && dev->driver->pm == &goodix_berlin_pm_ops) {
+		cd = dev_get_drvdata(dev);
+		if (cd && cd->full_frame) {
+			cd->panel_blank = blank;
+			ret = goodix_berlin_sync_sleep(dev);
+		}
+	}
+	device_unlock(dev);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(goodix_berlin_panel_blank);
 
 EXPORT_GPL_SIMPLE_DEV_PM_OPS(goodix_berlin_pm_ops,
 			     goodix_berlin_suspend, goodix_berlin_resume);
