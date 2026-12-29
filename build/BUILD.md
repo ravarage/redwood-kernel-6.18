@@ -68,7 +68,7 @@ ext4, as FAT and exFAT have no journal and always leave something for it.
 `tools/fs-quota-test/` compares the space that F2FS has counted for a user with the files after a power cut; `REMOUNT=1` remounts meanwhile.
 `tools/fs-cost-test/` counts the flushes and writes of each way to save a file, to compare two images. #171 to #173 need as many as #118.
 `tools/fs-stall-test/` lets eleven tasks save, clean, sync and fill a small disk at once and reports what does not come back within `LIMIT=25` seconds,
-with the states of all tasks. `ENC=1` encrypts the folder.
+with the states of all tasks. `ENC=1` encrypts the folder. `HOG=8` leaves only about 8 MB of memory.
 
 `tools/fs-tree-test/` makes, links, renames, swaps and deletes files and folders, also in folders that ignore case and are
 encrypted, and compares the names, link counts and attributes with a list; `CUT=1` looks at them after power cuts. What

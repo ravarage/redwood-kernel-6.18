@@ -2,6 +2,7 @@
 #include "../fs-lib.h"
 #include <signal.h>
 #include <sys/statfs.h>
+#include <sys/sysinfo.h>
 enum { ATOMIC, ATOMIC2, ATOMIC3, SQL, PREFS, DIO, MAP, DSYNC, CLEAN, SYNC, FILL, NR };
 static const char *const name[NR] = { "atomic", "atomic", "atomic", "sqlite", "prefs", "direct", "mmap", "dsync", "clean", "sync", "fill" };
 static struct { volatile double since; double max, sum; long n, err; } *t;
@@ -23,7 +24,7 @@ static int once(int k, int f, uint8_t *b, uint8_t *map)
 		if ((a = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644)) < 0) return -1;
 		r = write(a, b, 1 + rnd(30000)) < 0; r |= fsync(a); close(a); return r | rename(p, q);
 	case DIO: return pwrite(f, b, 4096 << rnd(5), pg * 4096) < 0;
-	case MAP: if (fallocate(f, 0, pg * 4096, 4096)) return -1; map[pg * 4096 + 5]++; return msync(map + pg * 4096, 4096, MS_SYNC);
+	case MAP: if (fallocate(f, 0, pg * 4096, 4096) && errno != EOPNOTSUPP) return -1; map[pg * 4096 + 5]++; return msync(map + pg * 4096, 4096, MS_SYNC);
 	case DSYNC: return pwrite(f, b, 1 + rnd(20000), pg * 4096 + rnd(4096)) < 0;
 	case CLEAN: {
 		struct fstrim_range tr = { .len = ~0ull }; uint32_t s = rnd(2);
@@ -61,12 +62,25 @@ int main(void)
 		for (;;) { double s = now(), d; t[k].since = s; if (once(k, f, b, map)) t[k].err++; d = now() - s; t[k].sum += d; if (d > t[k].max) t[k].max = d; t[k].n++; }
 	}
 	put("/proc/sys/kernel/sysrq", "1");
+	if (arg("hog", 0) && !fork()) {	/* leaves about HOG MB to all the others, the page cache included */
+		while ((fd = fork())) waitpid(fd, 0, 0);	/* again when it was killed for its memory */
+		put("/proc/self/oom_score_adj", "1000");
+		for (;;) {
+			struct sysinfo i; sysinfo(&i);
+			if (i.freeram * i.mem_unit >> 20 < arg("hog", 0)) { usleep(20000); continue; }
+			uint8_t *m = mmap(0, 4 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+			if (m != MAP_FAILED) memset(m, 1, 4 << 20);
+		}
+	}
 	while (now() < end && !bad) {
 		usleep(500000);
 		for (int k = 0; k < NR; k++) if (t[k].since && now() - t[k].since > limit) { say("ST BAD %s has not come back for %.0f s\n", name[k], now() - t[k].since); bad++; }
 	}
 	if (bad) { put("/proc/sysrq-trigger", "w"); sleep(3); }
-	for (int k = 0; k < NR; k++) { say("ST note %-7s %7ld times, %6ld failed, longest %.2f s, average %.0f ms\n", name[k], t[k].n, t[k].err, t[k].max, t[k].n ? t[k].sum / t[k].n * 1e3 : 0); ops += t[k].n; kill(pid[k], 9); }
-	say("ST END bad=%d ops=%ld\n", bad, ops); if (bad) reboot(RB_POWER_OFF);
+	int stuck = bad;
+	for (int k = 0; k < NR; k++) { say("ST note %-7s %7ld times, %6ld failed, longest %.2f s, average %.0f ms\n", name[k], t[k].n, t[k].err, t[k].max, t[k].n ? t[k].sum / t[k].n * 1e3 : 0); ops += t[k].n; kill(pid[k], 9);
+		if (k < CLEAN && t[k].err * 2 >= t[k].n) { say("ST BAD %s mostly failed: nothing tested\n", name[k]); bad++; } }
+	struct sysinfo i; sysinfo(&i); say("ST note free memory %lu MB\n", i.freeram * i.mem_unit >> 20);
+	say("ST END bad=%d ops=%ld\n", bad, ops); if (stuck) reboot(RB_POWER_OFF);
 	stop(); return 0;
 }
