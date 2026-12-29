@@ -3,9 +3,9 @@
 A Linux **6.18.71** kernel (Android Common Kernel `android17-6.18`) for the Snapdragon 778G (SM7325, "yupik")
 redwood, running the DerpFest 17 (Android 17) ROM in place of the stock 5.4 kernel.
 
-Kernel **#171** (2026-12-28) is the source in `kernel/`: Linux 6.18.71 with our port, the touch fixes of #128, the
+Kernel **#171** (2026-12-29) is the source in `kernel/`: Linux 6.18.71 with our port, the touch fixes of #128, the
 audio fixes of #119 (WMA included), 6.18.71's F2FS fixes and 790 more fixes taken from mainline Linux (listed in the
-commit messages). Its test round in QEMU is still running and it has **not run on a phone**; see "Testing #171" below. It still calls
+commit messages). It passes the tests in QEMU and has **not run on a phone**; see "Testing #171" below. It still calls
 itself `6.18.39-4k-g0ad52ee4b5df`, because the ROM only loads its modules for that name.
 
 New in the last builds:
@@ -15,8 +15,10 @@ New in the last builds:
   changed: 39 of 14,359. With this build none in 8,000 to 90,000 tries each. Direct `O_DSYNC` writes could also lose
   the new size of the file or the place of the data, and `fsync()` could save an atomic commit of a database half
   done. ext4: with the `inline_data` option very small files could lose data, and after a power cut the file system
-  could refuse to mount; a synced write behind the old end of a file could be lost. `fast_commit` (not used by this
-  phone) has two more fixes.
+  could refuse to mount; a synced write behind the old end of a file could be lost. FAT: after a write
+  behind the end of a file the gap could show old data. `fast_commit` (not used by this phone) has three more fixes; the
+  debug kernel still warns about the order of its locks. Known and fixed in the next build: `fdatasync()` after
+  `FALLOC_FL_ZERO_RANGE` in a file above 4 MB.
 - **#170:** Saved files survive a power cut in more cases. The test disk now answers out of order, as real storage does, and
   that showed waits that were missing (in mainline Linux too). F2FS (`/data`): while it cleaned up in the background, a
   file or database that had just been saved could have garbage in it after a sudden power loss: 3 of 738 simulated power
@@ -228,9 +230,9 @@ older builds were made: `build/BUILD.md`.
 Needs a PC with fastboot, and KernelSU's #128 module disabled first (it would replace the touch driver with an older
 build; #171 has the same fixes built in). Start it from RAM; nothing on the phone is written:
 
-`fastboot boot boot-6.18.71-169-TEST.img`
+`fastboot boot boot-6.18.71-171-TEST.img`
 
-(sha256 `3c4395e3975bbd69c10f88fefed340ccda12f6ff5c881cce749c0870a086ae6f`; the #118 boot image with only the kernel replaced)
+(sha256 `b63fcad9b4e042d0d9787910f7c03057bff4264d4009617d20383d50b61b346a`; the #118 boot image with only the kernel replaced)
 
 If it does not start, hold the power button: the phone comes back with the installed kernel. Flash it only after a few
 days of normal use from RAM boots. `docs/PHONE-TASKS.md` has the full list of checks for the phone.
