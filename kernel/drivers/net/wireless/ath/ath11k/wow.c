@@ -709,6 +709,11 @@ static int ath11k_wow_check_recovery(struct ath11k *ar)
 		return 0;
 	}
 
+	/* the recovery has failed, waiting does not help */
+	if (test_bit(ATH11K_FLAG_QMI_FAIL, &ab->dev_flags) ||
+	    ar->state == ATH11K_STATE_WEDGED)
+		return 1;
+
 	if (!ab->recovery_refused_at)
 		ab->recovery_refused_at = jiffies ?: 1;
 

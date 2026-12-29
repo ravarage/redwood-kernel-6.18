@@ -2660,6 +2660,7 @@ static void ath11k_core_post_reconfigure_recovery(struct ath11k_base *ab)
 		case ATH11K_STATE_WEDGED:
 			ath11k_warn(ab,
 				    "device is wedged, will not restart radio %d\n", i);
+			pm_relax(ab->dev);
 			break;
 		case ATH11K_STATE_FTM:
 			ath11k_dbg(ab, ATH11K_DBG_TESTMODE,
@@ -2680,6 +2681,8 @@ static void ath11k_core_restart(struct work_struct *work)
 	ret = ath11k_core_reconfigure_on_crash(ab);
 	if (ret) {
 		ath11k_err(ab, "failed to reconfigure driver on crash recovery\n");
+		set_bit(ATH11K_FLAG_QMI_FAIL, &ab->dev_flags);
+		pm_relax(ab->dev);
 		return;
 	}
 
@@ -2688,6 +2691,10 @@ static void ath11k_core_restart(struct work_struct *work)
 
 	if (!ab->is_reset)
 		ath11k_core_post_reconfigure_recovery(ab);
+
+	/* with Wi-Fi off there is no mac80211 restart that lets the system sleep */
+	if (!ath11k_core_any_pdevs_on(ab))
+		pm_relax(ab->dev);
 
 	complete(&ab->restart_completed);
 }

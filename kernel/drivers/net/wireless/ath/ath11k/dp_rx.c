@@ -324,6 +324,11 @@ static int ath11k_dp_purge_mon_ring(struct ath11k_base *ab)
 	unsigned long timeout = jiffies + msecs_to_jiffies(DP_MON_PURGE_TIMEOUT_MS);
 
 	do {
+		/* a firmware recovery clears the rings, their pointers are NULL then */
+		if (test_bit(ATH11K_FLAG_CRASH_FLUSH, &ab->dev_flags) ||
+		    test_bit(ATH11K_FLAG_RECOVERY, &ab->dev_flags))
+			return -ESHUTDOWN;
+
 		for (i = 0; i < ab->hw_params.num_rxdma_per_pdev; i++)
 			reaped += ath11k_dp_rx_process_mon_rings(ab, i,
 								 NULL,

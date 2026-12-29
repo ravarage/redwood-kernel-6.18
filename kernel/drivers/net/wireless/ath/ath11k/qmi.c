@@ -3274,8 +3274,10 @@ static void ath11k_qmi_driver_event_work(struct work_struct *work)
 			 * The remoteproc lets the system sleep once WPSS is up,
 			 * but the board data still has to be loaded, and that
 			 * fails for good while user space is frozen.
-			 * Released in ath11k_mac_op_reconfig_complete().
+			 * Released in ath11k_mac_op_reconfig_complete(), or
+			 * as soon as the recovery has failed.
 			 */
+			clear_bit(ATH11K_FLAG_QMI_FAIL, &ab->dev_flags);
 			pm_wakeup_event(ab->dev, ATH11K_RECOVERY_WAKE_MS);
 
 			if (!ab->is_reset)
@@ -3362,6 +3364,11 @@ static void ath11k_qmi_driver_event_work(struct work_struct *work)
 			ath11k_warn(ab, "invalid qmi event type: %d", event->type);
 			break;
 		}
+
+		/* no recovery left to stay awake for */
+		if (test_bit(ATH11K_FLAG_QMI_FAIL, &ab->dev_flags))
+			pm_relax(ab->dev);
+
 		kfree(event);
 		spin_lock(&qmi->event_lock);
 	}
