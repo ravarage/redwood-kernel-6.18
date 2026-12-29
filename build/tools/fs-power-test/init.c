@@ -208,6 +208,7 @@ static void user(int me)
 			ready(f);
 			r = fallocate(fd, mode[k - 16], o, n);
 			if (r && errno == EOPNOTSUPP) { r = 0; lock(&sh->exp_lock); f->n--; unlock(&sh->exp_lock); }
+			if (!r && k > 16 && !strcmp(fs, "ext4") && f->n > 1) { r = fsync(fd); if (!r) is_safe(f); }	/* what is written into moved blocks before the journal has the move shows up at the old place */
 			break;
 		}
 		case 7: case 8: {	/* a new file takes the place of the old one, the way apps save */
