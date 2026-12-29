@@ -222,8 +222,10 @@ retry:
 	if (de) {
 		einode = f2fs_iget_retry(inode->i_sb, le32_to_cpu(de->ino));
 		if (IS_ERR(einode)) {
-			WARN_ON(1);
 			err = PTR_ERR(einode);
+			f2fs_warn(F2FS_I_SB(inode),
+				  "%s: name of ino %lu is taken by ino %u, which fails to load, err = %d",
+				  __func__, inode->i_ino, le32_to_cpu(de->ino), err);
 			if (err == -ENOENT)
 				err = -EEXIST;
 			goto out_put;
@@ -696,7 +698,13 @@ retry_dn:
 	if (err)
 		goto err;
 
-	f2fs_bug_on(sbi, ni.ino != ino_of_node(folio));
+	if (ni.ino != ino_of_node(folio)) {
+		f2fs_warn(sbi, "Inconsistent ino_of_node, nid:%u, ino:%u, %u",
+			  dn.nid, ni.ino, ino_of_node(folio));
+		err = -EFSCORRUPTED;
+		f2fs_handle_error(sbi, ERROR_INCONSISTENT_FOOTER);
+		goto err;
+	}
 
 	if (ofs_of_node(dn.node_folio) != ofs_of_node(folio)) {
 		f2fs_warn(sbi, "Inconsistent ofs_of_node, ino:%lu, ofs:%u, %u",
