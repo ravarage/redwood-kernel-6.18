@@ -4669,17 +4669,22 @@ static int f2fs_iomap_begin(struct inode *inode, loff_t offset, loff_t length,
 			    struct iomap *srcmap)
 {
 	struct f2fs_map_blocks map = { NULL, };
+	const unsigned int dio_write_flags = IOMAP_WRITE | IOMAP_DIRECT;
+	struct f2fs_dio_write *dio_write = NULL;
 	pgoff_t next_pgofs = 0;
 	int err;
+
+	if ((flags & dio_write_flags) == dio_write_flags)
+		dio_write = container_of(iomap, struct iomap_iter, iomap)->private;
 
 	map.m_lblk = F2FS_BYTES_TO_BLK(offset);
 	map.m_len = F2FS_BYTES_TO_BLK(offset + length - 1) - map.m_lblk + 1;
 	map.m_next_pgofs = &next_pgofs;
 	map.m_seg_type = f2fs_rw_hint_to_seg_type(F2FS_I_SB(inode),
 						inode->i_write_hint);
-	if (flags & IOMAP_WRITE && iomap->private) {
-		map.m_last_pblk = (unsigned long)iomap->private;
-		iomap->private = NULL;
+	if (dio_write) {
+		map.m_last_pblk = dio_write->last_pblk;
+		dio_write->last_pblk = NULL_ADDR;
 	}
 
 	/*
@@ -4720,8 +4725,8 @@ static int f2fs_iomap_begin(struct inode *inode, loff_t offset, loff_t length,
 		iomap->bdev = map.m_bdev;
 		iomap->addr = F2FS_BLK_TO_BYTES(map.m_pblk);
 
-		if (flags & IOMAP_WRITE && map.m_last_pblk)
-			iomap->private = (void *)map.m_last_pblk;
+		if (dio_write)
+			dio_write->last_pblk = map.m_last_pblk;
 	} else {
 		if (flags & IOMAP_WRITE)
 			return -ENOTBLK;
@@ -4741,16 +4746,11 @@ static int f2fs_iomap_begin(struct inode *inode, loff_t offset, loff_t length,
 
 	if (map.m_flags & F2FS_MAP_NEW)
 		iomap->flags |= IOMAP_F_NEW;
-	if (flags & IOMAP_WRITE) {
-		struct iomap_iter *iter =
-			container_of(iomap, struct iomap_iter, iomap);
-		struct kiocb *iocb = iter->private;
-
-		/* May iomap leave out the fsync() of an O_DSYNC write? */
-		if (offset + length > i_size_read(inode) ||
-		    (iocb_is_dsync(iocb) && f2fs_need_node_sync(inode)))
-			iomap->flags |= IOMAP_F_DIRTY;
-	}
+	/* May iomap leave out the fsync() of an O_DSYNC write? */
+	if (dio_write &&
+	    (offset + length > i_size_read(inode) ||
+	     (iocb_is_dsync(dio_write->iocb) && f2fs_need_node_sync(inode))))
+		iomap->flags |= IOMAP_F_DIRTY;
 
 	return 0;
 }
