@@ -44,8 +44,9 @@ If it does not come up: hold the power button until the phone restarts, let the 
 **Going back:** every restart starts the installed kernel again. That one needs the module #128: switch it on in the
 KernelSU app and restart once more, or the ghost touches are back. Switch it off again before the next RAM boot.
 
-Both kernels can use the same `/data`: in QEMU the real #118 image and #171 took turns on one F2FS disk, 12 starts, every
-second one ended by a crash: no wrong file, `fsck` clean. Saving a file takes as many writes and flushes in #171 to #173 as in #118.
+Both kernels can use the same `/data`: in QEMU the real #118 image and #173 took turns on one F2FS disk, 12 starts, every
+second one ended by a crash: no wrong file, `fsck` clean. "quota file may be corrupted, skip loading it" after a crash is no
+damage: the kernel before was not sure of the count of the space, and Android's `fsck` repairs it at the start. Saving a file takes as many writes and flushes in #171 to #173 as in #118.
 
 Compared with the released #118 boot image: ramdisk, device tree, command line and load addresses are the same bytes. The
 kernel settings differ in USB network drivers and RNDIS (built in now), new CPU errata that this chip does not have, and
