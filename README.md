@@ -6,11 +6,19 @@ redwood, running the DerpFest 17 (Android 17) ROM in place of the stock 5.4 kern
 Kernel **#195** (2026-12-29) is the source in `kernel/`: Linux 6.18.71 with our port, the touch fixes of #128, the
 audio fixes of #119 (WMA included), 6.18.71's F2FS fixes and more than 800 fixes taken from mainline Linux (listed in the
 commit messages). It is installed on one phone, the author's POCO X5 Pro 5G, since 2026-12-29; #173 to #194 were steps on the
-way. **This is a test kernel, without any warranty: keep your own `boot.img` and a backup of your data.** It still calls
+way. `kernel/` has one small Wi-Fi fix more, which is in no image yet. **This is a test kernel, without any warranty: keep your own `boot.img` and a backup of your data.** It still calls
 itself `6.18.39-4k-g0ad52ee4b5df`, because the ROM only loads its modules for that name.
 
 New in the last builds:
-- **#173:** Use this one, not #169 to #172: those could lock up `/data` when it was nearly full and an app saved to a database.
+- **After #195, in no image yet:** ath11k: when the last step of going to sleep fails, the interrupts of the Wi-Fi are switched on
+  again. Before, Wi-Fi stayed dead until a restart. Mainline has the same bug.
+- **#195:** Android starts again. **#130 to #180 do not start Android:** 6.18.71 checks reads of EROFS with the rights of whoever
+  reads, and SELinux refused that for the APEX packages (no data was damaged). `erofs-test` with `FILE=1` now shows this in QEMU.
+  Wi-Fi comes back after a crash of its firmware, which 6.18.71 had broken too, and a failed recovery no longer keeps the
+  phone awake. The touch chip sleeps with the panel, as in #127. Fixes for storage and power management during suspend, and
+  for error paths of the video, camera and qseecom modules. With `build/ksu-redwood.patch` the modules also load when the
+  phone is charged while powered off (it restarted for ever on a grey screen). Settings show the real Linux version.
+- **#173:** Do not use it, nor #169 to #172. Those four could lock up `/data` when it was nearly full and an app saved to a database.
   A wait that #169 had added for power cuts was in the wrong place (stuck in 7 of 7 test runs, now in none). The new
   `fs-stall-test` looks for this: eleven tasks save, clean, sync and fill the disk at once. 14 new fixes from mainline: F2FS (10;
   one stops a false alarm of a broken file system while it cleans up during a database commit), USB (a card
@@ -237,15 +245,13 @@ from the booted device tree and a read-only dump of a running phone:
 that the embedded modules match it. `build/tools/pack-boot.py` puts it into an existing boot image. Details, and how the
 older builds were made: `build/BUILD.md`.
 
-## Testing #173
+## Testing a new image
 
 Needs a PC with fastboot, and KernelSU's #128 module disabled first (it would replace the touch driver with an older
-build; #173 has the same fixes built in). Start it from RAM; nothing on the phone is written:
+build; newer images have the same fixes built in). Start it from RAM; nothing on the phone is written:
 
-`build/tools/ram-boot.sh boot-6.18.71-173-TEST.img` checks phone and image, saves the installed boot image and the logs,
-and then runs `fastboot boot boot-6.18.71-173-TEST.img`.
-
-(sha256 `9aa45d831d5681a262a76c14d7e0501ab43a315cd1881b0f5a216cce6d4e347b`; the #118 boot image with only the kernel replaced)
+`build/tools/ram-boot.sh <boot image> <sha256>` checks phone and image, saves the installed boot image and the logs,
+and then runs `fastboot boot`. It refuses #130 to #180, which do not start Android.
 
 If it does not start, hold the power button: the phone comes back with the installed kernel. Flash it only after a few
 days of normal use from RAM boots. `docs/PHONE-TASKS.md` has the full list of checks for the phone.

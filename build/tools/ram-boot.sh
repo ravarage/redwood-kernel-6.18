@@ -13,7 +13,8 @@ have=$(sha256sum "$IMG" | cut -d' ' -f1)
 [ -z "$SUM" ] || [ "$SUM" = "$have" ] || stop "the image is damaged: sha256 is $have"
 new=$(tr -d '\0' < "$IMG" | LC_ALL=C grep -aoEm1 "Linux version $REL [^#]*#[0-9]+" | grep -oE '[0-9]+$')
 [ -n "$new" ] || stop "the image has no kernel $REL"
-case $new in 169|17[0-2]) stop "#$new can lock up /data, also when started from RAM: take #173 or newer" ;; esac
+case $new in 169|17[0-2]) stop "#$new can lock up /data, also when started from RAM: take #195 or newer" ;;
+1[3-7][0-9]|180) stop "Android does not start with #$new (EROFS bug of #130 to #180): take #195 or newer" ;; esac
 [ "$(adb devices | grep -cw 'device$')" = 1 ] || stop "exactly one phone with USB debugging allowed is needed"
 [ "$(ph getprop ro.product.device)" = redwood ] || [ "$(ph getprop ro.build.product)" = redwood ] || stop "this is not a redwood"
 inc=$(ph getprop ro.build.version.incremental); [ "$inc" = $INC ] || stop "the ROM is $inc, the modules in the image are for $INC"

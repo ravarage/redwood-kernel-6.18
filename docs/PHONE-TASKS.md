@@ -23,16 +23,17 @@ Start with part 1; do part 2 one task at a time.
 
 ## Part 0: the first start, step by step
 
-**Do not start #169 to #172, also not from RAM:** when `/data` is nearly full, an app that saves to a database can lock up
-all of the storage. Fixed in #173. `ram-boot.sh` refuses them.
+**Done on 2026-12-29: #195 is installed and starts Android.** These steps are for the next image.
 
-Image: `boot-6.18.71-173-TEST.img` (the owner has it from the Claude app). Its sha256 is in `README.md`, "Testing #173".
+**Do not start #130 to #180, also not from RAM:** Android does not come up (EROFS bug of the 6.18.71 update), and #169 to #172 can
+also lock up the storage when `/data` is nearly full. `ram-boot.sh` refuses them.
+
 Get the latest `main` first: `git switch main && git pull`.
 
 1. Copy photos and files that matter to the PC. Charge above 50 %, then unplug the charger; only the PC stays connected.
-2. In the KernelSU app: allow root for "Shell", and switch the module **#128** off. Restart once. The image has the touch
-   fixes of that module built in; the module would replace that driver with an older build.
-3. `build/tools/ram-boot.sh boot-6.18.71-173-TEST.img <sha256>`. It checks the image, ROM, battery, module and slot, saves
+2. In the KernelSU app: allow root for "Shell". The module **#128** must be off: newer images have its touch fixes built
+   in, and it would replace that driver with an older build.
+3. `build/tools/ram-boot.sh <image> <sha256>`. It checks the image, ROM, battery, module and slot, saves
    the installed boot image and the logs of the installed kernel in `phone-logs/`, starts the image from RAM, waits up
    to 3 minutes for Android and compares the logs. It writes no partition, and stops at the first thing that is not right.
    A line with `LOOK` is to be read, not always an error.
@@ -41,8 +42,7 @@ Get the latest `main` first: `git switch main && git pull`.
 If it does not come up: hold the power button until the phone restarts, let the installed kernel start, then
 `build/tools/phone-check.sh crash` before anything else, and keep `phone-logs/crash`.
 
-**Going back:** every restart starts the installed kernel again. That one needs the module #128: switch it on in the
-KernelSU app and restart once more, or the ghost touches are back. Switch it off again before the next RAM boot.
+**Going back:** every restart starts the installed kernel again. #118 and older need the module #128 on, or the ghost touches are back.
 
 Both kernels can use the same `/data`: in QEMU the real #118 image and #173 took turns on one F2FS disk, 12 starts, every
 second one ended by a crash: no wrong file, `fsck` clean. "quota file may be corrupted, skip loading it" after a crash is no
@@ -57,7 +57,7 @@ the sound tests check something new.
 
 ## Part 1: check the current image (no code change)
 
-Nothing newer than #119's source has ever run on the phone. Do this before any task in part 2.
+#195 runs on the phone since 2026-12-29. Write down here which checks have been done with it; do the others before any task in part 2.
 Run `build/tools/phone-check.sh after` again at the end; it saves the logs and does checks 1 to 3 by itself. The order for
 the first evening: 1 to 5, 7, 9, 10, 8, then 11 overnight. The others can wait.
 
@@ -113,17 +113,10 @@ in `build/tools/`, RAM boot, its own test, part 1 again.
 - **Test:** `dmesg` time of the first `init` line and `cat /sys/kernel/debug/devices_deferred` before and after, 5 boots.
 - **Keep if** all 5 boots are complete and not slower. If boot is not slow today, the gain is small; skipping is fine.
 
-### 2.2 Storage command that times out during suspend: `01d5e237b339` together with `3a7e551ae4bc`
+### 2.2 Storage command that times out during suspend: done, in #195
 
-- **What:** `ufshcd_eh_timed_out()` in `drivers/ufs/core/ufshcd.c`. When the storage chip does not answer while the phone
-  goes to sleep or wakes, error handling and power management can wait for each other and the phone freezes.
-- **Never take the first without the second:** the first alone releases a command twice.
-- **Watch out:** it removes `system_suspending` from `struct ufs_hba`. Leave the field in place, or the CRCs of the UFS
-  symbols change. Keep the `trace_android_vh_ufs_eh_timed_out()` call. Our UFS has no MCQ, so the non-MCQ branch is
-  the one that runs.
-- **Test:** 200 suspend/resume cycles (`rtcwake` or screen off with adb over Wi-Fi) while copying a 2 GB file and
-  comparing its sha256. `dmesg | grep -i ufs` must show no new error.
-- **Stop at once** on any F2FS or UFS error; go back to the installed kernel and run `fsck` through recovery, not by hand.
+`01d5e237b339` and `3a7e551ae4bc` are in. Still useful: 200 suspend/resume cycles while copying a 2 GB file and comparing its
+sha256; `dmesg | grep -i ufs` must show no new error.
 
 ### 2.3 Remoteproc stop errors: `9db31edf92dd`
 
