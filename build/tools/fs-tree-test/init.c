@@ -254,7 +254,7 @@ static void op(void)
 		if (r != want) { BAD("rename %s %s: %d, not %d\n", p, q, r, want); return; }
 		if (r || (fl == RENAME_EXCHANGE && x == y)) return;
 		if (fl == RENAME_EXCHANGE) { e[d][i].ino = y; e[t][j].ino = x; got_name(y, d, a); got_name(x, t, b); break; }
-		if (same) { if (strcmp(a, e[d][i].name) || strcmp(a, b)) { if (folds(d)) strcpy(e[d][i].name, "?"), strcpy(e[d][i].name, a), i = i; } goto look; }
+		if (same) { if (folds(d)) goto look; return; }	/* elsewhere a name in another case is another file */
 		if (x == y) return;	/* two names of one file: nothing happens */
 		if (y >= 0) drop(y); else { j = room(t); strcpy(e[t][j].name, b); }
 		e[t][j].ino = x; e[d][i].ino = -1; got_name(x, t, b);

@@ -6,6 +6,8 @@
  * "seed=" and "secs=" on the kernel command line. Prints "PC END bad=0 cuts=N" at the end.
  */
 #include "../fs-lib.h"
+#include <ftw.h>
+#include <sys/quota.h>
 #include <sys/statfs.h>
 #include <linux/fs.h>
 #include <linux/fsverity.h>
@@ -33,7 +35,7 @@ struct shared {
 };
 
 static struct shared *sh, *snap;
-static int enc, full, undo, users;
+static int enc, full, undo, users, quotas;
 
 #define BAD(...) do { __sync_fetch_and_add(&sh->bad, 1); say("PC BAD " __VA_ARGS__); } while (0)
 
@@ -250,16 +252,38 @@ static void user(int me)
 }
 
 /* ---- the power cut ---- */
+/* F2FS counts the space of each user in files of its own, which a cut must not leave wrong without telling fsck */
+static uint64_t used, inodes;
+static int count(const char *p, const struct stat *st, int flag, struct FTW *w) { used += st->st_blocks / 8 * 4096ull /* the rest is inline data */; inodes++; return 0; }
+static int quota_differs(const char *at, char *what, size_t len)
+{
+	struct dqblk q;
+
+	if (quotactl(QCMD(Q_GETQUOTA, USRQUOTA), "/dev/loop0", 0, (void *)&q)) return 0;	/* not counted, or known to be wrong */
+	used = inodes = 0; nftw(at, count, 16, FTW_PHYS); quotas++;
+	snprintf(what, len, "space %llu, counted %llu; files %llu, counted %llu", (long long)used, (long long)q.dqb_curspace, (long long)inodes, (long long)q.dqb_curinodes);
+	return used != q.dqb_curspace || inodes != q.dqb_curinodes;
+}
+
 static void power_cut(int nr)
 {
-	static uint8_t got[CAP]; int how = rnd(5), r; char p[32], what[80];
+	static uint8_t got[CAP], *before; int how = rnd(5), r; char p[32], what[80], q[200];
 
 	lock(&sh->exp_lock);
 	cut_disk(how, what, sizeof(what)); memcpy(snap, sh, sizeof(*sh));
 	unlock(&sh->exp_lock);
 
 	mkdir("/cut", 0755);
+	if (!before) before = mem(SIZE);
+	memcpy(before, cut, SIZE);
 	if (domount("/dev/loop0", "/cut")) { BAD("cut %d (%s): no mount, errno %d\n", nr, what, errno); return; }
+	if (!strcmp(fs, "f2fs") && quota_differs("/cut", q, sizeof(q))) {
+		BAD("cut %d (%s): %s\n", nr, what, q);
+		umount("/cut"); memcpy(cut, before, SIZE); ioctl(open("/dev/loop0", O_RDWR), BLKFLSBUF, 0);
+		if (mount("/dev/loop0", "/cut", fs, MS_RDONLY, "norecovery")) { say("PC   mount %d\n", errno); return; }
+		else say("PC   without the recovery: %s: %s\n", quota_differs("/cut", q, sizeof(q)) ? "wrong" : "right", q);
+		umount("/cut"); return;
+	}
 	for (int i = 0; i < 6 * users; i++) {
 		struct file *f = &snap->f[i]; struct stat st; int fd, n = f->n, ok = 0; uint32_t at = 0; ssize_t l;
 
@@ -316,7 +340,13 @@ tell:
 	r = open("/cut/e/new", O_RDWR | O_CREAT, 0644); if (r < 0 || write(r, got, 5000) != 5000 || fsync(r)) BAD("cut %d: write after it, errno %d\n", nr, errno);
 	close(r);
 out:
+	r = !strcmp(fs, "f2fs") && quota_differs("/cut", q, sizeof(q)); if (r) BAD("cut %d (%s), after a write: %s\n", nr, what, q);
 	if (umount("/cut")) BAD("umount %d\n", errno);
+	if (!strcmp(fs, "f2fs") && !r) {
+		if (domount("/dev/loop0", "/cut")) { BAD("cut %d (%s): no second mount, errno %d\n", nr, what, errno); return; }
+		if (quota_differs("/cut", q, sizeof(q))) BAD("cut %d (%s), after umount: %s\n", nr, what, q);
+		if (umount("/cut")) BAD("umount %d\n", errno);
+	}
 	keep_disk();
 }
 
@@ -387,7 +417,7 @@ int main(void)
 	if (umount("/mnt")) BAD("last umount %d\n", errno);
 	if (dk->bad) BAD("the disk got a request it does not know\n");
 out:
-	say("PC END bad=%ld cuts=%d syncs=%ld writes=%ld flushes=%ld fua=%ld undos=%ld\n", sh->bad, cuts, sh->syncs, dk->writes, dk->flushes, dk->fuas, sh->undos);
+	say("PC END bad=%ld cuts=%d syncs=%ld writes=%ld flushes=%ld fua=%ld undos=%ld quotas=%d\n", sh->bad, cuts, sh->syncs, dk->writes, dk->flushes, dk->fuas, sh->undos, quotas);
 	stop();
 	return 0;
 }

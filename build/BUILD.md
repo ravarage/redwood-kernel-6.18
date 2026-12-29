@@ -65,6 +65,7 @@ ext4, as FAT and exFAT have no journal and always leave something for it.
 `tools/fs-race-test/` syncs one file from two tasks and looks whether each block was safe when `fdatasync()` returned. `HOW=1` to `6` takes
 `fsync()`, `syncfs()`, `msync()`, `O_DSYNC` or direct writes, `ALONE=1` leaves out the second task.
 `tools/fs-size-test/` makes a synced write behind the size on disk while writeback changes that size, and cuts the power.
+`tools/fs-quota-test/` compares the space that F2FS has counted for a user with the files after a power cut; `REMOUNT=1` remounts meanwhile.
 `tools/fs-cost-test/` counts the flushes and writes of each way to save a file, to compare two images. #171 needs as many as #118.
 
 `tools/fs-tree-test/` makes, links, renames, swaps and deletes files and folders, also in folders that ignore case and are
