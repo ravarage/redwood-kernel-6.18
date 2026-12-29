@@ -14,7 +14,7 @@
 
 The vendor modules are not rebuilt. They load as long as the CRC of every symbol they use is unchanged:
 `tools/check-modules.py <out>/Module.symvers <all 65 .ko files the phone loads>` must say `0 would be refused`. With the
-ROM's files (branch `rom-6.18`) in a directory given as the last argument, `build-image.sh` does this check itself;
+ROM's files (folder `rom-6.18/`) in a directory given as the last argument, `build-image.sh` does this check itself;
 without it, it checks the embedded modules only. After an update from upstream this
 check fails when a struct that modules can reach has changed; compare the types with `KBUILD_SYMTYPES=1`.
 

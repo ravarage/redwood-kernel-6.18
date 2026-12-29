@@ -214,7 +214,7 @@ late; 5.4 shows the same. The filters are a mitigation for such panels, not a ke
 | `build/` | Build scripts (`build-image.sh` builds #173 in one step, `build-platform-dlkm.sh` the audio module inside it, `build-119.sh` swaps the audio module in the released #118 image, `build-old.sh <no>` shows how #110 to #118 were built), kernel config, the embedded-module patch, boot image packer, install-zip maker, flashing helpers, the battery/fast-charge module source, ROM-side patches |
 | `build/embedded-ko/` | The exact module binaries inside #119 (SHA256SUMS inside; #118 differs only in `redwood_platform_dlkm.ko`, #110-#117 also in `redwood_goodix_berlin_core.ko`) |
 | `test-kit/` | Tester guide (`README-TEST.md`: switching between 6.18 and 5.4 without touching data, emergency steps, checklist) and log collectors. The full kit (ROM, kernels, logs tools) is shared as a folder outside GitHub; its layout is in the guide |
-| branch `rom-6.18` | ROM side of the port (vendor module sets, loader scripts, init, SELinux, device-tree patches), only the 6.18 parts |
+| folder `rom-6.18/` | ROM side of the port (vendor module sets, loader scripts, init, SELinux, device-tree patches), only the 6.18 parts |
 | `docs/PHONE-TASKS.md` | What is left to do with the phone on USB: checks of the new image and the risky fixes, as a work order for Claude Code |
 | `docs/` | Hardware documentation: `HARDWARE.md` (start here), generated pin map, power rails, buses, devices; the live dump and the tools that produced them |
 

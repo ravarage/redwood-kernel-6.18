@@ -27,7 +27,7 @@ Start with part 1; do part 2 one task at a time.
 all of the storage. Fixed in #173. `ram-boot.sh` refuses them.
 
 Image: `boot-6.18.71-173-TEST.img` (the owner has it from the Claude app). Its sha256 is in `README.md`, "Testing #173".
-Get this branch first: `git fetch origin claude/epic-curie-8x0gi6 && git checkout claude/epic-curie-8x0gi6`.
+Get the latest `main` first: `git switch main && git pull`.
 
 1. Copy photos and files that matter to the PC. Charge above 50 %, then unplug the charger; only the PC stays connected.
 2. In the KernelSU app: allow root for "Shell", and switch the module **#128** off. Restart once. The image has the touch
