@@ -2237,6 +2237,9 @@ static long f2fs_fallocate(struct file *file, int mode,
 		ret = f2fs_expand_inode_data(inode, offset, len, mode);
 	}
 
+	/* fdatasync() does not see that only addresses have changed */
+	f2fs_set_unsynced(inode, FI_APPEND_WRITE);
+
 	if (!ret) {
 		inode_set_mtime_to_ts(inode, inode_set_ctime_current(inode));
 		f2fs_mark_inode_dirty_sync(inode, false);
@@ -3428,6 +3431,8 @@ static int f2fs_move_file_range(struct file *file_in, loff_t pos_in,
 	ret = __exchange_data_block(src, dst, F2FS_BYTES_TO_BLK(pos_in),
 				F2FS_BYTES_TO_BLK(pos_out),
 				F2FS_BYTES_TO_BLK(len), false);
+	f2fs_set_unsynced(src, FI_APPEND_WRITE);
+	f2fs_set_unsynced(dst, FI_APPEND_WRITE);
 
 	if (!ret) {
 		if (dst_max_i_size)
