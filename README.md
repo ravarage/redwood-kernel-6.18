@@ -230,7 +230,8 @@ older builds were made: `build/BUILD.md`.
 Needs a PC with fastboot, and KernelSU's #128 module disabled first (it would replace the touch driver with an older
 build; #171 has the same fixes built in). Start it from RAM; nothing on the phone is written:
 
-`fastboot boot boot-6.18.71-171-TEST.img`
+`build/tools/ram-boot.sh boot-6.18.71-171-TEST.img` checks phone and image, saves the installed boot image and the logs,
+and then runs `fastboot boot boot-6.18.71-171-TEST.img`.
 
 (sha256 `b63fcad9b4e042d0d9787910f7c03057bff4264d4009617d20383d50b61b346a`; the #118 boot image with only the kernel replaced)
 

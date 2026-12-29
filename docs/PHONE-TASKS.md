@@ -21,34 +21,34 @@ Start with part 1; do part 2 one task at a time.
    `uname -r` must stay `6.18.39-4k-g0ad52ee4b5df`, or display, sound and touch are gone after boot.
 8. Do not power the phone off with a charger connected (known grey-screen loop of the 6.18 port). Use restart.
 
-## Part 0: before the first boot
+## Part 0: the first start, step by step
 
-```
-adb shell getprop ro.build.version.incremental      # must print 1797095764
-adb shell getprop ro.boot.slot_suffix
-adb shell su -c 'dd if=/dev/block/by-name/boot$(getprop ro.boot.slot_suffix) of=/sdcard/Download/boot-installed.img'
-adb pull /sdcard/Download/boot-installed.img && sha256sum boot-installed.img
-```
+Image: `boot-6.18.71-171-TEST.img` (the owner has it from the Claude app). Its sha256 is in `README.md`, "Testing #171".
+Get this branch first: `git fetch origin claude/epic-curie-8x0gi6 && git checkout claude/epic-curie-8x0gi6`.
 
-Disable the KernelSU module **#128** in the KernelSU app and restart once. #129 and newer have its touch fixes built
-in, and the module would replace that driver with an older build. It also sets `audio.offload.disable=1`; keep that
-property in mind for the sound tests, because without the module compressed offload playback is on again.
+1. Copy photos and files that matter to the PC. Charge above 50 %, then unplug the charger; only the PC stays connected.
+2. In the KernelSU app: allow root for "Shell", and switch the module **#128** off. Restart once. The image has the touch
+   fixes of that module built in; the module would replace that driver with an older build.
+3. `build/tools/ram-boot.sh boot-6.18.71-171-TEST.img <sha256>`. It checks the image, ROM, battery, module and slot, saves
+   the installed boot image and the logs of the installed kernel in `phone-logs/`, starts the image from RAM, waits up
+   to 3 minutes for Android and compares the logs. It writes no partition, and stops at the first thing that is not right.
+   A line with `LOOK` is to be read, not always an error.
+4. Use the phone for 10 minutes and go through part 1.
 
-Build as in `build/BUILD.md` (clang/LLD 23.1.5 exactly), pack with `build/tools/pack-boot.py`, then:
+If it does not come up: hold the power button until the phone restarts, let the installed kernel start, then
+`build/tools/phone-check.sh crash` before anything else, and keep `phone-logs/crash`.
 
-```
-adb reboot bootloader
-fastboot boot boot-<image>.img
-adb wait-for-device shell 'uname -a; cat /proc/uptime'      # build number must be the new one
-```
+**Going back:** every restart starts the installed kernel again. That one needs the module #128: switch it on in the
+KernelSU app and restart once more, or the ghost touches are back. Switch it off again before the next RAM boot.
 
-If it does not come up in 3 minutes: hold power, let the installed kernel start, then save
-`adb shell su -c 'ls /sys/fs/pstore; cat /sys/fs/pstore/*'` before anything else.
+The module also sets `audio.offload.disable=1`. Without it compressed playback in the sound processor is on again, so
+the sound tests check something new.
 
 ## Part 1: check the current image (no code change)
 
-Nothing newer than #119's source has ever run on the phone. Do this before any task in part 2. Save
-`dmesg` and `logcat -b all` right after boot and again at the end, and compare with the installed kernel.
+Nothing newer than #119's source has ever run on the phone. Do this before any task in part 2.
+Run `build/tools/phone-check.sh after` again at the end; it saves the logs and does checks 1 to 3 by itself. The order for
+the first evening: 1 to 5, 7, 9, 10, 8, then 11 overnight. The others can wait.
 
 | # | Check | Good |
 |---|---|---|
@@ -76,7 +76,8 @@ Nothing newer than #119's source has ever run on the phone. Do this before any t
 | 22 | USB charging from a PC: connect 5 times, each time `cat /sys/class/power_supply/usb/{online,current_max,input_current_limit}` after 1, 3 and 10 s and `dmesg \| grep -iE "dwc3\|suspend"` | file transfer works each time, and the current does not fall to almost nothing for a moment after the PC has recognised the phone (#162 ignores a false suspend report of the USB controller) |
 | 23 | USB-C headphones or a USB-C to 3.5 mm adapter, if there is one: `cat /proc/asound/cards`, two songs, a pause of a minute with the screen off, another song, volume up and down | every song starts and nothing skips (#164 has the workarounds of 60 more devices, among them many cheap adapters whose sound fails after a suspend) |
 | 24 | A gamepad, if there is one, by Bluetooth or cable: buttons, vibration in a game, battery level in the Bluetooth settings | all work (#164: vibration of Switch pads of other makers such as 8BitDo, HORI and PDP pads, extra buttons of the DualSense Edge) |
-| 25 | 3 restarts, then a day of normal use | no reboot, no freeze |
+| 25 | Saved data (#169 to #171 changed `fsync()`): messages, photos and settings made just before a restart are still there; apps install and open as fast as before | nothing is lost, `dmesg \| grep -i f2fs` shows no error, no app feels slower. The cost of the safer saving was never measured on the phone |
+| 26 | 3 RAM boots, then a day of normal use | no reboot, no freeze |
 
 Watch check 8 in person the first time. Unplug if `temp` passes 450 or the current does not drop by then: the fast charge rules were only run on a
 PC with simulated temperatures (`build/tools/batt-test`). Never leave a first charge on a new battery module unattended.
