@@ -29,6 +29,7 @@ void *erofs_bread(struct erofs_buf *buf, erofs_off_t offset, bool need_kmap)
 {
 	pgoff_t index = (buf->off + offset) >> PAGE_SHIFT;
 	struct folio *folio = NULL;
+	const struct cred *old_cred;
 	loff_t fpos;
 	int err;
 
@@ -39,7 +40,10 @@ void *erofs_bread(struct erofs_buf *buf, erofs_off_t offset, bool need_kmap)
 	 */
 	if (buf->file) {
 		fpos = index << PAGE_SHIFT;
+		/* As the opener, like erofs_fileio_rq_submit(): the reader may not use apexd's file. */
+		old_cred = override_creds(buf->file->f_cred);
 		err = rw_verify_area(READ, buf->file, &fpos, PAGE_SIZE);
+		revert_creds(old_cred);
 		if (err < 0)
 			return ERR_PTR(err);
 	}
