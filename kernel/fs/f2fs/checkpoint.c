@@ -1563,6 +1563,9 @@ retry_flush_quotas:
 		} else if (down_read_trylock(&sbi->sb->s_umount)) {
 			f2fs_do_quota_sync(sbi->sb, -1);
 			up_read(&sbi->sb->s_umount);
+		} else {
+			/* a remount: try again, or tell fsck in the end */
+			set_sbi_flag(sbi, SBI_QUOTA_NEED_FLUSH);
 		}
 		cond_resched();
 		goto retry_flush_quotas;
