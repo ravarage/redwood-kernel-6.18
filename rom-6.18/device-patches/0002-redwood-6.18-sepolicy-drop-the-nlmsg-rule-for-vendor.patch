@@ -1,0 +1,26 @@
+From 30a6bf14bf68ae4a1e062c8346e8f2a23485b84b Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Mon, 23 Nov 2026 18:21:11 +0300
+Subject: [PATCH] redwood: 6.18 sepolicy: drop the nlmsg rule for
+ vendor_usbudev_qti (type not defined in this tree)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ sepolicy/vendor/redwood_618.te | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/sepolicy/vendor/redwood_618.te b/sepolicy/vendor/redwood_618.te
+index 9fe97b1..73e028b 100644
+--- a/sepolicy/vendor/redwood_618.te
++++ b/sepolicy/vendor/redwood_618.te
+@@ -11,7 +11,6 @@ allow vendor_modprobe redwood_618_remoteproc_state:file { getattr open read writ
+ # RTM_NEWLINK denied). Same range AOSP gives netd/dhcp/system_server. No effect on 5.4 (no netlink_xperm).
+ allowxperm vendor_netmgrd self:netlink_route_socket nlmsg { 0x10-0x7a };
+ allowxperm vendor_fstman self:netlink_route_socket nlmsg { 0x10-0x7a };
+-allowxperm vendor_usbudev_qti self:netlink_route_socket nlmsg { 0x10-0x7a };
+ allowxperm netutils_wrapper self:netlink_route_socket nlmsg { 0x10-0x7a };
+ 
+ # 6.18 Wi-Fi: redwood_618_wlan.sh reads the factory MAC written by vendor.nv_mac and binds the built-in ath11k
+-- 
+2.56.1
+

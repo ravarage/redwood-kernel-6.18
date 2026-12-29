@@ -1,0 +1,75 @@
+From 1b32601fff8c87adaef47463d66186e3e797039f Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 28 Nov 2026 21:37:54 +0300
+Subject: [PATCH] redwood: 6.18: native UFS queue/clkgate, timer_migration and
+ suspend diagnostics (replaces KernelSU module redwood_perf618)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ rootdir/bin/init.kernel.post_boot-yupik.sh |  3 +++
+ rootdir/etc/init.qti.kernel.rc             | 18 ++++++++++++++++++
+ rootdir/etc/init.target.rc                 |  8 ++++++++
+ 3 files changed, 29 insertions(+)
+
+diff --git a/rootdir/bin/init.kernel.post_boot-yupik.sh b/rootdir/bin/init.kernel.post_boot-yupik.sh
+index 5796515..a770e80 100755
+--- a/rootdir/bin/init.kernel.post_boot-yupik.sh
++++ b/rootdir/bin/init.kernel.post_boot-yupik.sh
+@@ -146,6 +146,9 @@ function configure_memory_parameters() {
+ if [ "$redwood_618" = 1 ]; then
+ 	# 6.18 uses schedutil, ICC bandwidth monitoring and PowerHAL hints.
+ 	echo deep > /sys/power/mem_sleep
++	# Each CPU runs its own timers. With timer migration on, suspend (hotplug of CPUs 1-7 rebuilds the migration
++	# hierarchy) stalled on lost global timers for one clockevent max-delta (1789 s).
++	echo 0 > /proc/sys/kernel/timer_migration
+ 	configure_memory_parameters
+ 	setprop vendor.post_boot.parsed 1
+ 	exit 0
+diff --git a/rootdir/etc/init.qti.kernel.rc b/rootdir/etc/init.qti.kernel.rc
+index 7c52346..6d5f17e 100644
+--- a/rootdir/etc/init.qti.kernel.rc
++++ b/rootdir/etc/init.qti.kernel.rc
+@@ -65,6 +65,24 @@ on boot
+     write /sys/block/sde/queue/iosched/slice_idle 0
+     write /sys/block/sdf/queue/iosched/slice_idle 0
+ 
++# 6.18: the rest of the 5.4 request-queue setup (512 KiB requests, no per-request accounting) and the 5.4 UFS clock
++# gating delay (10 ms, mainline default 150). Daily values since 2026-11-27, until now set by a KernelSU module
++# (redwood_perf618). readahead on sd* stays at the 6.18 default: 128 KiB measured slower (FINDINGS 2026-11-27).
++on boot && property:ro.boot.redwood_618=1
++    write /sys/block/sda/queue/max_sectors_kb 512
++    write /sys/block/sda/queue/iostats 0
++    write /sys/block/sdb/queue/max_sectors_kb 512
++    write /sys/block/sdb/queue/iostats 0
++    write /sys/block/sdc/queue/max_sectors_kb 512
++    write /sys/block/sdc/queue/iostats 0
++    write /sys/block/sdd/queue/max_sectors_kb 512
++    write /sys/block/sdd/queue/iostats 0
++    write /sys/block/sde/queue/max_sectors_kb 512
++    write /sys/block/sde/queue/iostats 0
++    write /sys/block/sdf/queue/max_sectors_kb 512
++    write /sys/block/sdf/queue/iostats 0
++    write /sys/devices/platform/soc/1d84000.ufshc/clkgate_delay_ms 10
++
+ service kernel-post-boot /vendor/bin/sh /vendor/bin/init.kernel.post_boot-yupik.sh
+     class core
+     user root
+diff --git a/rootdir/etc/init.target.rc b/rootdir/etc/init.target.rc
+index b029cf1..cd687f2 100644
+--- a/rootdir/etc/init.target.rc
++++ b/rootdir/etc/init.target.rc
+@@ -262,3 +262,11 @@ on property:persist.sys.redwood.fastchg=1 && property:ro.boot.redwood_618=1
+ # level. One-way DMA -> DMA-FQ until reboot; only the UFS group (the controller is alone in it). vendor_init (this file is on /vendor; init itself may not write sysfs: init.te neverallow).
+ on early-init && property:ro.boot.redwood_618=1
+     write /sys/devices/platform/soc/1d84000.ufshc/iommu_group/type DMA-FQ
++
++# 6.18 soak diagnostics for the open suspend reset (bootreason 0x80110): keep the pstore console alive through suspend
++# and log every device PM callback, so the next reset leaves the last step in /sys/fs/pstore/console-ramoops-0. Until
++# now set by a KernelSU module. Remove this block for the public release.
++on boot && property:ro.boot.redwood_618=1
++    write /sys/module/printk/parameters/console_suspend N
++    write /sys/power/pm_print_times 1
++    write /sys/power/pm_debug_messages 1
+-- 
+2.56.1
+

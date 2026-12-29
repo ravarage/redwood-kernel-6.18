@@ -1,0 +1,34 @@
+From 67747970bfa03491321f1b2fa3ecea98407e6fb3 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Sat, 28 Nov 2026 21:54:45 +0300
+Subject: [PATCH] redwood: 6.18: drop the UFS DMA-FQ write (needs
+ CAP_SYS_RAWIO, always refused; the 6.18 kernel now sets it at probe)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ rootdir/etc/init.target.rc | 9 ---------
+ 1 file changed, 9 deletions(-)
+
+diff --git a/rootdir/etc/init.target.rc b/rootdir/etc/init.target.rc
+index cd687f2..d977b56 100644
+--- a/rootdir/etc/init.target.rc
++++ b/rootdir/etc/init.target.rc
+@@ -254,15 +254,6 @@ on property:persist.sys.redwood.fastchg=0 && property:ro.boot.redwood_618=1
+ on property:persist.sys.redwood.fastchg=1 && property:ro.boot.redwood_618=1
+     write /sys/module/qcom_battmgr/parameters/xm_fastchg_rearm 1
+ 
+-# UFS DMA in lazy IOMMU mode (flush queue) on 6.18. In the default strict mode every UFS completion waits for a
+-# synchronous SMMU TLB sync of ~1 ms in the interrupt handler (qcom_smmu_tlb_sync median 1030 us, scsi_dma_unmap
+-# 1858 us per request): /data reads took 3.4 ms instead of 0.5 ms and first app opens were 4-6x slower than 5.4.
+-# Lazy mode batches the TLB flushes and keeps unmapped IOVAs reserved until the flush, so a stale mapping cannot be
+-# reused (the 11-27 corruption class). Measured 2026-11-28 (FINDINGS 17:30): reads 3.4 -> 0.55 ms, first opens at 5.4
+-# level. One-way DMA -> DMA-FQ until reboot; only the UFS group (the controller is alone in it). vendor_init (this file is on /vendor; init itself may not write sysfs: init.te neverallow).
+-on early-init && property:ro.boot.redwood_618=1
+-    write /sys/devices/platform/soc/1d84000.ufshc/iommu_group/type DMA-FQ
+-
+ # 6.18 soak diagnostics for the open suspend reset (bootreason 0x80110): keep the pstore console alive through suspend
+ # and log every device PM callback, so the next reset leaves the last step in /sys/fs/pstore/console-ramoops-0. Until
+ # now set by a KernelSU module. Remove this block for the public release.
+-- 
+2.56.1
+

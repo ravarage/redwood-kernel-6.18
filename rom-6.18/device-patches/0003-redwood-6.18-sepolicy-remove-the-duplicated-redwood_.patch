@@ -1,0 +1,23 @@
+From 14ecd289d6b747a22c5e25692625133fe07cbe74 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Mon, 23 Nov 2026 18:24:34 +0300
+Subject: [PATCH] redwood: 6.18 sepolicy: remove the duplicated
+ redwood_618_wlan.sh file_contexts line
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ sepolicy/vendor/file_contexts | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/sepolicy/vendor/file_contexts b/sepolicy/vendor/file_contexts
+index a300e5c..3e98759 100644
+--- a/sepolicy/vendor/file_contexts
++++ b/sepolicy/vendor/file_contexts
+@@ -66,4 +66,3 @@
+ /data/vendor/mac_addr(/.*)?                                               u:object_r:vendor_wifi_vendor_data_file:s0
+ /data/vendor/wlan_logs(/.*)?                                              u:object_r:vendor_wifi_vendor_data_file:s0
+ /vendor/bin/nv_mac                                                        u:object_r:vendor_wcnss_service_exec:s0
+-/vendor/bin/redwood_618_wlan\.sh                                           u:object_r:vendor_modinstall-sh_exec:s0
+-- 
+2.56.1
+

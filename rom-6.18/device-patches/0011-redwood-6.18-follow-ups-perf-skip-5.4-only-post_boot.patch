@@ -1,0 +1,172 @@
+From 8fa2ea7cb478e12fbb107a295d4f1c87b524b7c8 Mon Sep 17 00:00:00 2001
+From: ravarage <noreply@localhost>
+Date: Wed, 25 Nov 2026 18:08:49 +0300
+Subject: [PATCH] redwood: 6.18 follow-ups: perf (skip 5.4-only post_boot
+ tuning, keep reclaim defaults, gate legacy IRQ numbers, silver touch boost),
+ zram init safety, xiaomi-touch perms in ueventd + psno label, GLES linear
+ gralloc selector on 6.18
+
+---
+ configs/power/powerhint-6.18.json          |  6 +++++
+ rootdir/bin/init.kernel.post_boot-yupik.sh | 30 ++++++++++++++++++----
+ rootdir/etc/init.qti.kernel.rc             |  2 +-
+ rootdir/etc/init.target.rc                 |  5 +---
+ rootdir/etc/ueventd.rc                     |  1 +
+ sepolicy/vendor/property_contexts          |  1 +
+ 6 files changed, 35 insertions(+), 10 deletions(-)
+
+diff --git a/configs/power/powerhint-6.18.json b/configs/power/powerhint-6.18.json
+index 4cda71a..fd1aa77 100644
+--- a/configs/power/powerhint-6.18.json
++++ b/configs/power/powerhint-6.18.json
+@@ -138,6 +138,12 @@
+       "Duration": 58,
+       "Value": "30"
+     },
++    {
++      "PowerHint": "INTERACTION",
++      "Node": "CPULittleClusterMinFreq",
++      "Duration": 200,
++      "Value": "1324800"
++    },
+     {
+       "PowerHint": "LAUNCH",
+       "Node": "CPUBigClusterMinFreq",
+diff --git a/rootdir/bin/init.kernel.post_boot-yupik.sh b/rootdir/bin/init.kernel.post_boot-yupik.sh
+index ef9ad23..89e5c22 100755
+--- a/rootdir/bin/init.kernel.post_boot-yupik.sh
++++ b/rootdir/bin/init.kernel.post_boot-yupik.sh
+@@ -30,9 +30,16 @@
+ # ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ #=============================================================================
+ 
++redwood_618=$(getprop ro.boot.redwood_618)
++
+ function configure_zram_parameters() {
+-	MemTotalStr=`cat /proc/meminfo | grep MemTotal`
+-	MemTotal=${MemTotalStr:16:8}
++	local disksize
++	disksize=$(cat /sys/block/zram0/disksize) || return 1
++	# The device may already have been configured by another boot action.
++	[ "$disksize" = 0 ] || return 0
++
++	MemTotal=$(awk '$1 == "MemTotal:" { print $2; exit }' /proc/meminfo)
++	[ "${MemTotal:-0}" -gt 0 ] || return 1
+ 
+ 	# Zram disk: 75% of RAM, at most 6 GB, compressed with zstd.
+ 	# zstd packs roughly 3:1 against lz4's 2:1, so a larger disk keeps
+@@ -48,13 +55,14 @@ function configure_zram_parameters() {
+ 	fi
+ 
+ 	# Must be written before disksize; falls back to lz4 if zstd is missing
+-	echo zstd > /sys/block/zram0/comp_algorithm || echo lz4 > /sys/block/zram0/comp_algorithm
++	echo zstd > /sys/block/zram0/comp_algorithm ||
++		echo lz4 > /sys/block/zram0/comp_algorithm || return 1
+ 
+ 	if [ -f /sys/block/zram0/disksize ]; then
+ 		if [ -f /sys/block/zram0/use_dedup ]; then
+ 			echo 1 > /sys/block/zram0/use_dedup
+ 		fi
+-		echo "$zRamSizeMB""$diskSizeUnit" > /sys/block/zram0/disksize
++		echo "$zRamSizeMB""$diskSizeUnit" > /sys/block/zram0/disksize || return 1
+ 
+ 		# ZRAM may use more memory than it saves if SLAB_STORE_USER
+ 		# debug option is enabled.
+@@ -65,7 +73,7 @@ function configure_zram_parameters() {
+ 			echo 0 > /sys/kernel/slab/zspage/store_user
+ 		fi
+ 
+-		mkswap /dev/block/zram0
++		mkswap /dev/block/zram0 || return 1
+ 		swapon /dev/block/zram0 -p 32758
+ 	fi
+ }
+@@ -112,6 +120,10 @@ function configure_memory_parameters() {
+ 	# zram is cheap to swap to; prefer it over dropping file cache
+ 	echo 100 > /proc/sys/vm/swappiness
+ 
++	# The 6.18 kernel has no extra_free_kbytes control. Keep its default
++	# reclaim watermarks and let kswapd preserve free-page headroom.
++	[ "$redwood_618" != 1 ] || return 0
++
+         # Disable wsf  beacause we are using efk.
+         # wsf Range : 1..1000. So set to bare minimum value 1.
+         echo 1 > /proc/sys/vm/watermark_scale_factor
+@@ -126,6 +138,14 @@ function configure_memory_parameters() {
+ 	echo 1 > /proc/sys/vm/kswapd_threads
+ }
+ 
++if [ "$redwood_618" = 1 ]; then
++	# 6.18 uses schedutil, ICC bandwidth monitoring and PowerHAL hints.
++	echo deep > /sys/power/mem_sleep
++	configure_memory_parameters
++	setprop vendor.post_boot.parsed 1
++	exit 0
++fi
++
+ rev=`cat /sys/devices/soc0/revision`
+ ddr_type=`od -An -tx /proc/device-tree/memory/ddr_device_type`
+ ddr_type4="07"
+diff --git a/rootdir/etc/init.qti.kernel.rc b/rootdir/etc/init.qti.kernel.rc
+index 6ac9aa0..7c52346 100644
+--- a/rootdir/etc/init.qti.kernel.rc
++++ b/rootdir/etc/init.qti.kernel.rc
+@@ -83,7 +83,7 @@ service vendor.msm_irqbalance /vendor/bin/msm_irqbalance -f /vendor/etc/msm_irqb
+     user root
+     group root
+     
+-on property:vendor.post_boot.parsed=1
++on property:vendor.post_boot.parsed=1 && property:ro.boot.redwood_618=
+      # IRQ Tuning
+      # IRQ 278: msm_drm
+      # IRQ 275: kgsl_3d0_irq
+diff --git a/rootdir/etc/init.target.rc b/rootdir/etc/init.target.rc
+index b20a380..62fc361 100644
+--- a/rootdir/etc/init.target.rc
++++ b/rootdir/etc/init.target.rc
+@@ -109,6 +109,7 @@ on post-fs && property:ro.boot.redwood_618=1
+ on early-init && property:ro.boot.redwood_618=1
+     setprop vendor.usb.controller a600000.usb
+     setprop vendor.powerhal.config powerhint-6.18.json
++    setprop vendor.gralloc.redwood_linear_gles 1
+ 
+ # 6.18 only: bind ath11k with the factory MAC once vendor.nv_mac (late_start oneshot) has written it
+ on property:init.svc.vendor.nv_mac=stopped && property:ro.boot.redwood_618=1
+@@ -155,10 +156,6 @@ on boot
+     chmod 0664 /sys/class/thermal/thermal_message/flash_state
+     chown cameraserver cameraserver /sys/class/thermal/thermal_message/flash_state
+ 
+-    # Set xiaomi touch permissions
+-    chown system system /dev/xiaomi-touch
+-    chmod 0660 /dev/xiaomi-touch
+-
+     write /dev/cpuset/audio-app/cpus 1-2
+     # init the  cpuset value for the camera background,don't change the oder
+     write /dev/cpuset/camera-background/background/cpus 0-2
+diff --git a/rootdir/etc/ueventd.rc b/rootdir/etc/ueventd.rc
+index a1dbccc..88a4ad0 100644
+--- a/rootdir/etc/ueventd.rc
++++ b/rootdir/etc/ueventd.rc
+@@ -143,6 +143,7 @@ firmware_directories /vendor/firmware_mnt/image/
+ /sys/bus/iio/devices/iio:device* scan_elements/in_timestamp_en  0600 system system
+ 
+ # Fingerprint
++/dev/xiaomi-touch         0660   system     system
+ /dev/goodix_fp            0660   system     system
+ 
+ # Torch control
+diff --git a/sepolicy/vendor/property_contexts b/sepolicy/vendor/property_contexts
+index 7aa6bec..d735df0 100644
+--- a/sepolicy/vendor/property_contexts
++++ b/sepolicy/vendor/property_contexts
+@@ -18,6 +18,7 @@ persist.vendor.tracking.dfs  u:object_r:vendor_thermal_prop:s0
+ 
+ # Serial number set by the Xiaomi RIL (as stock: vendor_sno_prop, rild set)
+ ro.vendor.oem.sno            u:object_r:vendor_sno_prop:s0
++ro.vendor.oem.psno           u:object_r:vendor_sno_prop:s0 exact string
+ # IMEI/MEID published by the Xiaomi RIL (as stock: vendor_deviceid_prop, rild set)
+ ro.vendor.oem.imei             u:object_r:vendor_deviceid_prop:s0
+ ro.vendor.oem.meid             u:object_r:vendor_deviceid_prop:s0
+-- 
+2.56.1
+

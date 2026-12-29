@@ -1,0 +1,49 @@
+From ff94fc491f6b1aa1bf7c62970af4cb5f0d5be48a Mon Sep 17 00:00:00 2001
+From: ravarage <noreply@localhost>
+Date: Sat, 28 Nov 2026 17:58:15 +0300
+Subject: [PATCH] redwood: 6.18: UFS lazy IOMMU (DMA-FQ) at early-init; lmkd
+ swap_free_low_percentage 15
+
+Measured 2026-11-28: strict IOMMU TLB sync cost ~1.9 ms per UFS read (reads 3.4 -> 0.55 ms with DMA-FQ, first opens at
+5.4 level); lmkd 100 killed cached apps on any swap use during the boot wave.
+---
+ configs/props/product.prop      | 5 ++++-
+ rootdir/etc/init.redwood_618.rc | 9 +++++++++
+ 2 files changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/configs/props/product.prop b/configs/props/product.prop
+index 9655952..111bc1a 100644
+--- a/configs/props/product.prop
++++ b/configs/props/product.prop
+@@ -12,7 +12,10 @@ persist.sys.disable_rescue=true
+ persist.sys.fuse.passthrough.enable=true
+ 
+ # LMK tuning
+-ro.lmk.swap_free_low_percentage=100
++# 2026-11-28: 15 (was 100). With 100 lmkd counts any swap use as "swap low" and kills cached apps during the boot wave
++# (6.18 runs lmkd with PSI); 15 = kill only when less than 15 % of zram is free. Measured with the KSU override since
++# 11-27 (FINDINGS 2026-11-28 17:25). 5.4 (Simple LMK in kernel) does not use this value.
++ro.lmk.swap_free_low_percentage=15
+ 
+ # Launcher (moved from vendor.prop: vendor_init may not set this system property)
+ ro.launcher.blur.appLaunch=0
+diff --git a/rootdir/etc/init.redwood_618.rc b/rootdir/etc/init.redwood_618.rc
+index c94e62c..5d170b1 100644
+--- a/rootdir/etc/init.redwood_618.rc
++++ b/rootdir/etc/init.redwood_618.rc
+@@ -24,3 +24,12 @@ on property:persist.sys.redwood.fastchg=0 && property:ro.boot.redwood_618=1
+ 
+ on property:persist.sys.redwood.fastchg=1 && property:ro.boot.redwood_618=1
+     write /sys/module/qcom_battmgr/parameters/xm_fastchg_rearm 1
++
++# UFS DMA in lazy IOMMU mode (flush queue) on 6.18. In the default strict mode every UFS completion waits for a
++# synchronous SMMU TLB sync of ~1 ms in the interrupt handler (qcom_smmu_tlb_sync median 1030 us, scsi_dma_unmap
++# 1858 us per request): /data reads took 3.4 ms instead of 0.5 ms and first app opens were 4-6x slower than 5.4.
++# Lazy mode batches the TLB flushes and keeps unmapped IOVAs reserved until the flush, so a stale mapping cannot be
++# reused (the 11-27 corruption class). Measured 2026-11-28 (FINDINGS 17:30): reads 3.4 -> 0.55 ms, first opens at 5.4
++# level. One-way DMA -> DMA-FQ until reboot; only the UFS group (the controller is alone in it). Runs as vendor_init.
++on early-init && property:ro.boot.redwood_618=1
++    write /sys/devices/platform/soc/1d84000.ufshc/iommu_group/type DMA-FQ
+-- 
+2.56.1
+

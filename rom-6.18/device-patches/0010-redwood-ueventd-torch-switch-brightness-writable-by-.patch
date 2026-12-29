@@ -1,0 +1,27 @@
+From 728f9a74de3a955bd42dbdabed04309fbc355132 Mon Sep 17 00:00:00 2001
+From: ravarage <ravyar_baban@hotmail.com>
+Date: Tue, 24 Nov 2026 19:59:36 +0300
+Subject: [PATCH] redwood: ueventd: torch/switch brightness writable by
+ cameraserver on 6.18 (upstream spmi path); fix the 5.4 switch_0 line (missing
+ attribute)
+
+---
+ rootdir/etc/ueventd.rc | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/rootdir/etc/ueventd.rc b/rootdir/etc/ueventd.rc
+index 2617be2..a1dbccc 100644
+--- a/rootdir/etc/ueventd.rc
++++ b/rootdir/etc/ueventd.rc
+@@ -147,4 +147,7 @@ firmware_directories /vendor/firmware_mnt/image/
+ 
+ # Torch control
+ /sys/devices/platform/soc/c440000.qcom,spmi/spmi-0/spmi0-02/c440000.qcom,spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:torch_0 brightness 0660 cameraserver camera
+-/sys/devices/platform/soc/c440000.qcom,spmi/spmi-0/spmi0-02/c440000.qcom,spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:switch_0 0660 cameraserver camera
++/sys/devices/platform/soc/c440000.qcom,spmi/spmi-0/spmi0-02/c440000.qcom,spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:switch_0 brightness 0660 cameraserver camera
++# 6.18 (upstream spmi naming): same LED nodes; without these the camera provider cannot write the strength
++/sys/devices/platform/soc/c440000.spmi/spmi-0/0-02/c440000.spmi:pmic@2:qcom,flash_led@ee00/leds/led:torch_0 brightness 0660 cameraserver camera
++/sys/devices/platform/soc/c440000.spmi/spmi-0/0-02/c440000.spmi:pmic@2:qcom,flash_led@ee00/leds/led:switch_0 brightness 0660 cameraserver camera
+-- 
+2.56.1
+

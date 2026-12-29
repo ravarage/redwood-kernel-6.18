@@ -1,0 +1,22 @@
+# Product init owns ro.bpf.kver_override. Keep the synthetic version for
+# the legacy 5.4 fallback; on 6.18 the BPF loader reads uname directly.
+on early-init && property:ro.boot.redwood_618=
+    setprop ro.bpf.kver_override 5.10.239
+
+on early-init && property:ro.boot.redwood_618=0
+    setprop ro.bpf.kver_override 5.10.239
+
+# 6.18: this ROM's QTI media stack is ION-based (5.4 has no /dev/dma_heap, so Codec2 always runs in ION mode there).
+# On 6.18 the ACK DMA-BUF heaps exist and vendor/build.prop forces debug.c2.use_dmabufheaps=1: the vendor Codec2
+# store then rejects the client's DMA-BUF heap mapping and every software codec fails at start ("cannot allocate
+# memory at all"; camera sounds, video recording audio, apps). Run Codec2 in ION mode as on 5.4: /dev/ion
+# (redwood_ion) allocates from the same system heaps. Set before any media service starts.
+on early-init && property:ro.boot.redwood_618=1
+    setprop debug.c2.use_dmabufheaps 0
+
+# 6.18: netmgrd's ko-load requests (netmgrd.rc modprobes from /vendor/lib/modules, absent here). Same properties, 6.18 modules.
+on property:persist.vendor.data.offload_ko_load=1 && property:ro.boot.redwood_618=1
+    exec u:r:vendor_modprobe:s0 -- /vendor/bin/redwood_618_datako.sh rmnet_offload
+
+on property:persist.vendor.data.shs_ko_load=1 && property:ro.boot.redwood_618=1
+    exec u:r:vendor_modprobe:s0 -- /vendor/bin/redwood_618_datako.sh rmnet_shs
