@@ -1993,6 +1993,22 @@ retry:
 			if (ino_of_node(folio) != ino)
 				continue;
 
+			/*
+			 * The flush before the last one has to cover the
+			 * others. Wait without the folio lock: the list also
+			 * has blocks of tasks that wait for gc_lock before
+			 * they submit them, and GC may want this folio.
+			 */
+			if (atomic && folio == last_folio && nwritten) {
+				ret = f2fs_wait_on_node_pages_writeback(sbi,
+								*seq_id);
+				if (ret) {
+					f2fs_folio_put(last_folio, false);
+					folio_batch_release(&fbatch);
+					goto out;
+				}
+			}
+
 			folio_lock(folio);
 
 			if (unlikely(!is_node_folio(sbi, folio))) {
@@ -2010,18 +2026,6 @@ continue_unlock:
 
 			f2fs_folio_wait_writeback(folio, NODE, true, true);
 			f2fs_wait_on_gc_blocks(sbi, folio);
-
-			/* the flush before the last one has to cover the others */
-			if (atomic && folio == last_folio && nwritten) {
-				ret = f2fs_wait_on_node_pages_writeback(sbi,
-								*seq_id);
-				if (ret) {
-					folio_unlock(folio);
-					f2fs_folio_put(last_folio, false);
-					folio_batch_release(&fbatch);
-					goto out;
-				}
-			}
 
 			if (!atomic || folio == last_folio) {
 				do_fsync = true;
