@@ -62,11 +62,13 @@ answers some writes late and out of order, as a real disk does: a missing wait f
 somebody else sync the same files all the time. `FSCK=16` gives 16 of the disks to the fsck of the computer; use it for F2FS and
 ext4, as FAT and exFAT have no journal and always leave something for it.
 
-`tools/fs-race-test/` syncs one file from two tasks and looks whether each block was safe when `fdatasync()` returned. `HOW=1` to `6` takes
+`tools/fs-race-test/` syncs one file from two tasks and looks whether each block was safe when `fdatasync()` returned. `HOW=1` to `8` takes
 `fsync()`, `syncfs()`, `msync()`, `O_DSYNC` or direct writes, `ALONE=1` leaves out the second task.
 `tools/fs-size-test/` makes a synced write behind the size on disk while writeback changes that size, and cuts the power.
 `tools/fs-quota-test/` compares the space that F2FS has counted for a user with the files after a power cut; `REMOUNT=1` remounts meanwhile.
-`tools/fs-cost-test/` counts the flushes and writes of each way to save a file, to compare two images. #171 and #172 need as many as #118.
+`tools/fs-cost-test/` counts the flushes and writes of each way to save a file, to compare two images. #171 to #173 need as many as #118.
+`tools/fs-stall-test/` lets eleven tasks save, clean, sync and fill a small disk at once and reports what does not come back within `LIMIT=25` seconds,
+with the states of all tasks. `ENC=1` encrypts the folder.
 
 `tools/fs-tree-test/` makes, links, renames, swaps and deletes files and folders, also in folders that ignore case and are
 encrypted, and compares the names, link counts and attributes with a list; `CUT=1` looks at them after power cuts. What
@@ -80,7 +82,7 @@ arm64 gcc), `run.sh` boots the debug kernel with KCOV added (`CONFIG_KCOV`, `KCO
 `KCOV_ENABLE_COMPARISONS`) and keeps the programs that reached new code. `DISK=f2fs` or `ext4` lets them work on
 such a file system.
 
-Mainline fixes: #172 has 790, each listed with its mainline hash in the commit that adds it. Take a fix only if the
+Mainline fixes: #173 has 804, each listed with its mainline hash in the commit that adds it. Take a fix only if the
 commit in its `Fixes:` line is in this tree, look for later fixes or a revert of it in mainline, and run
 `check-modules.py` afterwards. Drivers that the phone loads as modules (display, GPU, sound, i2c/spi, touch, Bluetooth) do
 not change with the Image.
