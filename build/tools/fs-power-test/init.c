@@ -134,7 +134,7 @@ static void user(int me)
 	static uint8_t b[CAP]; char p[32], q[32]; int fd;
 
 	while (!sh->stop) {
-		static int renamed[FILES]; int i = 6 * me + rnd(6), k = rnd(16), r = 0; struct file *f = &sh->f[i]; uint32_t cap = (uint32_t[]){ 100, 3000, 20000, 60000, CAP, CAP }[KIND(i)], size = f->v[f->n - 1].size, o, n;
+		static int renamed[FILES]; int i = 6 * me + rnd(6), k = rnd(19), r = 0; struct file *f = &sh->f[i]; uint32_t cap = (uint32_t[]){ 100, 3000, 20000, 60000, CAP, CAP }[KIND(i)], size = f->v[f->n - 1].size, o, n;
 		struct ver *v;
 
 		if (undo && undo_step()) return;
@@ -196,6 +196,20 @@ static void user(int me)
 			memset(v->d + o, 0, n); ready(f);
 			r = fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, o, n);
 			break;
+		case 16 ... 18: {	/* whole blocks are zeroed, taken out or put in between */
+			static const int mode[] = { FALLOC_FL_ZERO_RANGE | FALLOC_FL_KEEP_SIZE, FALLOC_FL_COLLAPSE_RANGE, FALLOC_FL_INSERT_RANGE }; static const char *const name[] = { "zero", "collapse", "insert" };
+
+			o &= ~4095u; n = (n + 4095) & ~4095u;
+			if (strstr(fs, "fat") || KIND(i) == ATOMIC || o + n >= size || (k == 18 && size + n > cap)) break;
+			v = next_version(f, "%s %u+%u (size %u)", name[k - 16], o, n, size);
+			if (k == 16) memset(v->d + o, 0, n);
+			if (k == 17) { memmove(v->d + o, v->d + o + n, size - o - n); memset(v->d + size - n, 0, n); v->size = size - n; }
+			if (k == 18) { memmove(v->d + o + n, v->d + o, size - o); memset(v->d + o, 0, n); v->size = size + n; }
+			ready(f);
+			r = fallocate(fd, mode[k - 16], o, n);
+			if (r && errno == EOPNOTSUPP) { r = 0; lock(&sh->exp_lock); f->n--; unlock(&sh->exp_lock); }
+			break;
+		}
 		case 7: case 8: {	/* a new file takes the place of the old one, the way apps save */
 			int t = open(q, O_RDWR | O_CREAT | O_TRUNC, 0644);
 
@@ -317,6 +331,28 @@ static void syncer(void)
 	}
 }
 
+/* fdatasync() right after some blocks of a large file have changed, and nothing else: their addresses are not in the inode then */
+static void far_blocks(void)
+{
+	static const int mode[] = { FALLOC_FL_ZERO_RANGE, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE }; static uint8_t b[400 << 10], c[8192]; char what[80];
+
+	for (int k = 0; k < 2; k++) {
+		int fd = open("/mnt/e/large", O_RDWR | O_CREAT | O_TRUNC, 0644), bad = 0;
+
+		memset(b, 'x', sizeof(b)); (void)!pwrite(fd, b, sizeof(b), 0); (void)!pwrite(fd, b, 8192, 8 << 20); fsync(fd); sync();
+		if (fallocate(fd, mode[k], 8 << 20, 4096)) { if (errno != EOPNOTSUPP) BAD("fallocate %x, errno %d\n", mode[k], errno); close(fd); continue; }
+		if (fdatasync(fd)) BAD("fdatasync %d\n", errno);
+		close(fd);
+		cut_disk(0, what, sizeof(what)); mkdir("/cut", 0755);
+		if (domount("/dev/loop0", "/cut")) { BAD("large file: no mount, errno %d\n", errno); return; }
+		fd = open("/cut/e/large", O_RDONLY); if (pread(fd, c, 8192, 8 << 20) != 8192) bad = 1;
+		for (int i = 0; i < 8192; i++) bad |= c[i] != (i < 4096 ? 0 : 'x');
+		if (bad) BAD("large file: fallocate %x is lost after fdatasync()\n", mode[k]);
+		close(fd); umount("/cut");
+	}
+	unlink("/mnt/e/large");
+}
+
 int main(void)
 {
 	int fd, cuts = 0, pu[FILES / 6], pf = 0, pc = 0, ps = 0, pl = 0, st; unsigned long sd; time_t end;
@@ -337,6 +373,7 @@ int main(void)
 		fd = open("/mnt/e/f2", O_RDWR); (void)!pwrite(fd, v->d, v->size, 0);
 		if (fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, 9080, 8207) || fsync(fd)) BAD("hole %d\n", errno);
 		close(fd); power_cut(cuts++);
+		far_blocks();
 	}
 	if (full && !(pf = fork())) { seed(sd + 77); filler(); exit(0); }
 	pl = cleaner("/mnt/e", 6 * users);
