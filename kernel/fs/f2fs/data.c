@@ -3162,10 +3162,17 @@ got_it:
 	if (fio->compr_blocks && fio->old_blkaddr == COMPRESS_ADDR)
 		f2fs_i_compr_blocks_update(inode, fio->compr_blocks - 1, false);
 
+	/*
+	 * The data can be on the disk before the node has its address. fsync()
+	 * must find this out: it waits for the lock of a dirty node.
+	 */
+	if (folio_mark_dirty(dn.node_folio))
+		dn.node_changed = true;
+	f2fs_set_unsynced(inode, FI_APPEND_WRITE);
+
 	/* LFS mode write path */
 	f2fs_outplace_write_data(&dn, fio);
 	trace_f2fs_do_write_data_page(folio, OPU);
-	f2fs_set_unsynced(inode, FI_APPEND_WRITE);
 	if (atomic_commit)
 		folio_clear_f2fs_atomic(folio);
 out_writepage:

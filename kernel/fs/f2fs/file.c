@@ -516,13 +516,13 @@ sync_nodes:
 			goto out;
 	}
 
-	/* once recovery info is written, don't need to tack this */
-	f2fs_remove_ino_entry(sbi, ino, APPEND_INO);
-	f2fs_clear_unsynced(inode, FI_APPEND_WRITE, seq);
 flush_out:
 	if (!commit && F2FS_OPTION(sbi).fsync_mode != FSYNC_MODE_NOBARRIER)
 		ret = f2fs_issue_flush(sbi, inode->i_ino);
+	/* only now: others return at once when they find nothing to do */
 	if (!ret) {
+		f2fs_remove_ino_entry(sbi, ino, APPEND_INO);
+		f2fs_clear_unsynced(inode, FI_APPEND_WRITE, seq);
 		f2fs_remove_ino_entry(sbi, ino, UPDATE_INO);
 		f2fs_clear_unsynced(inode, FI_UPDATE_WRITE, seq);
 		f2fs_remove_ino_entry(sbi, ino, FLUSH_INO);
