@@ -140,6 +140,7 @@ static int ext4_fsync_journal(struct inode *inode, bool datasync,
  */
 int ext4_sync_file(struct file *file, loff_t start, loff_t end, int datasync)
 {
+	loff_t disksize;
 	int ret = 0, err;
 	bool needs_barrier = false;
 	struct inode *inode = file->f_mapping->host;
@@ -163,8 +164,8 @@ int ext4_sync_file(struct file *file, loff_t start, loff_t end, int datasync)
 	 * Behind the size on disk nobody finds the range. Writeback of the end of
 	 * the file, which is still to come then, updates that size.
 	 */
-	if (end >= READ_ONCE(EXT4_I(inode)->i_disksize) &&
-	    i_size_read(inode) > READ_ONCE(EXT4_I(inode)->i_disksize))
+	disksize = smp_load_acquire(&EXT4_I(inode)->i_disksize);
+	if (end >= disksize && i_size_read(inode) > disksize)
 		end = LLONG_MAX;
 
 	if (!EXT4_SB(inode->i_sb)->s_journal) {

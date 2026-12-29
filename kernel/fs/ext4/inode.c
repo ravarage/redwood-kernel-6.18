@@ -2585,8 +2585,13 @@ update_disksize:
 		i_size = i_size_read(inode);
 		if (disksize > i_size)
 			disksize = i_size;
+		/*
+		 * Who sees the new size must also see which transaction has it.
+		 * Pairs with ext4_sync_file() and ext4_set_iomap().
+		 */
+		ext4_update_inode_fsync_trans(handle, inode, 1);
 		if (disksize > EXT4_I(inode)->i_disksize)
-			EXT4_I(inode)->i_disksize = disksize;
+			smp_store_release(&EXT4_I(inode)->i_disksize, disksize);
 		up_write(&EXT4_I(inode)->i_data_sem);
 		err2 = ext4_mark_inode_dirty(handle, inode);
 		if (err2) {
