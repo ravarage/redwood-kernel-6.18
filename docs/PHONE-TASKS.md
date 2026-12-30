@@ -18,12 +18,12 @@ Start with part 1; do part 2 one task at a time.
    so a storage bug can damage it.
 6. A change goes in for good only after its own test below **and** a day of normal use. Report what was not tested.
 7. The phone's vendor modules are not rebuilt. `build/tools/check-modules.py` must print `0 would be refused`, and
-   `uname -r` must stay `6.18.39-4k-g0ad52ee4b5df`, or display, sound and touch are gone after boot.
+   `uname -r` must equal the ROM's `modules-alt/KERNEL_RELEASE` (`6.18.71-ravarage` since #196), or display, sound and touch are gone after boot.
 8. Do not power the phone off with a charger connected (known grey-screen loop of the 6.18 port). Use restart.
 
 ## Part 0: the first start, step by step
 
-**Done on 2026-12-29: #195 is installed and starts Android.** These steps are for the next image.
+**Done: #195 on 2026-12-29 and #196 on 2026-12-30 start Android; #196 is installed.** These steps are for the next image.
 
 **Do not start #130 to #180, also not from RAM:** Android does not come up (EROFS bug of the 6.18.71 update), and #169 to #172 can
 also lock up the storage when `/data` is nearly full. `ram-boot.sh` refuses them.
@@ -42,7 +42,8 @@ Get the latest `main` first: `git switch main && git pull`.
 If it does not come up: hold the power button until the phone restarts, let the installed kernel start, then
 `build/tools/phone-check.sh crash` before anything else, and keep `phone-logs/crash`.
 
-**Going back:** every restart starts the installed kernel again. #118 and older need the module #128 on, or the ghost touches are back.
+**Going back:** every restart starts the installed kernel again. #195 and older get no display on a ROM newer than 1798570922: its
+`KERNEL_RELEASE` has the name of #196. #118 and older also need the module #128 on, or the ghost touches are back.
 
 Both kernels can use the same `/data`: in QEMU the real #118 image and #173 took turns on one F2FS disk, 12 starts, every
 second one ended by a crash: no wrong file, `fsck` clean. "quota file may be corrupted, skip loading it" after a crash is no
@@ -57,7 +58,7 @@ the sound tests check something new.
 
 ## Part 1: check the current image (no code change)
 
-#195 runs on the phone since 2026-12-29. Write down here which checks have been done with it; do the others before any task in part 2.
+#196 runs on the phone since 2026-12-30 (#195 with a new name). Write down here which checks have been done with it; do the others before any task in part 2.
 Run `build/tools/phone-check.sh after` again at the end; it saves the logs and does checks 1 to 3 by itself. The order for
 the first evening: 1 to 5, 7, 9, 10, 8, then 11 overnight. The others can wait.
 
@@ -84,7 +85,7 @@ the first evening: 1 to 5, 7, 9, 10, 8, then 11 overnight. The others can wait.
 | 19 | USB tethering: `getprop \| grep -iE "rndis\|usb.config"` and `ls /config/usb_gadget/g1/functions` (as root), then switch it on in the settings with the PC connected and look at `ls -l /config/usb_gadget/g1/configs/b.1` | the PC gets a network and an address. #155 adds `rndis.rndis`, which was missing before. If the ROM asks for `gsi.rndis` (Qualcomm's 5.4 name, not in this kernel), `setprop vendor.usb.rndis.func.name rndis` and try again; note the result here |
 | 20 | With a USB-C hub or adapter, if there is one: a network adapter (Ethernet), a memory stick, a mouse; also a second phone with USB tethering on, connected by cable | Ethernet appears in the settings and has internet (#155 builds these drivers in; before, they were modules that the ROM does not have) |
 | 21 | Memory: `cat /sys/block/zram0/{backing_dev,compressed_writeback,bd_stat,mm_stat}` after a day of use | only to know: a file or loop device in the first one means that Android moves memory of idle apps to the storage, and that the fix of #156 matters (before, an app could get back an old page of another one) |
-| 22 | USB charging from a PC: connect 5 times, each time `cat /sys/class/power_supply/usb/{online,current_max,input_current_limit}` after 1, 3 and 10 s and `dmesg \| grep -iE "dwc3\|suspend"` | file transfer works each time, and the current does not fall to almost nothing for a moment after the PC has recognised the phone (#162 ignores a false suspend report of the USB controller). With the image after #195 also: files over USB both ways, a USB stick on an adapter, and both again after a suspend (two register writes of the USB PHY changed) |
+| 22 | USB charging from a PC: connect 5 times, each time `cat /sys/class/power_supply/usb/{online,current_max,input_current_limit}` after 1, 3 and 10 s and `dmesg \| grep -iE "dwc3\|suspend"` | file transfer works each time, and the current does not fall to almost nothing for a moment after the PC has recognised the phone (#162 ignores a false suspend report of the USB controller). With the image after #196 also: files over USB both ways, a USB stick on an adapter, and both again after a suspend (two register writes of the USB PHY changed) |
 | 23 | USB-C headphones or a USB-C to 3.5 mm adapter, if there is one: `cat /proc/asound/cards`, two songs, a pause of a minute with the screen off, another song, volume up and down | every song starts and nothing skips (#164 has the workarounds of 60 more devices, among them many cheap adapters whose sound fails after a suspend) |
 | 24 | A gamepad, if there is one, by Bluetooth or cable: buttons, vibration in a game, battery level in the Bluetooth settings | all work (#164: vibration of Switch pads of other makers such as 8BitDo, HORI and PDP pads, extra buttons of the DualSense Edge) |
 | 25 | Saved data (#169 to #173 changed `fsync()`): messages, photos and settings made just before a restart are still there; apps install and open as fast as before | nothing is lost, `dmesg \| grep -i f2fs` shows no error, no app feels slower. The cost of the safer saving was never measured on the phone |

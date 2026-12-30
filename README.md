@@ -3,14 +3,16 @@
 A Linux **6.18.71** kernel (Android Common Kernel `android17-6.18`) for the Snapdragon 778G (SM7325, "yupik")
 redwood, running the DerpFest 17 (Android 17) ROM in place of the stock 5.4 kernel.
 
-Kernel **#195** (2026-12-29) is the source in `kernel/`: Linux 6.18.71 with our port, the touch fixes of #128, the
+Kernel **#196** (2026-12-30) is the source in `kernel/`. It is #195 with a new name, installed on the author's phone with ROM 1798645443. #195: Linux 6.18.71 with our port, the touch fixes of #128, the
 audio fixes of #119 (WMA included), 6.18.71's F2FS fixes and more than 800 fixes taken from mainline Linux (listed in the
 commit messages). It is installed on one phone, the author's POCO X5 Pro 5G, since 2026-12-29; #173 to #194 were steps on the
-way. `kernel/` has three small fixes more, which are in no image yet. **This is a test kernel, without any warranty: keep your own `boot.img` and a backup of your data.** It still calls
-itself `6.18.39-4k-g0ad52ee4b5df`, because the ROM only loads its modules for that name.
+way. `kernel/` has three small fixes more than #196, which are in no image yet. **This is a test kernel, without any warranty: keep
+your own `boot.img` and a backup of your data.** Since #196 it calls itself `6.18.71-ravarage`. The ROM's `KERNEL_RELEASE` must say
+the same: ROMs up to 1798570922 want the old name `6.18.39-4k-g0ad52ee4b5df` and get no display with #196, and newer ROMs get none
+with #195 and older.
 
 New in the last builds:
-- **After #195, in no image yet:** ath11k: when the last step of going to sleep fails, the interrupts of the Wi-Fi are switched on
+- **After #196, in no image yet:** ath11k: when the last step of going to sleep fails, the interrupts of the Wi-Fi are switched on
   again. Before, Wi-Fi stayed dead until a restart. Mainline has the same bug. From mainline: a program started out of a
   signal handler could go on with a system call of the program before it (`core-test` shows it), and two register writes of the USB PHY
   had mask and value swapped.
@@ -218,7 +220,7 @@ late; 5.4 shows the same. The filters are a mitigation for such panels, not a ke
 
 | Path | What |
 |---|---|
-| `kernel/` | Full kernel source of #195 (6.18.71). The embedded modules are in `kernel/kernel/module/redwood/` |
+| `kernel/` | Full kernel source of #196 (6.18.71). The embedded modules are in `kernel/kernel/module/redwood/` |
 | `patches/6.18.71/` | Everything we have on top of Google's `android17-6.18-lts` commit in `BASE`, as one patch. `BASE` + patch + the embedded modules = `kernel/` |
 | `patches/` | History up to #118: our 186 commits on top of ACK `android17-6.18` @ `0aa604df2bd0` (`patches/BASE`, 6.18.39), as `git format-patch` files |
 | `modules/` | Out-of-tree vendor module sources as built (camera, audio, video, display, GPU, data/IPA, FastRPC, secure, thermal, touch FTS, fingerprint, ...). CPU/DDR scaling, haptics and battery limits are built into the kernel and live only in `kernel/`. `modules/SOURCES.txt` = tree, commit, branch, upstream |

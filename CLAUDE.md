@@ -4,7 +4,7 @@ Linux 6.18 for Xiaomi redwood (SM7325). Layout and status: `README.md`. How to b
 
 - Open work that needs the phone on USB: `docs/PHONE-TASKS.md` (`build/tools/ram-boot.sh`, `build/tools/phone-check.sh`). Read its rules before any `adb` or `fastboot` command.
 - Never write a partition without the owner's yes for that image. Test with `fastboot boot`.
-- The vendor modules are prebuilt: `uname -r` must stay `6.18.39-4k-g0ad52ee4b5df` and
+- The vendor modules are prebuilt: `uname -r` must equal the ROM's `modules-alt/KERNEL_RELEASE` (`6.18.71-ravarage` since #196) and
   `build/tools/check-modules.py` must print `0 would be refused`. Do not change structs that modules can see.
   Parameter names of exported functions count too: a rename changes the symbol CRC.
 - Tests without a phone, in QEMU: `build/tools/{touch-test,f2fs-test,mm-test,core-test,file-test,dcvs-test,compr-test,periph-test,batt-test,irq-test,dmkey-test,ion-test,secure-test,subsys-test,fuse-test,incfs-test,dmuser-test,nf-test,sysfs-test,usb-test,binder-test,zram-test,ashmem-test,uid-test,smp-test,alarm-test,usbaudio-test,hid-test,cgroup-test}`.

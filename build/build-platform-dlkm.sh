@@ -7,10 +7,10 @@ set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd); R=$(dirname "$H"); mkdir -p "$1"; OUT=$(realpath "$1"); ROM=$(realpath "$2")
 [ -z "$(ls -A "$OUT")" ] || { echo "$OUT is not empty" >&2; exit 1; }
 E=$R/kernel/kernel/module/redwood; A=$OUT/audio-6.18
-K=(make -C "$R/kernel" O="$OUT/kernel" ARCH=arm64 LLVM=1 KERNELVERSION=6.18.39 LOCALVERSION= -j"$(nproc)")
+K=(make -C "$R/kernel" O="$OUT/kernel" ARCH=arm64 LLVM=1 LOCALVERSION= -j"$(nproc)")
 mkdir -p "$OUT/kernel"; cp "$H/config-6.18-redwood" "$OUT/kernel/.config"
 "${K[@]}" olddefconfig modules_prepare > "$OUT/prepare.log" 2>&1
-[ "$(cat "$OUT/kernel/include/config/kernel.release")" = 6.18.39-4k-g0ad52ee4b5df ]
+[ "$(cat "$OUT/kernel/include/config/kernel.release")" = 6.18.71-ravarage ]
 python3 "$H/tools/symvers-from-ko.py" "$OUT/kernel/Module.symvers" "$E/q6_dlkm.ko" "$E"/*.ko "$ROM"/*.ko
 
 rm -rf "$A"; cp -r "$R/modules/audio-6.18" "$A"

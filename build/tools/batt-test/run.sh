@@ -8,7 +8,7 @@ flock "$O" make -s -C "$K" O="$O" ARCH=arm64 LLVM=1 headers >/dev/null || exit 1
 clang --target=aarch64-linux-gnu -mno-outline-atomics -static -nostdlib -ffreestanding -fuse-ld=lld -O2 -fno-stack-protector -fno-builtin \
   -fno-asynchronous-unwind-tables -I"$K/tools/include/nolibc" -I"$O/usr/include" -DBATT='"xm_legacy_battery_name=1 xm_legacy_usb_name=1"' -DSEED="${6:-1}" -o "$W/init" "$H/$P.c" || exit 1
 rm -rf "$W/mod"; cp -r "$H/mod" "$W/mod"; cp "$K/drivers/power/supply/qcom_battmgr.c" "$W/mod/"
-make -s -C "$K" O="$O" ARCH=arm64 LLVM=1 KERNELVERSION=6.18.39 LOCALVERSION= M="$W/mod" modules > "$W/mod.log" 2>&1 || { cat "$W/mod.log"; exit 1; }
+make -s -C "$K" O="$O" ARCH=arm64 LLVM=1 LOCALVERSION= M="$W/mod" modules > "$W/mod.log" 2>&1 || { cat "$W/mod.log"; exit 1; }
 printf '%s\n' "dir /dev 0755 0 0" "nod /dev/console 0600 0 0 c 5 1" "file /init $W/init 0755 0 0" \
   "file /batt_fake.ko $W/mod/batt_fake.ko 0644 0 0" "file /qcom_battmgr.ko $W/mod/qcom_battmgr.ko 0644 0 0" > "$W/list"
 "$O/usr/gen_init_cpio" "$W/list" > "$W/rd"

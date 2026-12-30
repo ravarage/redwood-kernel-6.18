@@ -9,8 +9,10 @@
   Apply `ksu-redwood.patch` there first, uncommitted: without it a powered-off phone restarts for ever on the charger.
 - Config: `config-6.18-redwood`. Source: `../kernel/`, with every embedded module in `../kernel/kernel/module/redwood/`.
   To embed another one, put the file there under the ROM's name and add a line to `kernel/module/redwood_modules.h`.
-- The release text stays `6.18.39-4k-g0ad52ee4b5df`: the ROM's loader compares it. The script passes it as
-  `KERNELVERSION`; the real version is in `../kernel/Makefile`.
+- The release text (`uname -r`) is `6.18.71-ravarage` since #196: the version in `../kernel/Makefile` plus
+  `CONFIG_LOCALVERSION`. The ROM's loader compares it with `modules-alt/KERNEL_RELEASE`, so both change together (and
+  that folder's `SHA256SUMS`). ROMs up to 1798570922 want `6.18.39-4k-g0ad52ee4b5df`: do not start #196 or newer on them.
+  Modules built under the old name still load: with symbol CRCs the kernel does not compare the version.
 
 The vendor modules are not rebuilt. They load as long as the CRC of every symbol they use is unchanged:
 `tools/check-modules.py <out>/Module.symvers <all 65 .ko files the phone loads>` must say `0 would be refused`. With the
