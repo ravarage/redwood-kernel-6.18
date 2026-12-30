@@ -18,7 +18,7 @@ Start with part 1; do part 2 one task at a time.
    so a storage bug can damage it.
 6. A change goes in for good only after its own test below **and** a day of normal use. Report what was not tested.
 7. The phone's vendor modules are not rebuilt. `build/tools/check-modules.py` must print `0 would be refused`, and
-   `uname -r` must stay `6.18.39-4k-g0ad52ee4b5df`, or display, sound and touch are gone after boot.
+   `uname -r` must equal the ROM's `modules-alt/KERNEL_RELEASE` (`6.18.71-ravarage` since #196), or display, sound and touch are gone after boot.
 8. Do not power the phone off with a charger connected (known grey-screen loop of the 6.18 port). Use restart.
 
 ## Part 0: the first start, step by step

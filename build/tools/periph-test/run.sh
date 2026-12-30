@@ -9,7 +9,7 @@ flock "$O" make -s -C "$K" O="$O" ARCH=arm64 LLVM=1 headers >/dev/null || exit 1
 clang --target=aarch64-linux-gnu -mno-outline-atomics -static -nostdlib -ffreestanding -fuse-ld=lld -O2 -fno-stack-protector -fno-builtin \
   -fno-asynchronous-unwind-tables -I"$K/tools/include/nolibc" -I"$O/usr/include" -DSEED="${6:-1}" -o "$W/init" "$H/$P.c" || exit 1
 rm -rf "$W/mod"; cp -r "$H/mod" "$W/mod"
-make -s -C "$K" O="$O" ARCH=arm64 LLVM=1 KERNELVERSION=6.18.39 LOCALVERSION= M="$W/mod" modules > "$W/mod.log" 2>&1 || { cat "$W/mod.log"; exit 1; }
+make -s -C "$K" O="$O" ARCH=arm64 LLVM=1 LOCALVERSION= M="$W/mod" modules > "$W/mod.log" 2>&1 || { cat "$W/mod.log"; exit 1; }
 # Waves for the haptic chip: check sum, address in the chip, version, 12 table entries (start, end), data
 python3 - "$W/haptic.bin" <<'P'
 import struct, sys
