@@ -1,6 +1,6 @@
 /* Checks for QEMU: TCP over IPv4/IPv6, userfaultfd (Android's garbage collector uses it), /proc and scheduler load.
  * Every transferred byte is compared. "CT FIX <name> 1" is a fix that shows from user space, 0 is the old behaviour.
- * Prints "CT END bad=<n> died=<n> fixes=<n>/3". */
+ * Prints "CT END bad=<n> died=<n> fixes=<n>/4". */
 #include "nolibc.h"
 #include <linux/userfaultfd.h>
 #include <linux/in6.h>
@@ -74,13 +74,21 @@ static void load(void){ int c=fork(); if(!c) for(;;){ u t=now(); while(now()-t<1
 	static char b[8192]; char n[32]; snprintf(n,sizeof n,"/proc/%d/sched",c); sleep(2); long e=0,s=0; for(int i=0;i<150;i++){ int f=open(n,O_RDONLY),r=read(f,b,sizeof b-1); close(f); if(r<=0) break; b[r]=0; e+=field(b,"se.avg.util_est")&0x7fffffff; s+=field(b,"se.avg.util_avg"); msleep(23); }
 	say("CT load: util_est %ld util_avg %ld (mean of 150)\n",e/150,s/150); kill(c,9); waitpid(c,0,0); }
 
-int main(void){ mkdir("/proc",0755); mkdir("/dev",0755); mount("proc","/proc","proc",0,0); mount("dev","/dev","devtmpfs",0,0); mknod("/dev/kmsg",S_IFCHR|0600,makedev(1,11)); k=open("/dev/kmsg",O_WRONLY);
+/* A signal handler starts a new program out of nanosleep(): restart_syscall() must not go on with that sleep there. */
+static void exec_self(int sig){ char *a[]={"/init","restart",0}, *e[]={0}; execve("/init",a,e); _exit(2); }
+static int exec_restart(void){ struct { void (*fn)(int); unsigned long flags; void *restorer; unsigned long mask; } sa={exec_self,0,0,0}; struct timespec t={2,0}; int st=-1,p=fork();
+	if(!p){ my_syscall4(__NR_rt_sigaction,SIGUSR1,&sa,0,8); my_syscall4(__NR_clock_nanosleep,CLOCK_MONOTONIC,0,&t,0); _exit(3); }
+	msleep(300); kill(p,SIGUSR1); waitpid(p,&st,0); return st; }
+
+int main(int argc,char**argv){ if(argc>1&&!strcmp(argv[1],"restart")) _exit(my_syscall0(__NR_restart_syscall)!=-EINTR);
+	mkdir("/proc",0755); mkdir("/dev",0755); mount("proc","/proc","proc",0,0); mount("dev","/dev","devtmpfs",0,0); mknod("/dev/kmsg",S_IFCHR|0600,makedev(1,11)); k=open("/dev/kmsg",O_WRONLY);
 	sh=mmap(0,PG,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0);
 	int s=socket(AF_INET,SOCK_DGRAM,0); struct ifreq q={0}; strcpy(q.ifr_name,"lo"); q.ifr_flags=IFF_UP|IFF_RUNNING; if(ioctl(s,0x8914,&q)) bad("lo up",errno,0); sleep(1);
 	int p,p2; int a=list("/proc",0,&p); list("/proc",255,&p2); int ne=list("/proc/self/net",0,&s); say("CT proc entries %d pids %d, from the gap %d, net %d\n",a,p,p2,ne); if(p<10||ne<10) bad("proc",p,ne); fix("proc_pids_after_gap",p2==p);
 	int f=open("/proc/sys/net/ipv4/route/redirect_load",O_WRONLY); fix("redirect_load_range",write(f,"-1",2)<0); close(f);
+	int st=exec_restart(); if(st>>8>1) bad("exec_restart",st,0); fix("exec_restart_block",st==0);
 	int srv=fork(); if(!srv){ echo(5000); _exit(0); } while(!sh[7]) msleep(10); mapped_source(); load();
 	int n=0,pid[8]; for(int i=0;i<3;i++) if(!(pid[n++]=fork())) client(i+1); if(!(pid[n++]=fork())) uffd_test(); if(!(pid[n++]=fork())) uffd_fork();
 	for(int i=0;i<SECS;i++) sleep(1); sh[1]=1; int died=0; for(int i=0;i<n;i++){ int st=1,t=0; while(waitpid(pid[i],&st,WNOHANG)<=0&&t++<100) msleep(100); if(t>=100){ say("CT stuck %d\n",i); died++; } else if(st){ say("CT died %d status %x\n",i,st); died++; } }
 	say("CT tcp bytes %lu, uffd accesses %lu, fork events %lu\n",sh[2],sh[3],sh[4]); if(!sh[2]||!sh[3]||!sh[4]) bad("no work",0,0);
-	say("CT END bad=%lu died=%d fixes=%d/3\n",sh[0],died,fixes); msleep(300); reboot(LINUX_REBOOT_CMD_POWER_OFF); return 0; }
+	say("CT END bad=%lu died=%d fixes=%d/4\n",sh[0],died,fixes); msleep(300); reboot(LINUX_REBOOT_CMD_POWER_OFF); return 0; }

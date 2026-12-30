@@ -6,12 +6,14 @@ redwood, running the DerpFest 17 (Android 17) ROM in place of the stock 5.4 kern
 Kernel **#195** (2026-12-29) is the source in `kernel/`: Linux 6.18.71 with our port, the touch fixes of #128, the
 audio fixes of #119 (WMA included), 6.18.71's F2FS fixes and more than 800 fixes taken from mainline Linux (listed in the
 commit messages). It is installed on one phone, the author's POCO X5 Pro 5G, since 2026-12-29; #173 to #194 were steps on the
-way. `kernel/` has one small Wi-Fi fix more, which is in no image yet. **This is a test kernel, without any warranty: keep your own `boot.img` and a backup of your data.** It still calls
+way. `kernel/` has three small fixes more, which are in no image yet. **This is a test kernel, without any warranty: keep your own `boot.img` and a backup of your data.** It still calls
 itself `6.18.39-4k-g0ad52ee4b5df`, because the ROM only loads its modules for that name.
 
 New in the last builds:
 - **After #195, in no image yet:** ath11k: when the last step of going to sleep fails, the interrupts of the Wi-Fi are switched on
-  again. Before, Wi-Fi stayed dead until a restart. Mainline has the same bug.
+  again. Before, Wi-Fi stayed dead until a restart. Mainline has the same bug. From mainline: a program started out of a
+  signal handler could go on with a system call of the program before it (`core-test` shows it), and two register writes of the USB PHY
+  had mask and value swapped.
 - **#195:** Android starts again. **#130 to #180 do not start Android:** 6.18.71 checks reads of EROFS with the rights of whoever
   reads, and SELinux refused that for the APEX packages (no data was damaged). `erofs-test` with `FILE=1` now shows this in QEMU.
   Wi-Fi comes back after a crash of its firmware, which 6.18.71 had broken too, and a failed recovery no longer keeps the
