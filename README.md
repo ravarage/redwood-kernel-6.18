@@ -3,7 +3,7 @@
 A Linux **6.18.71** kernel (Android Common Kernel `android17-6.18`) for the Snapdragon 778G (SM7325, "yupik")
 redwood, running the DerpFest 17 (Android 17) ROM in place of the stock 5.4 kernel.
 
-Kernel **#196** (2026-12-30) is the source in `kernel/`. It is #195 with a new name, tested from RAM on the author's phone, not installed yet. #195: Linux 6.18.71 with our port, the touch fixes of #128, the
+Kernel **#196** (2026-12-30) is the source in `kernel/`. It is #195 with a new name, installed on the author's phone with ROM 1798645443. #195: Linux 6.18.71 with our port, the touch fixes of #128, the
 audio fixes of #119 (WMA included), 6.18.71's F2FS fixes and more than 800 fixes taken from mainline Linux (listed in the
 commit messages). It is installed on one phone, the author's POCO X5 Pro 5G, since 2026-12-29; #173 to #194 were steps on the
 way. **This is a test kernel, without any warranty: keep your own `boot.img` and a backup of your data.** Since
