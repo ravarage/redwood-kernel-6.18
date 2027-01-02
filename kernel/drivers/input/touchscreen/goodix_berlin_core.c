@@ -206,7 +206,7 @@ struct goodix_berlin_core {
 	unsigned long edge_held;
 	unsigned long edge_seen;
 	unsigned long edge_seen_prev;	/* ids present in the last frame */
-	unsigned long jump_held;	/* new contact waiting for its second frame */
+	unsigned long jump_held;	/* new contact, second frame not checked yet */
 	unsigned long ghost;		/* dropped until lifted */
 	unsigned long burst_start;	/* jiffies of the first burst hit in the window */
 	unsigned long burst_reset;	/* jiffies of the last burst reset */
@@ -523,8 +523,9 @@ static int goodix_berlin_get_remaining_contacts(struct goodix_berlin_core *cd,
  * redwood: on a charger the chip also makes ghost contacts anywhere on the
  * panel that move 100-330 px between their first and second frame (8 ms),
  * then slide to fixed spots. A finger, even a fast flick, moved at most 75 px
- * there in every recording. So a new contact is reported from its second
- * frame on, and dropped until lift if it jumped more than 90 px. Contacts that
+ * there in every recording. A new contact is reported at once (waiting for the
+ * second frame made every tap 8 ms late in games); if it then jumps more than
+ * 90 px it is cancelled as a palm and dropped until lift. Contacts that
  * start at the bottom or side edges (navigation gestures enter moving) are
  * not checked.
  */
@@ -600,6 +601,8 @@ static void goodix_berlin_still_check(struct goodix_berlin_core *cd,
 	}
 }
 
+#define GOODIX_BERLIN_CFG_ID_OFFSET	30
+
 /* true: hold the contact back; *start: report it at its start point */
 static bool goodix_berlin_edge_hold(struct goodix_berlin_core *cd, u8 id,
 				    u16 x, u16 y, bool *start)
@@ -617,7 +620,7 @@ static bool goodix_berlin_edge_hold(struct goodix_berlin_core *cd, u8 id,
 			   x >= GOODIX_BERLIN_GESTURE_X &&
 			   x <= GOODIX_BERLIN_MAX_X - GOODIX_BERLIN_GESTURE_X) {
 			__set_bit(id, &cd->jump_held);
-			return true;
+			return false;
 		} else {
 			return false;
 		}
@@ -656,7 +659,11 @@ static bool goodix_berlin_edge_hold(struct goodix_berlin_core *cd, u8 id,
 static void goodix_berlin_report_state(struct goodix_berlin_core *cd, int n)
 {
 	unsigned long seen = 0, fresh;
-	bool held, start;
+	/* the original panel has no ghosts: report it unfiltered */
+	bool filter = cd->config_id !=
+		get_unaligned_le32(goodix_berlin_cfg_m20 + GOODIX_BERLIN_CFG_ID_OFFSET);
+	unsigned long ghost = cd->ghost;
+	bool held, start = false;
 	struct goodix_berlin_touch *touch_data =
 			(struct goodix_berlin_touch *)cd->event.data;
 	struct goodix_berlin_touch *t;
@@ -680,13 +687,19 @@ static void goodix_berlin_report_state(struct goodix_berlin_core *cd, int n)
 		}
 
 		__set_bit(id, &seen);
-		held = goodix_berlin_edge_hold(cd, id, __le16_to_cpu(t->x),
+		held = filter &&
+		       goodix_berlin_edge_hold(cd, id, __le16_to_cpu(t->x),
 					       __le16_to_cpu(t->y), &start);
 		__set_bit(id, &cd->edge_seen);
-		if (held)
+		if (held && !(cd->ghost & ~ghost & BIT(id)))
 			continue;
 
 		input_mt_slot(cd->input_dev, id);
+		if (held) {
+			/* already reported: Android cancels a palm, a lift would be a tap */
+			input_mt_report_slot_state(cd->input_dev, MT_TOOL_PALM, true);
+			continue;
+		}
 		input_mt_report_slot_state(cd->input_dev, MT_TOOL_FINGER, true);
 
 		if (start)
@@ -895,6 +908,7 @@ static int goodix_berlin_input_dev_config(struct goodix_berlin_core *cd,
 	input_set_abs_params(cd->input_dev, ABS_MT_POSITION_Y,
 			     0, SZ_64K - 1, 0, 0);
 	input_set_abs_params(cd->input_dev, ABS_MT_TOUCH_MAJOR, 0, 255, 0, 0);
+	input_set_abs_params(cd->input_dev, ABS_MT_TOOL_TYPE, 0, MT_TOOL_MAX, 0, 0);
 
 	touchscreen_parse_properties(cd->input_dev, true, &cd->props);
 
@@ -952,7 +966,6 @@ static bool goodix_berlin_usb_online(void)
  * (0x63806638 on this phone); stock and 5.4 send the ROM config (0x637f8483)
  * at boot. A reset drops it, so it is sent again after every reset here.
  */
-#define GOODIX_BERLIN_CFG_ID_OFFSET	30
 #define GOODIX_BERLIN_CFG_START		0x04
 #define GOODIX_BERLIN_CFG_WRITE		0x05
 #define GOODIX_BERLIN_CFG_EXIT		0x06
@@ -1035,6 +1048,7 @@ static int goodix_berlin_send_config(struct goodix_berlin_core *cd)
 
 	msleep(100);
 	dev_info(cd->dev, "config 0x%x sent (chip had 0x%x)\n", id, cd->config_id);
+	cd->config_id = id;
 	return 0;
 }
 

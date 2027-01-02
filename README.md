@@ -3,7 +3,7 @@
 A Linux **6.18.71** kernel (Android Common Kernel `android17-6.18`) for the Snapdragon 778G (SM7325, "yupik")
 redwood, running the DerpFest 17 (Android 17) ROM in place of the stock 5.4 kernel.
 
-Kernel **#196** (2026-12-30) is the source in `kernel/`. It is #195 with a new name, installed on the author's phone with ROM 1798645443. #195: Linux 6.18.71 with our port, the touch fixes of #128, the
+Kernel **#197** (2027-01-02) is the source in `kernel/`: #196 plus touches reported one frame (8 ms) earlier, tested from RAM only so far. #196 is #195 with a new name, installed on the author's phone with ROM 1798645443. #195: Linux 6.18.71 with our port, the touch fixes of #128, the
 audio fixes of #119 (WMA included), 6.18.71's F2FS fixes and more than 800 fixes taken from mainline Linux (listed in the
 commit messages). It is installed on one phone, the author's POCO X5 Pro 5G, since 2026-12-29; #173 to #194 were steps on the
 way. **This is a test kernel, without any warranty: keep your own `boot.img` and a backup of your data.** Since
@@ -203,13 +203,15 @@ NFC switches on, but reading a card is untested. FocalTech-touch units have neve
 Touch: #110-#118 filter ghost contacts (top-edge strip, contacts that jump on their second frame, and a chip reset
 on a burst of 5+ fake fingers). The phantom touches on the developer's phone were traced to a replacement display
 whose GT9916 runs its own config (0x63806638 instead of the ROM's 0x637f8483) and answers SPI reads one transfer
-late; 5.4 shows the same. The filters are a mitigation for such panels, not a kernel bug fix.
+late; 5.4 shows the same. The filters are a mitigation for such panels, not a kernel bug fix. Since #197 a chip that runs
+the ROM's own config is not filtered at the edge or for jumps, and on the other panels a new touch no longer waits for its
+second frame: a contact that turns out to be a ghost is cancelled as a palm.
 
 ## Repository layout
 
 | Path | What |
 |---|---|
-| `kernel/` | Full kernel source of #196 (6.18.71). The embedded modules are in `kernel/kernel/module/redwood/` |
+| `kernel/` | Full kernel source of #197 (6.18.71). The embedded modules are in `kernel/kernel/module/redwood/` |
 | `patches/6.18.71/` | Everything we have on top of Google's `android17-6.18-lts` commit in `BASE`, as one patch. `BASE` + patch + the embedded modules = `kernel/` |
 | `patches/` | History up to #118: our 186 commits on top of ACK `android17-6.18` @ `0aa604df2bd0` (`patches/BASE`, 6.18.39), as `git format-patch` files |
 | `modules/` | Out-of-tree vendor module sources as built (camera, audio, video, display, GPU, data/IPA, FastRPC, secure, thermal, touch FTS, fingerprint, ...). CPU/DDR scaling, haptics and battery limits are built into the kernel and live only in `kernel/`. `modules/SOURCES.txt` = tree, commit, branch, upstream |
