@@ -3489,6 +3489,11 @@ static inline unsigned long cpu_util_dl(struct rq *rq)
 
 extern unsigned long cpu_util_cfs(int cpu);
 extern unsigned long cpu_util_cfs_boost(int cpu);
+#ifdef CONFIG_SCHED_CASS
+extern unsigned long sched_busy_floor(int cpu);
+#else
+static inline unsigned long sched_busy_floor(int cpu) { return 0; }
+#endif
 
 static inline unsigned long cpu_util_rt(struct rq *rq)
 {
