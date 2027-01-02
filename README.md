@@ -3,7 +3,7 @@
 A Linux **6.18.71** kernel (Android Common Kernel `android17-6.18`) for the Snapdragon 778G (SM7325, "yupik")
 redwood, running the DerpFest 17 (Android 17) ROM in place of the stock 5.4 kernel.
 
-Kernel **#200** (2027-01-02) is the source in `kernel/`: #197 plus two fixes for games when the load rises suddenly (little cores rated as on 5.4, and a clock floor from the busy time of the big cores, from genie1997's Vajra-Neo 6.12). #197: #196 plus touches reported one frame (8 ms) earlier. Both tested from RAM only so far. #196 is #195 with a new name, installed on the author's phone with ROM 1798645443. #195: Linux 6.18.71 with our port, the touch fixes of #128, the
+Kernel **#202** (2027-01-02) is the source in `kernel/`: #200 plus a game mode (higher minimum clocks while Android reports a game in front) and a stronger touch boost, both set up by `build/ksu-redwood.patch`. #200: #197 plus two fixes for games when the load rises suddenly (little cores rated as on 5.4, and a clock floor from the busy time of the big cores, from genie1997's Vajra-Neo 6.12). #197: #196 plus touches reported one frame (8 ms) earlier. All of them tested from RAM only so far. #196 is #195 with a new name, installed on the author's phone with ROM 1798645443. #195: Linux 6.18.71 with our port, the touch fixes of #128, the
 audio fixes of #119 (WMA included), 6.18.71's F2FS fixes and more than 800 fixes taken from mainline Linux (listed in the
 commit messages). It is installed on one phone, the author's POCO X5 Pro 5G, since 2026-12-29; #173 to #194 were steps on the
 way. **This is a test kernel, without any warranty: keep your own `boot.img` and a backup of your data.** Since
@@ -211,7 +211,7 @@ second frame: a contact that turns out to be a ghost is cancelled as a palm.
 
 | Path | What |
 |---|---|
-| `kernel/` | Full kernel source of #200 (6.18.71). The embedded modules are in `kernel/kernel/module/redwood/` |
+| `kernel/` | Full kernel source of #202 (6.18.71). The embedded modules are in `kernel/kernel/module/redwood/` |
 | `patches/6.18.71/` | Everything we have on top of Google's `android17-6.18-lts` commit in `BASE`, as one patch. `BASE` + patch + the embedded modules = `kernel/` |
 | `patches/` | History up to #118: our 186 commits on top of ACK `android17-6.18` @ `0aa604df2bd0` (`patches/BASE`, 6.18.39), as `git format-patch` files |
 | `modules/` | Out-of-tree vendor module sources as built (camera, audio, video, display, GPU, data/IPA, FastRPC, secure, thermal, touch FTS, fingerprint, ...). CPU/DDR scaling, haptics and battery limits are built into the kernel and live only in `kernel/`. `modules/SOURCES.txt` = tree, commit, branch, upstream |

@@ -18,7 +18,7 @@ diff --git a/kernel/runtime/ksud_integration.c b/kernel/runtime/ksud_integration
 index e8c69947..bf400cba 100644
 --- a/kernel/runtime/ksud_integration.c
 +++ b/kernel/runtime/ksud_integration.c
-@@ -47,6 +47,16 @@ static const char KERNEL_SU_RC[] =
+@@ -47,6 +47,25 @@ static const char KERNEL_SU_RC[] =
      "on property:sys.boot_completed=1\n"
      "    exec u:r:" KERNEL_SU_DOMAIN ":s0 root -- " KSUD_PATH " boot-completed\n"
      "\n"
@@ -31,6 +31,15 @@ index e8c69947..bf400cba 100644
 +    "    exec u:r:" KERNEL_SU_DOMAIN ":s0 root -- /system/bin/sh -c "
 +    "\"echo stop > /sys/devices/platform/soc/4080000.remoteproc/remoteproc/remoteproc0/state\"\n"
 +    "    start vendor.charger\n"
++    "\n"
++    // redwood: the ROM's power HAL has no action for games, and its touch boost equals the idle value. Give it a copy
++    // of the ROM's file with both, by its own debug path. A bad copy makes it use the ROM's file. init knows no escape in quotes: @ stands for one.
++    "on early-boot && property:ro.boot.redwood_618=1\n"
++    "    exec u:r:" KERNEL_SU_DOMAIN ":s0 root -- /system/bin/sh -c "
++    "\"[ -d /data/vendor/etc ] || mkdir /data/vendor/etc; sed -e 's/.Actions.: [[]/&{@PowerHint@:@GAME@,@Node@:@CPUBigClusterMinFreq@,@Duration@:0,@Value@:@1651200@},{@PowerHint@:@GAME@,@Node@:@CPUBigPlusClusterMinFreq@,@Duration@:0,@Value@:@1324800@},{@PowerHint@:@GAME@,@Node@:@UclampTAMin@,@Duration@:0,@Value@:@45@},{@PowerHint@:@GAME@,@Node@:@GPUMinFreq@,@Duration@:0,@Value@:@1@},{@PowerHint@:@INTERACTION@,@Node@:@CPUBigClusterMinFreq@,@Duration@:200,@Value@:@1516800@},/' -e 's/.Value.: .30./@Value@: @45@/' /vendor/etc/powerhint-6.18.json | tr @ '\\042' > /data/vendor/etc/powerhint-6.18.json; chmod 755 /data/vendor/etc; chmod 644 /data/vendor/etc/powerhint-6.18.json; chcon u:object_r:vendor_configs_file:s0 /data/vendor/etc /data/vendor/etc/powerhint-6.18.json\"\n"
++    "    setprop persist.vendor.powerhal.config.debug.usefallback 1\n"
++    "    setprop vendor.powerhal.config.debug 1\n"
++    "    restart vendor.power-hal-aidl\n"
 +    "\n"
      "\n";
  // clang-format on
