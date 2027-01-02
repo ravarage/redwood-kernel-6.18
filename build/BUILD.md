@@ -5,7 +5,9 @@
 `build-image.sh <KernelSU-Next checkout> <empty out dir> [build no] [dir with the ROM's .ko files]`
 
 - Tools in PATH: clang/LLD **23.1.5** (another version changes the module CRCs), rustc **1.96.0**, bindgen **0.72.1**.
-- KernelSU-Next: a full clone at tag `v3.4.2`; its version number (33355) is counted from the git history.
+- KernelSU-Next: a full clone at tag `v3.5.0` with `ksu-redwood.patch` applied; its version number (33808) is counted from the git history.
+  Its manager app and `ksud` must be 3.5.0 too: `ksud` skips modules when its interface number differs from the kernel's (7, was 5).
+- `OLDNAME=1` builds the same kernel under the name `6.18.39-4k-g0ad52ee4b5df`, for ROMs up to 1798570922 (20261229).
   Apply `ksu-redwood.patch` there first, uncommitted: without it a powered-off phone restarts for ever on the charger.
 - Config: `config-6.18-redwood`. Source: `../kernel/`, with every embedded module in `../kernel/kernel/module/redwood/`.
   To embed another one, put the file there under the ROM's name and add a line to `kernel/module/redwood_modules.h`.

@@ -9,9 +9,11 @@ H=$(cd "$(dirname "$0")" && pwd); R=$(dirname "$H"); KSU=$(realpath "$1"); mkdir
 [ "$(git -C "$KSU" rev-parse --is-shallow-repository)" = false ] || { echo "$KSU: shallow clone, the KernelSU version would be wrong"; exit 1; }
 ln -sfn "$KSU/kernel" "$R/kernel/drivers/kernelsu"
 K=(make -C "$R/kernel" O="$OUT" ARCH=arm64 LLVM=1 LOCALVERSION= KBUILD_BUILD_VERSION="$NO" -j"$(nproc)")
-cp "$H/config-6.18-redwood" "$OUT/.config"
+cp "$H/config-6.18-redwood" "$OUT/.config"; REL=6.18.71-ravarage
+# OLDNAME=1: the same kernel under the name that ROMs up to 1798570922 (20261229) want
+[ -z "${OLDNAME:-}" ] || { REL=6.18.39-4k-g0ad52ee4b5df; K+=(KERNELVERSION=6.18.39); sed -i 's/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-4k-g0ad52ee4b5df"/' "$OUT/.config"; }
 "${K[@]}" olddefconfig syncconfig > "$OUT/config.log" 2>&1
-[ "$("${K[@]}" -s kernelrelease)" = 6.18.71-ravarage ]
+[ "$("${K[@]}" -s kernelrelease)" = "$REL" ]
 "${K[@]}" Image modules > "$OUT/build.log" 2>&1 || { grep -n "error:\|\*\*\*" "$OUT/build.log" | head; exit 1; }
 # modules that no longer match the kernel would be refused at boot: check the embedded ones, and all if the ROM's are given
 E=$R/kernel/kernel/module/redwood
