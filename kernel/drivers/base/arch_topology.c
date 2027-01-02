@@ -300,6 +300,13 @@ bool __init topology_parse_cpu_capacity(struct device_node *cpu_node, int cpu)
 				return false;
 			}
 		}
+		/*
+		 * redwood: the device tree in the ROM rates the little cores
+		 * too high. Game threads then stay on them and are late when the
+		 * load rises. 787 gives 305 of 1024, as on 5.4.
+		 */
+		if (cpu_capacity == 1024 && of_machine_is_compatible("qcom,yupik"))
+			cpu_capacity = 787;
 		raw_capacity[cpu] = cpu_capacity;
 		pr_debug("cpu_capacity: %pOF cpu_capacity=%u (raw)\n",
 			cpu_node, raw_capacity[cpu]);
